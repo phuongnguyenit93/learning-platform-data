@@ -128,6 +128,19 @@ Prime theo dõi riêng `PENDING`, `ACTIVE`, `COMPLETED` và
 **không được giao lại**. Chỉ những bài PENDING chưa có owner mới được phân công.
 Không giao đồng thời nhiều bài cho một Worker; không vượt giới hạn pool.
 
+**CẤM TUYỆT ĐỐI GIAO THEO LÔ / QUEUE / FIFO CHO WORKER:**
+- **Một lượt = đúng 1 bài (`1 INFO + 1 MARKDOWN`) cho 1 Worker.** Không bao giờ
+  nhồi danh sách nhiều cặp `INFO`/`MARKDOWN`, nhiều slug, cả chương, hoặc chỉ dẫn
+  *"làm lần lượt từng bài (FIFO)"* vào một lần `spawn` hoặc `message`.
+- **Không xếp hàng FIFO trên inbox của cùng một Worker:** Không đặt từ 2 message
+  trở lên tới **cùng một** `worker-id` trong `agents action=message` (`messages: [...]`),
+  và không gửi trước bài kế tiếp cho một Worker khi Worker đó chưa `finish`, chưa
+  release ownership và chưa được Prime readback xong bài hiện tại. Nếu dùng
+  `messages: [...]` của tool, chỉ được gửi tối đa **1 message cho mỗi Worker
+  `SLEEPING` khác nhau** trong một lệnh.
+- Prime tự giữ toàn bộ queue `--pending-queue` trong ledger của Prime; Worker
+  không giữ queue và chỉ nhận bài kế tiếp từng lượt một sau khi xong bài trước.
+
 **Ở MỖI lượt giao bài**, Prime tự truyền **nguyên nội dung** ba giá trị
 `SERVICE_NAME`, `SERVICE_NAME_DESCRIBE`, `SPECIAL_NOTE` đã đọc trong preflight
 từ `module-info.json`. Đây là dữ liệu đầu vào **trong lời giao việc**, **không
