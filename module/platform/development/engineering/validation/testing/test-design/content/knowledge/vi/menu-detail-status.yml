@@ -4,7 +4,7 @@ menu:
   childs:
   - slug: overview-test-design-001
     title: Thiết kế kiểm thử là gì và bài toán lựa chọn tình huống cần kiểm tra
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -13,7 +13,7 @@ menu:
     summary: ''
   - slug: overview-test-design-002
     title: Quan hệ giữa phân tích kiểm thử, thiết kế test và triển khai thực thi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -22,7 +22,7 @@ menu:
     summary: ''
   - slug: overview-test-design-003
     title: Phân biệt test condition, test scenario, test case và test procedure
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -31,7 +31,7 @@ menu:
     summary: ''
   - slug: overview-test-design-004
     title: Cơ sở kiểm thử, mô hình hành vi và kết quả mong đợi liên hệ thế nào
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -40,7 +40,7 @@ menu:
     summary: ''
   - slug: overview-test-design-005
     title: Phân biệt cấp độ kiểm thử, loại kiểm thử và kỹ thuật thiết kế
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -49,7 +49,7 @@ menu:
     summary: ''
   - slug: overview-test-design-006
     title: Thiết kế hộp đen, hộp trắng và dựa trên kinh nghiệm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -58,7 +58,7 @@ menu:
     summary: ''
   - slug: overview-test-design-007
     title: Vì sao kiểm thử đầy đủ mọi tổ hợp thường không khả thi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -67,7 +67,7 @@ menu:
     summary: ''
   - slug: overview-test-design-008
     title: Lộ trình từ yêu cầu đến bộ test có mục đích và bằng chứng bao phủ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -79,7 +79,7 @@ menu:
   childs:
   - slug: requirements-analysis-001
     title: Xác định cơ sở kiểm thử từ yêu cầu, đặc tả, hợp đồng và mô hình
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -88,7 +88,7 @@ menu:
     summary: ''
   - slug: requirements-analysis-002
     title: Tách hành vi quan sát được khỏi mô tả cách triển khai
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -97,7 +97,7 @@ menu:
     summary: ''
   - slug: requirements-analysis-003
     title: Nhận diện quy tắc nghiệp vụ, ràng buộc và giả định
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -106,7 +106,7 @@ menu:
     summary: ''
   - slug: requirements-analysis-004
     title: Chuyển acceptance criteria thành điều kiện có thể kiểm tra
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -115,7 +115,7 @@ menu:
     summary: ''
   - slug: requirements-analysis-005
     title: Tìm yêu cầu thiếu, mâu thuẫn hoặc không đo lường được
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -124,7 +124,7 @@ menu:
     summary: ''
   - slug: requirements-analysis-006
     title: Phân tích điều kiện trước, điều kiện sau và bất biến
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -133,7 +133,7 @@ menu:
     summary: ''
   - slug: requirements-analysis-007
     title: Xác định đối tượng sử dụng, vai trò và ngữ cảnh vận hành
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -142,7 +142,7 @@ menu:
     summary: ''
   - slug: requirements-analysis-008
     title: Liệt kê đầu vào, đầu ra, trạng thái và tác dụng phụ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -151,7 +151,7 @@ menu:
     summary: ''
   - slug: requirements-analysis-009
     title: Ghi câu hỏi cần làm rõ thay vì tự sáng tác kết quả mong đợi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -163,7 +163,7 @@ menu:
   childs:
   - slug: behavior-modeling-001
     title: Chọn mô hình phù hợp với quy tắc hoặc tương tác cần kiểm tra
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -172,7 +172,7 @@ menu:
     summary: ''
   - slug: behavior-modeling-002
     title: Mô hình miền dữ liệu, khoảng giá trị và quan hệ giữa các trường
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -181,7 +181,7 @@ menu:
     summary: ''
   - slug: behavior-modeling-003
     title: Mô hình quyết định từ điều kiện và hành động
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -190,7 +190,7 @@ menu:
     summary: ''
   - slug: behavior-modeling-004
     title: Mô hình trạng thái, sự kiện, guard và chuyển tiếp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -199,7 +199,7 @@ menu:
     summary: ''
   - slug: behavior-modeling-005
     title: Mô hình luồng nghiệp vụ, nhánh thay thế và ngoại lệ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -208,7 +208,7 @@ menu:
     summary: ''
   - slug: behavior-modeling-006
     title: Mô hình tương tác giữa người dùng, hệ thống và dependency
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -217,7 +217,7 @@ menu:
     summary: ''
   - slug: behavior-modeling-007
     title: Phân biệt mô hình kiểm thử với bản sao chi tiết của mã triển khai
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -226,7 +226,7 @@ menu:
     summary: ''
   - slug: behavior-modeling-008
     title: Xác định giả định, giới hạn và phần hành vi chưa được mô hình hóa
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -235,7 +235,7 @@ menu:
     summary: ''
   - slug: behavior-modeling-009
     title: Giữ mô hình và yêu cầu nhất quán khi có thay đổi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -247,7 +247,7 @@ menu:
   childs:
   - slug: risk-prioritization-001
     title: Nhận diện rủi ro sản phẩm từ tác động và khả năng xảy ra lỗi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -256,7 +256,7 @@ menu:
     summary: ''
   - slug: risk-prioritization-002
     title: Ưu tiên nghiệp vụ quan trọng, dữ liệu nhạy cảm và điểm tích hợp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -265,7 +265,7 @@ menu:
     summary: ''
   - slug: risk-prioritization-003
     title: Chọn kỹ thuật kiểm thử theo dạng lỗi cần phát hiện
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -274,7 +274,7 @@ menu:
     summary: ''
   - slug: risk-prioritization-004
     title: Cân đối luồng phổ biến với tình huống hiếm nhưng hậu quả lớn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -283,7 +283,7 @@ menu:
     summary: ''
   - slug: risk-prioritization-005
     title: Phân biệt mức ưu tiên test với mức độ nghiêm trọng của lỗi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -292,7 +292,7 @@ menu:
     summary: ''
   - slug: risk-prioritization-006
     title: Xác định mức bao phủ mục tiêu theo rủi ro
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -301,7 +301,7 @@ menu:
     summary: ''
   - slug: risk-prioritization-007
     title: Lựa chọn tập test khi giới hạn thời gian hoặc tài nguyên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -310,7 +310,7 @@ menu:
     summary: ''
   - slug: risk-prioritization-008
     title: Ghi nhận rủi ro còn lại và lý do chưa thiết kế test
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -322,7 +322,7 @@ menu:
   childs:
   - slug: expected-results-001
     title: Oracle kiểm thử là gì và nguồn xác định kết quả đúng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -331,7 +331,7 @@ menu:
     summary: ''
   - slug: expected-results-002
     title: Dùng đặc tả, quy tắc nghiệp vụ hoặc bất biến làm oracle
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -340,7 +340,7 @@ menu:
     summary: ''
   - slug: expected-results-003
     title: Kết quả trả về, thay đổi trạng thái và tác dụng phụ cần quan sát
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -349,7 +349,7 @@ menu:
     summary: ''
   - slug: expected-results-004
     title: Xác định kết quả cho đầu vào không hợp lệ và điều kiện lỗi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -358,7 +358,7 @@ menu:
     summary: ''
   - slug: expected-results-005
     title: Kiểm tra sự vắng mặt của tác dụng phụ ngoài chủ đích
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -367,7 +367,7 @@ menu:
     summary: ''
   - slug: expected-results-006
     title: Tránh tính expected result bằng chính thuật toán đang được kiểm tra
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -376,7 +376,7 @@ menu:
     summary: ''
   - slug: expected-results-007
     title: Oracle độc lập, đối chiếu nhiều cách thực hiện và giới hạn tin cậy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -385,7 +385,7 @@ menu:
     summary: ''
   - slug: expected-results-008
     title: Sai số, độ chính xác số học và điều kiện chấp nhận
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -394,7 +394,7 @@ menu:
     summary: ''
   - slug: expected-results-009
     title: Kết quả không xác định hoặc không có đáp án duy nhất
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -403,7 +403,7 @@ menu:
     summary: ''
   - slug: expected-results-010
     title: Phân biệt oracle yếu, oracle sai và hành vi chưa được đặc tả
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -415,7 +415,7 @@ menu:
   childs:
   - slug: specification-by-example-001
     title: Khám phá quy tắc nghiệp vụ qua ví dụ cụ thể
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -424,7 +424,7 @@ menu:
     summary: ''
   - slug: specification-by-example-002
     title: Phối hợp góc nhìn nghiệp vụ, phát triển và kiểm thử
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -433,7 +433,7 @@ menu:
     summary: ''
   - slug: specification-by-example-003
     title: Given, When, Then và vai trò của từng phần
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -442,7 +442,7 @@ menu:
     summary: ''
   - slug: specification-by-example-004
     title: Chọn ví dụ thể hiện quy tắc thay vì mô tả thao tác giao diện quá chi tiết
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -451,7 +451,7 @@ menu:
     summary: ''
   - slug: specification-by-example-005
     title: Scenario outline và bảng dữ liệu cho cùng một hành vi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -460,7 +460,7 @@ menu:
     summary: ''
   - slug: specification-by-example-006
     title: Ví dụ phản chứng để tìm giới hạn của quy tắc
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -469,7 +469,7 @@ menu:
     summary: ''
   - slug: specification-by-example-007
     title: Quan hệ giữa BDD, ATDD và đặc tả có thể thực thi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -478,7 +478,7 @@ menu:
     summary: ''
   - slug: specification-by-example-008
     title: Giữ kịch bản dễ đọc và tránh biến thành ngôn ngữ lập trình thu nhỏ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -487,7 +487,7 @@ menu:
     summary: ''
   - slug: specification-by-example-009
     title: Cập nhật ví dụ khi yêu cầu hoặc cách hiểu nghiệp vụ thay đổi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -499,7 +499,7 @@ menu:
   childs:
   - slug: test-case-structure-001
     title: Đặt mục tiêu và tên test thể hiện hành vi cần bảo vệ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -508,7 +508,7 @@ menu:
     summary: ''
   - slug: test-case-structure-002
     title: Ghi điều kiện trước và trạng thái khởi tạo tối thiểu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -517,7 +517,7 @@ menu:
     summary: ''
   - slug: test-case-structure-003
     title: Chọn đầu vào, thao tác và kết quả mong đợi rõ ràng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -526,7 +526,7 @@ menu:
     summary: ''
   - slug: test-case-structure-004
     title: Phân biệt một hành vi với một hoặc nhiều assertion
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -535,7 +535,7 @@ menu:
     summary: ''
   - slug: test-case-structure-005
     title: Xác định dữ liệu, dependency và cấu hình cần thiết
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -544,7 +544,7 @@ menu:
     summary: ''
   - slug: test-case-structure-006
     title: Thiết kế điều kiện sau và yêu cầu dọn tài nguyên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -553,7 +553,7 @@ menu:
     summary: ''
   - slug: test-case-structure-007
     title: Tách test case trừu tượng khỏi dữ liệu thực thi cụ thể
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -562,7 +562,7 @@ menu:
     summary: ''
   - slug: test-case-structure-008
     title: Định danh, ưu tiên và liên kết test với yêu cầu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -571,7 +571,7 @@ menu:
     summary: ''
   - slug: test-case-structure-009
     title: Giữ test có thể thực hiện và hiểu độc lập
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -580,7 +580,7 @@ menu:
     summary: ''
   - slug: test-case-structure-010
     title: Tránh test dài kiểm tra nhiều hành vi không liên quan
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -592,7 +592,7 @@ menu:
   childs:
   - slug: equivalence-partitioning-001
     title: Cơ sở của equivalence partitioning và giả định tính tương đương
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -601,7 +601,7 @@ menu:
     summary: ''
   - slug: equivalence-partitioning-002
     title: Xác định các lớp hợp lệ và không hợp lệ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -610,7 +610,7 @@ menu:
     summary: ''
   - slug: equivalence-partitioning-003
     title: Phân lớp theo đầu vào, đầu ra hoặc trạng thái
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -619,7 +619,7 @@ menu:
     summary: ''
   - slug: equivalence-partitioning-004
     title: Chọn đại diện cho từng lớp và giải thích lựa chọn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -628,7 +628,7 @@ menu:
     summary: ''
   - slug: equivalence-partitioning-005
     title: Kiểm tra lớp rỗng, giao nhau hoặc bị bỏ sót
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -637,7 +637,7 @@ menu:
     summary: ''
   - slug: equivalence-partitioning-006
     title: Phân biệt bao phủ từng lớp với bao phủ tổ hợp các trường
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -646,7 +646,7 @@ menu:
     summary: ''
   - slug: equivalence-partitioning-007
     title: Xử lý null, thiếu trường, chuỗi rỗng và khoảng trắng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -655,7 +655,7 @@ menu:
     summary: ''
   - slug: equivalence-partitioning-008
     title: Phân lớp miền dữ liệu có thứ tự và không có thứ tự
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -664,7 +664,7 @@ menu:
     summary: ''
   - slug: equivalence-partitioning-009
     title: Giới hạn của phân lớp khi bên trong lớp có hành vi khác nhau
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -676,7 +676,7 @@ menu:
   childs:
   - slug: boundary-values-001
     title: Vì sao lỗi thường xuất hiện gần giới hạn miền dữ liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -685,7 +685,7 @@ menu:
     summary: ''
   - slug: boundary-values-002
     title: Xác định biên bao gồm, biên loại trừ và khoảng trống giữa các miền
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -694,7 +694,7 @@ menu:
     summary: ''
   - slug: boundary-values-003
     title: Phân tích biên với hai giá trị hoặc ba giá trị quanh điểm chuyển
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -703,7 +703,7 @@ menu:
     summary: ''
   - slug: boundary-values-004
     title: Chọn giá trị ngay dưới, đúng biên và ngay trên biên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -712,7 +712,7 @@ menu:
     summary: ''
   - slug: boundary-values-005
     title: Biên của số nguyên, số thực và độ chính xác biểu diễn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -721,7 +721,7 @@ menu:
     summary: ''
   - slug: boundary-values-006
     title: Biên của độ dài, số phần tử, dung lượng và kích thước
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -730,7 +730,7 @@ menu:
     summary: ''
   - slug: boundary-values-007
     title: Biên ngày giờ, thời hạn và chu kỳ lịch
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -739,7 +739,7 @@ menu:
     summary: ''
   - slug: boundary-values-008
     title: Biên nhiều chiều khi các đầu vào có ràng buộc liên quan
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -748,7 +748,7 @@ menu:
     summary: ''
   - slug: boundary-values-009
     title: Phân biệt biên hợp lệ với biên do giới hạn kỹ thuật
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -757,7 +757,7 @@ menu:
     summary: ''
   - slug: boundary-values-010
     title: Kết hợp giá trị biên với phân lớp để giảm test trùng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -769,7 +769,7 @@ menu:
   childs:
   - slug: decision-tables-001
     title: Chọn decision table cho quy tắc có nhiều điều kiện
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -778,7 +778,7 @@ menu:
     summary: ''
   - slug: decision-tables-002
     title: Liệt kê điều kiện, miền giá trị và hành động tương ứng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -787,7 +787,7 @@ menu:
     summary: ''
   - slug: decision-tables-003
     title: Xây dựng bảng đầy đủ trước khi tối giản
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -796,7 +796,7 @@ menu:
     summary: ''
   - slug: decision-tables-004
     title: Phân biệt điều kiện không ảnh hưởng với tổ hợp không khả thi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -805,7 +805,7 @@ menu:
     summary: ''
   - slug: decision-tables-005
     title: Tìm mâu thuẫn, thiếu quy tắc và thứ tự ưu tiên chưa rõ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -814,7 +814,7 @@ menu:
     summary: ''
   - slug: decision-tables-006
     title: Chuyển mỗi quy tắc khả thi thành một hoặc nhiều test case
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -823,7 +823,7 @@ menu:
     summary: ''
   - slug: decision-tables-007
     title: Bao phủ quy tắc và giới hạn khi chỉ chọn luồng thường gặp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -832,7 +832,7 @@ menu:
     summary: ''
   - slug: decision-tables-008
     title: Mô hình nguyên nhân, kết quả và ràng buộc logic
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -841,7 +841,7 @@ menu:
     summary: ''
   - slug: decision-tables-009
     title: Kiểm tra chính sách giảm giá, phí hoặc phân quyền bằng bảng quyết định
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -853,7 +853,7 @@ menu:
   childs:
   - slug: state-transitions-001
     title: Xác định trạng thái quan sát được và sự kiện kích hoạt
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -862,7 +862,7 @@ menu:
     summary: ''
   - slug: state-transitions-002
     title: Phân biệt trạng thái với giá trị dữ liệu đơn thuần
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -871,7 +871,7 @@ menu:
     summary: ''
   - slug: state-transitions-003
     title: Guard, hành động và kết quả của một chuyển tiếp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -880,7 +880,7 @@ menu:
     summary: ''
   - slug: state-transitions-004
     title: Biểu diễn bằng sơ đồ hoặc bảng chuyển trạng thái
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -889,7 +889,7 @@ menu:
     summary: ''
   - slug: state-transitions-005
     title: Bao phủ trạng thái và bao phủ chuyển tiếp hợp lệ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -898,7 +898,7 @@ menu:
     summary: ''
   - slug: state-transitions-006
     title: Thiết kế test cho sự kiện không hợp lệ tại từng trạng thái
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -907,7 +907,7 @@ menu:
     summary: ''
   - slug: state-transitions-007
     title: Kiểm tra chuỗi chuyển tiếp và ảnh hưởng của lịch sử
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -916,7 +916,7 @@ menu:
     summary: ''
   - slug: state-transitions-008
     title: Khởi tạo, đặt lại và kết thúc chuỗi trạng thái
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -925,7 +925,7 @@ menu:
     summary: ''
   - slug: state-transitions-009
     title: Xử lý trạng thái lỗi, hủy, hết hạn và khôi phục
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -934,7 +934,7 @@ menu:
     summary: ''
   - slug: state-transitions-010
     title: Giới hạn mô hình khi hệ thống có nhiều trạng thái đồng thời
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -946,7 +946,7 @@ menu:
   childs:
   - slug: business-scenarios-001
     title: Thiết kế test từ use case, user story hoặc hành trình sử dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -955,7 +955,7 @@ menu:
     summary: ''
   - slug: business-scenarios-002
     title: Luồng chính, luồng thay thế và tình huống ngoại lệ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -964,7 +964,7 @@ menu:
     summary: ''
   - slug: business-scenarios-003
     title: Đầu vào, vai trò và điều kiện trước của mỗi kịch bản
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -973,7 +973,7 @@ menu:
     summary: ''
   - slug: business-scenarios-004
     title: Điểm ra quyết định và bước có tác dụng phụ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -982,7 +982,7 @@ menu:
     summary: ''
   - slug: business-scenarios-005
     title: Kiểm tra gián đoạn, quay lại và thao tác lặp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -991,7 +991,7 @@ menu:
     summary: ''
   - slug: business-scenarios-006
     title: Kịch bản nhiều người dùng hoặc nhiều hệ thống phối hợp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1000,7 +1000,7 @@ menu:
     summary: ''
   - slug: business-scenarios-007
     title: Chọn điểm quan sát cho từng mốc quan trọng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1009,7 +1009,7 @@ menu:
     summary: ''
   - slug: business-scenarios-008
     title: Phân biệt test một luồng nghiệp vụ với test toàn bộ hệ thống
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1018,7 +1018,7 @@ menu:
     summary: ''
   - slug: business-scenarios-009
     title: Tránh chỉ bao phủ đường đi thành công từ đầu đến cuối
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1030,7 +1030,7 @@ menu:
   childs:
   - slug: data-domains-and-syntax-001
     title: Thiết kế test từ định dạng, cấu trúc hoặc ngữ pháp đầu vào
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1039,7 +1039,7 @@ menu:
     summary: ''
   - slug: data-domains-and-syntax-002
     title: Số, ngày giờ, định danh và chuỗi theo mẫu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1048,7 +1048,7 @@ menu:
     summary: ''
   - slug: data-domains-and-syntax-003
     title: Unicode, ký tự kết hợp, encoding và chuẩn hóa
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1057,7 +1057,7 @@ menu:
     summary: ''
   - slug: data-domains-and-syntax-004
     title: JSON, XML hoặc tệp có cấu trúc với trường bắt buộc, tùy chọn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1066,7 +1066,7 @@ menu:
     summary: ''
   - slug: data-domains-and-syntax-005
     title: Đầu vào sai cú pháp khác với đầu vào đúng cú pháp nhưng sai nghĩa
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1075,7 +1075,7 @@ menu:
     summary: ''
   - slug: data-domains-and-syntax-006
     title: Dữ liệu lồng nhau, độ sâu và kích thước tối đa
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1084,7 +1084,7 @@ menu:
     summary: ''
   - slug: data-domains-and-syntax-007
     title: Ràng buộc liên trường và quan hệ tổng thể của dữ liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1093,7 +1093,7 @@ menu:
     summary: ''
   - slug: data-domains-and-syntax-008
     title: Thiết kế test cho parser và kiểm tra giữ nguyên ý nghĩa khi chuyển đổi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1105,7 +1105,7 @@ menu:
   childs:
   - slug: parameter-combinations-001
     title: Nhận diện bùng nổ tổ hợp khi có nhiều yếu tố
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1114,7 +1114,7 @@ menu:
     summary: ''
   - slug: parameter-combinations-002
     title: Chọn yếu tố, giá trị và mức trừu tượng phù hợp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1123,7 +1123,7 @@ menu:
     summary: ''
   - slug: parameter-combinations-003
     title: Pairwise testing và ý nghĩa của bao phủ từng cặp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1132,7 +1132,7 @@ menu:
     summary: ''
   - slug: parameter-combinations-004
     title: T-way testing cho tương tác bậc cao hơn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1141,7 +1141,7 @@ menu:
     summary: ''
   - slug: parameter-combinations-005
     title: Ràng buộc loại bỏ tổ hợp không hợp lệ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1150,7 +1150,7 @@ menu:
     summary: ''
   - slug: parameter-combinations-006
     title: Phân biệt tổ hợp không hợp lệ với tình huống lỗi cần kiểm tra
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1159,7 +1159,7 @@ menu:
     summary: ''
   - slug: parameter-combinations-007
     title: Kiểm chứng tập test sinh ra thật sự đạt mức bao phủ đã chọn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1168,7 +1168,7 @@ menu:
     summary: ''
   - slug: parameter-combinations-008
     title: Kết hợp tổ hợp với ưu tiên rủi ro và giá trị biên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1177,7 +1177,7 @@ menu:
     summary: ''
   - slug: parameter-combinations-009
     title: Giới hạn suy luận khi dùng pairwise thay toàn bộ tổ hợp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1186,7 +1186,7 @@ menu:
     summary: ''
   - slug: parameter-combinations-010
     title: Thiết kế ma trận cấu hình, nền tảng hoặc quyền truy cập
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1198,7 +1198,7 @@ menu:
   childs:
   - slug: model-based-testing-001
     title: Model-based testing và cách sinh test từ mô hình
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1207,7 +1207,7 @@ menu:
     summary: ''
   - slug: model-based-testing-002
     title: Chọn mô hình trạng thái, luồng hoặc quan hệ dữ liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1216,7 +1216,7 @@ menu:
     summary: ''
   - slug: model-based-testing-003
     title: Xác định điểm đầu, điểm kết thúc và hành vi cần bao phủ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1225,7 +1225,7 @@ menu:
     summary: ''
   - slug: model-based-testing-004
     title: Sinh đường đi có giới hạn để tránh bùng nổ số test
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1234,7 +1234,7 @@ menu:
     summary: ''
   - slug: model-based-testing-005
     title: Ánh xạ thao tác trừu tượng sang thao tác có thể thực thi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1243,7 +1243,7 @@ menu:
     summary: ''
   - slug: model-based-testing-006
     title: Xây oracle từ trạng thái và bất biến của mô hình
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1252,7 +1252,7 @@ menu:
     summary: ''
   - slug: model-based-testing-007
     title: Đối chiếu mô hình với yêu cầu thay vì coi mô hình luôn đúng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1261,7 +1261,7 @@ menu:
     summary: ''
   - slug: model-based-testing-008
     title: Quản lý phiên bản mô hình và khả năng truy vết test được sinh
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1273,7 +1273,7 @@ menu:
   childs:
   - slug: structural-coverage-001
     title: Thiết kế hộp trắng từ cấu trúc điều khiển của mã
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1282,7 +1282,7 @@ menu:
     summary: ''
   - slug: structural-coverage-002
     title: Statement coverage và hành vi chưa được kiểm chứng chỉ bằng số dòng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1291,7 +1291,7 @@ menu:
     summary: ''
   - slug: structural-coverage-003
     title: Branch coverage và kết quả của từng quyết định
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1300,7 +1300,7 @@ menu:
     summary: ''
   - slug: structural-coverage-004
     title: Phân biệt đạt coverage với assertion đủ sức phát hiện lỗi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1309,7 +1309,7 @@ menu:
     summary: ''
   - slug: structural-coverage-005
     title: Nhánh không khả thi và mã không thể tiếp cận
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1318,7 +1318,7 @@ menu:
     summary: ''
   - slug: structural-coverage-006
     title: Ảnh hưởng của exception, early return và nhánh mặc định
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1327,7 +1327,7 @@ menu:
     summary: ''
   - slug: structural-coverage-007
     title: Kết hợp thông tin coverage với kỹ thuật hộp đen
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1336,7 +1336,7 @@ menu:
     summary: ''
   - slug: structural-coverage-008
     title: Dùng báo cáo coverage để tìm khoảng trống thiết kế
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1345,7 +1345,7 @@ menu:
     summary: ''
   - slug: structural-coverage-009
     title: Tránh viết test chỉ để tăng tỷ lệ bao phủ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1357,7 +1357,7 @@ menu:
   childs:
   - slug: logical-conditions-001
     title: Điều kiện đơn và quyết định gồm nhiều điều kiện
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1366,7 +1366,7 @@ menu:
     summary: ''
   - slug: logical-conditions-002
     title: Condition coverage và decision coverage khác nhau thế nào
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1375,7 +1375,7 @@ menu:
     summary: ''
   - slug: logical-conditions-003
     title: Condition/decision coverage và giới hạn còn lại
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1384,7 +1384,7 @@ menu:
     summary: ''
   - slug: logical-conditions-004
     title: Multiple condition coverage và số tổ hợp tăng theo điều kiện
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1393,7 +1393,7 @@ menu:
     summary: ''
   - slug: logical-conditions-005
     title: MC/DC và việc chứng minh ảnh hưởng độc lập của từng điều kiện
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1402,7 +1402,7 @@ menu:
     summary: ''
   - slug: logical-conditions-006
     title: Short-circuit evaluation trong biểu thức AND, OR
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1411,7 +1411,7 @@ menu:
     summary: ''
   - slug: logical-conditions-007
     title: Quan hệ phụ thuộc khiến một số tổ hợp logic không khả thi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1420,7 +1420,7 @@ menu:
     summary: ''
   - slug: logical-conditions-008
     title: Thiết kế test cho biểu thức lồng nhau và điều kiện phủ định
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1429,7 +1429,7 @@ menu:
     summary: ''
   - slug: logical-conditions-009
     title: Giữ khả năng giải thích vì sao từng test cần xuất hiện
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1441,7 +1441,7 @@ menu:
   childs:
   - slug: paths-and-data-flows-001
     title: Mô hình control-flow graph và đường đi qua chương trình
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1450,7 +1450,7 @@ menu:
     summary: ''
   - slug: paths-and-data-flows-002
     title: Basis path và ý nghĩa giới hạn của độ phức tạp chu trình
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1459,7 +1459,7 @@ menu:
     summary: ''
   - slug: paths-and-data-flows-003
     title: Vòng lặp với không lần, một lần, nhiều lần và giới hạn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1468,7 +1468,7 @@ menu:
     summary: ''
   - slug: paths-and-data-flows-004
     title: Đường đi không khả thi và số đường đi không bị chặn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1477,7 +1477,7 @@ menu:
     summary: ''
   - slug: paths-and-data-flows-005
     title: Định nghĩa, sử dụng và cập nhật giá trị trong luồng dữ liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1486,7 +1486,7 @@ menu:
     summary: ''
   - slug: paths-and-data-flows-006
     title: Def-use pair và lựa chọn đường đi kiểm tra dữ liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1495,7 +1495,7 @@ menu:
     summary: ''
   - slug: paths-and-data-flows-007
     title: Biến chưa được khởi tạo, giá trị cũ và cập nhật bị bỏ qua
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1504,7 +1504,7 @@ menu:
     summary: ''
   - slug: paths-and-data-flows-008
     title: Đường đi qua exception handler, finally và cleanup
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1513,7 +1513,7 @@ menu:
     summary: ''
   - slug: paths-and-data-flows-009
     title: Kết hợp cấu trúc mã với bất biến nghiệp vụ để chọn assertion
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1525,7 +1525,7 @@ menu:
   childs:
   - slug: experience-and-exploration-001
     title: Error guessing từ lịch sử lỗi và hiểu biết miền nghiệp vụ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1534,7 +1534,7 @@ menu:
     summary: ''
   - slug: experience-and-exploration-002
     title: Checklist để nhớ nhóm rủi ro mà không thay thế tư duy thiết kế
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1543,7 +1543,7 @@ menu:
     summary: ''
   - slug: experience-and-exploration-003
     title: Heuristic giúp đặt câu hỏi và tìm tình huống ít được chú ý
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1552,7 +1552,7 @@ menu:
     summary: ''
   - slug: experience-and-exploration-004
     title: Exploratory testing và quan hệ giữa học, thiết kế, thực thi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1561,7 +1561,7 @@ menu:
     summary: ''
   - slug: experience-and-exploration-005
     title: Test charter, mục tiêu và giới hạn của phiên khám phá
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1570,7 +1570,7 @@ menu:
     summary: ''
   - slug: experience-and-exploration-006
     title: Ghi lại giả thuyết, dữ liệu, quan sát và câu hỏi mới
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1579,7 +1579,7 @@ menu:
     summary: ''
   - slug: experience-and-exploration-007
     title: Dùng phản chứng hoặc thay đổi một yếu tố để điều tra hành vi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1588,7 +1588,7 @@ menu:
     summary: ''
   - slug: experience-and-exploration-008
     title: Chuyển phát hiện có giá trị thành test hồi quy phù hợp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1597,7 +1597,7 @@ menu:
     summary: ''
   - slug: experience-and-exploration-009
     title: Nhận diện thiên lệch khi chỉ thử theo kinh nghiệm quen thuộc
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1609,7 +1609,7 @@ menu:
   childs:
   - slug: property-based-testing-001
     title: Property-based testing và khác biệt với ví dụ đầu vào cố định
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1618,7 +1618,7 @@ menu:
     summary: ''
   - slug: property-based-testing-002
     title: Chuyển bất biến hoặc quy luật miền thành thuộc tính
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1627,7 +1627,7 @@ menu:
     summary: ''
   - slug: property-based-testing-003
     title: Thiết kế generator bao phủ cả dữ liệu thường gặp và dữ liệu biên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1636,7 +1636,7 @@ menu:
     summary: ''
   - slug: property-based-testing-004
     title: Ràng buộc dữ liệu hợp lệ và nguy cơ lọc bỏ quá nhiều mẫu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1645,7 +1645,7 @@ menu:
     summary: ''
   - slug: property-based-testing-005
     title: Shrinking để tìm trường hợp phản chứng nhỏ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1654,7 +1654,7 @@ menu:
     summary: ''
   - slug: property-based-testing-006
     title: Lưu seed và đầu vào phản chứng để tái hiện
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1663,7 +1663,7 @@ menu:
     summary: ''
   - slug: property-based-testing-007
     title: Kiểm tra chuỗi thao tác trên đối tượng có trạng thái
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1672,7 +1672,7 @@ menu:
     summary: ''
   - slug: property-based-testing-008
     title: Tránh thuộc tính đúng hiển nhiên hoặc sao chép thuật toán sản phẩm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1681,7 +1681,7 @@ menu:
     summary: ''
   - slug: property-based-testing-009
     title: Kết hợp test dựa thuộc tính với ví dụ nghiệp vụ cụ thể
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1690,7 +1690,7 @@ menu:
     summary: ''
   - slug: property-based-testing-010
     title: Chọn công cụ trong hệ sinh thái Java theo nhu cầu thiết kế
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1702,7 +1702,7 @@ menu:
   childs:
   - slug: metamorphic-relations-001
     title: Metamorphic testing khi khó xác định đáp án cho từng đầu vào
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1711,7 +1711,7 @@ menu:
     summary: ''
   - slug: metamorphic-relations-002
     title: Thiết kế quan hệ giữa đầu vào gốc và đầu vào đã biến đổi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1720,7 +1720,7 @@ menu:
     summary: ''
   - slug: metamorphic-relations-003
     title: Bất biến theo hoán vị, mở rộng hoặc thay đổi biểu diễn có điều kiện
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1729,7 +1729,7 @@ menu:
     summary: ''
   - slug: metamorphic-relations-004
     title: Quan hệ tăng giảm, tỷ lệ và giới hạn áp dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1738,7 +1738,7 @@ menu:
     summary: ''
   - slug: metamorphic-relations-005
     title: Round-trip và trường hợp chuyển đổi có mất thông tin
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1747,7 +1747,7 @@ menu:
     summary: ''
   - slug: metamorphic-relations-006
     title: Chọn dữ liệu nguồn để quan hệ biến đổi có ý nghĩa
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1756,7 +1756,7 @@ menu:
     summary: ''
   - slug: metamorphic-relations-007
     title: Phân biệt quan hệ mong đợi với giả định chưa được xác minh
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1765,7 +1765,7 @@ menu:
     summary: ''
   - slug: metamorphic-relations-008
     title: Kết hợp oracle từng phần với quan hệ biến đổi để tăng khả năng phát hiện lỗi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1777,7 +1777,7 @@ menu:
   childs:
   - slug: fuzzing-random-data-001
     title: Phân biệt sinh test ngẫu nhiên, fuzzing và kiểm thử dựa thuộc tính
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1786,7 +1786,7 @@ menu:
     summary: ''
   - slug: fuzzing-random-data-002
     title: Chọn đầu vào mục tiêu và tín hiệu nhận diện lỗi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1795,7 +1795,7 @@ menu:
     summary: ''
   - slug: fuzzing-random-data-003
     title: Thiết kế corpus ban đầu từ dữ liệu hợp lệ và tình huống biên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1804,7 +1804,7 @@ menu:
     summary: ''
   - slug: fuzzing-random-data-004
     title: Biến đổi dữ liệu thô so với sinh dữ liệu theo cấu trúc
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1813,7 +1813,7 @@ menu:
     summary: ''
   - slug: fuzzing-random-data-005
     title: Dùng phản hồi coverage để hướng việc tìm đầu vào mới
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1822,7 +1822,7 @@ menu:
     summary: ''
   - slug: fuzzing-random-data-006
     title: Giới hạn kích thước, độ sâu và thời gian xử lý một đầu vào kiểm thử
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1831,7 +1831,7 @@ menu:
     summary: ''
   - slug: fuzzing-random-data-007
     title: Nhận diện crash, hang, lỗi tài nguyên và vi phạm bất biến
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1840,7 +1840,7 @@ menu:
     summary: ''
   - slug: fuzzing-random-data-008
     title: Thu nhỏ, phân loại và lưu đầu vào gây lỗi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1849,7 +1849,7 @@ menu:
     summary: ''
   - slug: fuzzing-random-data-009
     title: Chuyển trường hợp được phát hiện thành test hồi quy xác định
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1861,7 +1861,7 @@ menu:
   childs:
   - slug: mutation-testing-001
     title: Mutation testing đánh giá sức phát hiện lỗi của bộ test thế nào
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1870,7 +1870,7 @@ menu:
     summary: ''
   - slug: mutation-testing-002
     title: Mutation operator và lỗi giả lập trong mã
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1879,7 +1879,7 @@ menu:
     summary: ''
   - slug: mutation-testing-003
     title: Phân biệt mutant bị phát hiện, sống sót và không thể chạy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1888,7 +1888,7 @@ menu:
     summary: ''
   - slug: mutation-testing-004
     title: Mutant tương đương và khó khăn khi diễn giải kết quả
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1897,7 +1897,7 @@ menu:
     summary: ''
   - slug: mutation-testing-005
     title: Mutation score và phạm vi dữ liệu được tính
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1906,7 +1906,7 @@ menu:
     summary: ''
   - slug: mutation-testing-006
     title: Nhận diện test chạy qua mã nhưng không kiểm tra kết quả
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1915,7 +1915,7 @@ menu:
     summary: ''
   - slug: mutation-testing-007
     title: Dùng mutant sống sót để cải thiện dữ liệu hoặc assertion
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1924,7 +1924,7 @@ menu:
     summary: ''
   - slug: mutation-testing-008
     title: Ưu tiên mutation theo rủi ro và chi phí thực thi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1933,7 +1933,7 @@ menu:
     summary: ''
   - slug: mutation-testing-009
     title: Giới hạn của mutation testing so với chứng minh tính đúng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1945,7 +1945,7 @@ menu:
   childs:
   - slug: boundaries-and-test-doubles-001
     title: Chọn đơn vị hành vi và ranh giới của mỗi test
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1954,7 +1954,7 @@ menu:
     summary: ''
   - slug: boundaries-and-test-doubles-002
     title: Phân biệt dependency thật, dummy, stub, fake, spy và mock
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1963,7 +1963,7 @@ menu:
     summary: ''
   - slug: boundaries-and-test-doubles-003
     title: Thiết kế quan sát trạng thái so với xác minh tương tác
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1972,7 +1972,7 @@ menu:
     summary: ''
   - slug: boundaries-and-test-doubles-004
     title: Khi nào số lần gọi, thứ tự gọi hoặc tham số là yêu cầu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1981,7 +1981,7 @@ menu:
     summary: ''
   - slug: boundaries-and-test-doubles-005
     title: Tránh mô phỏng quá nhiều khiến test không kiểm tra hành vi thực
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1990,7 +1990,7 @@ menu:
     summary: ''
   - slug: boundaries-and-test-doubles-006
     title: Thiết kế test double theo hợp đồng của dependency
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1999,7 +1999,7 @@ menu:
     summary: ''
   - slug: boundaries-and-test-doubles-007
     title: Xác định phần cần kiểm tra lại với dependency thật
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2008,7 +2008,7 @@ menu:
     summary: ''
   - slug: boundaries-and-test-doubles-008
     title: Tách fixture khỏi kết quả mong đợi để tránh tự xác nhận
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2017,7 +2017,7 @@ menu:
     summary: ''
   - slug: boundaries-and-test-doubles-009
     title: Giữ khả năng thay đổi cấu trúc bên trong mà test vẫn có ý nghĩa
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2029,7 +2029,7 @@ menu:
   childs:
   - slug: api-and-contracts-001
     title: Thiết kế test theo endpoint, operation và quy tắc nghiệp vụ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2038,7 +2038,7 @@ menu:
     summary: ''
   - slug: api-and-contracts-002
     title: Method, route, parameter, header và payload
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2047,7 +2047,7 @@ menu:
     summary: ''
   - slug: api-and-contracts-003
     title: Status code, error structure và tác dụng phụ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2056,7 +2056,7 @@ menu:
     summary: ''
   - slug: api-and-contracts-004
     title: Trường bắt buộc, trường tùy chọn, null và giá trị mặc định
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2065,7 +2065,7 @@ menu:
     summary: ''
   - slug: api-and-contracts-005
     title: Vai trò người dùng, quyền truy cập và phạm vi tài nguyên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2074,7 +2074,7 @@ menu:
     summary: ''
   - slug: api-and-contracts-006
     title: Pagination, sorting, filtering và tính ổn định kết quả
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2083,7 +2083,7 @@ menu:
     summary: ''
   - slug: api-and-contracts-007
     title: Idempotency, yêu cầu trùng và thao tác được gửi lại
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2092,7 +2092,7 @@ menu:
     summary: ''
   - slug: api-and-contracts-008
     title: Khả năng tương thích khi producer và consumer khác phiên bản
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2101,7 +2101,7 @@ menu:
     summary: ''
   - slug: api-and-contracts-009
     title: Phân biệt kiểm tra schema với kiểm tra ngữ nghĩa hợp đồng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2110,7 +2110,7 @@ menu:
     summary: ''
   - slug: api-and-contracts-010
     title: Chọn phạm vi unit, integration hoặc contract test cho từng điều kiện
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2122,7 +2122,7 @@ menu:
   childs:
   - slug: data-and-transactions-001
     title: Thiết kế test cho constraint, quan hệ và bất biến dữ liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2131,7 +2131,7 @@ menu:
     summary: ''
   - slug: data-and-transactions-002
     title: Phân biệt trạng thái dữ liệu trong bộ nhớ với dữ liệu đã lưu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2140,7 +2140,7 @@ menu:
     summary: ''
   - slug: data-and-transactions-003
     title: Commit, rollback và thay đổi dở dang khi xảy ra lỗi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2149,7 +2149,7 @@ menu:
     summary: ''
   - slug: data-and-transactions-004
     title: Đầu vào trùng, cập nhật mất dữ liệu và xung đột phiên bản
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2158,7 +2158,7 @@ menu:
     summary: ''
   - slug: data-and-transactions-005
     title: Chọn dữ liệu cho truy vấn, phân trang và sắp xếp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2167,7 +2167,7 @@ menu:
     summary: ''
   - slug: data-and-transactions-006
     title: Thiết kế test cho migration và dữ liệu từ phiên bản cũ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2176,7 +2176,7 @@ menu:
     summary: ''
   - slug: data-and-transactions-007
     title: Xác định điều kiện cô lập dữ liệu giữa các test
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2185,7 +2185,7 @@ menu:
     summary: ''
   - slug: data-and-transactions-008
     title: Kiểm tra tác dụng phụ không xuất hiện sau giao dịch thất bại
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2197,7 +2197,7 @@ menu:
   childs:
   - slug: time-and-async-001
     title: Mô hình hóa sự kiện có thể xảy ra trước, đúng hoặc sau thời hạn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2206,7 +2206,7 @@ menu:
     summary: ''
   - slug: time-and-async-002
     title: Chọn thời gian giả lập và Clock cho hành vi theo thời gian
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2215,7 +2215,7 @@ menu:
     summary: ''
   - slug: time-and-async-003
     title: Múi giờ, DST, lịch và ranh giới ngày tháng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2224,7 +2224,7 @@ menu:
     summary: ''
   - slug: time-and-async-004
     title: Phân biệt tác vụ được tiếp nhận với tác vụ đã hoàn thành
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2233,7 +2233,7 @@ menu:
     summary: ''
   - slug: time-and-async-005
     title: Thiết kế oracle cho eventual consistency
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2242,7 +2242,7 @@ menu:
     summary: ''
   - slug: time-and-async-006
     title: Chờ điều kiện có giới hạn thay vì giả định thời gian sleep
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2251,7 +2251,7 @@ menu:
     summary: ''
   - slug: time-and-async-007
     title: Timeout, cancellation và công việc còn chạy sau khi dừng chờ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2260,7 +2260,7 @@ menu:
     summary: ''
   - slug: time-and-async-008
     title: Sự kiện đến muộn, sai thứ tự hoặc được phát lại
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2269,7 +2269,7 @@ menu:
     summary: ''
   - slug: time-and-async-009
     title: Xác định dữ liệu và bằng chứng cần giữ để tái hiện
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2281,7 +2281,7 @@ menu:
   childs:
   - slug: concurrency-001
     title: Nhận diện trạng thái chia sẻ và bất biến cần giữ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2290,7 +2290,7 @@ menu:
     summary: ''
   - slug: concurrency-002
     title: Thiết kế tình huống hai thao tác cạnh tranh cùng tài nguyên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2299,7 +2299,7 @@ menu:
     summary: ''
   - slug: concurrency-003
     title: Đồng bộ lịch thực thi bằng latch hoặc barrier
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2308,7 +2308,7 @@ menu:
     summary: ''
   - slug: concurrency-004
     title: Race condition, lost update và thao tác kiểm tra rồi cập nhật
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2317,7 +2317,7 @@ menu:
     summary: ''
   - slug: concurrency-005
     title: Xung đột khóa, deadlock và khả năng hoàn thành
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2326,7 +2326,7 @@ menu:
     summary: ''
   - slug: concurrency-006
     title: Yêu cầu trùng và tính nguyên tử của cơ chế idempotency
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2335,7 +2335,7 @@ menu:
     summary: ''
   - slug: concurrency-007
     title: Phân biệt nhiều kết quả hợp lệ với kết quả vi phạm hợp đồng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2344,7 +2344,7 @@ menu:
     summary: ''
   - slug: concurrency-008
     title: Giới hạn suy luận từ một lịch thực thi hoặc một lần chạy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2353,7 +2353,7 @@ menu:
     summary: ''
   - slug: concurrency-009
     title: Tách lỗi trong test harness khỏi lỗi đồng thời của sản phẩm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2365,7 +2365,7 @@ menu:
   childs:
   - slug: exceptions-and-recovery-001
     title: Liệt kê điểm có thể thất bại trong một luồng xử lý
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2374,7 +2374,7 @@ menu:
     summary: ''
   - slug: exceptions-and-recovery-002
     title: Thiết kế lỗi đầu vào, lỗi nghiệp vụ và lỗi dependency
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2383,7 +2383,7 @@ menu:
     summary: ''
   - slug: exceptions-and-recovery-003
     title: Timeout, retry, fallback và kết quả khi hết số lần thử
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2392,7 +2392,7 @@ menu:
     summary: ''
   - slug: exceptions-and-recovery-004
     title: Thất bại sau khi đã tạo một phần tác dụng phụ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2401,7 +2401,7 @@ menu:
     summary: ''
   - slug: exceptions-and-recovery-005
     title: Cleanup tài nguyên khi có exception hoặc cancellation
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2410,7 +2410,7 @@ menu:
     summary: ''
   - slug: exceptions-and-recovery-006
     title: Bù trừ, khôi phục và tiếp tục công việc bị ngắt
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2419,7 +2419,7 @@ menu:
     summary: ''
   - slug: exceptions-and-recovery-007
     title: Phân biệt báo lỗi đúng với che giấu lỗi ngoài chủ đích
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2428,7 +2428,7 @@ menu:
     summary: ''
   - slug: exceptions-and-recovery-008
     title: Kiểm tra trạng thái cuối cùng sau khi phục hồi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2437,7 +2437,7 @@ menu:
     summary: ''
   - slug: exceptions-and-recovery-009
     title: Chọn điểm gây lỗi có kiểm soát để kiểm chứng từng giả thuyết
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2449,7 +2449,7 @@ menu:
   childs:
   - slug: non-functional-requirements-001
     title: Chuyển yêu cầu chất lượng thành điều kiện và chỉ số có thể kiểm tra
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2458,7 +2458,7 @@ menu:
     summary: ''
   - slug: non-functional-requirements-002
     title: Thiết kế workload cho latency, throughput và mức sử dụng tài nguyên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2467,7 +2467,7 @@ menu:
     summary: ''
   - slug: non-functional-requirements-003
     title: Chọn ngưỡng, thời lượng và môi trường đo theo mục tiêu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2476,7 +2476,7 @@ menu:
     summary: ''
   - slug: non-functional-requirements-004
     title: Thiết kế tình huống bảo mật từ mối đe dọa và ranh giới tin cậy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2485,7 +2485,7 @@ menu:
     summary: ''
   - slug: non-functional-requirements-005
     title: Kiểm tra quyền, dữ liệu nhạy cảm và đầu vào không được tin cậy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2494,7 +2494,7 @@ menu:
     summary: ''
   - slug: non-functional-requirements-006
     title: Thiết kế tình huống độ tin cậy, gián đoạn và khôi phục
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2503,7 +2503,7 @@ menu:
     summary: ''
   - slug: non-functional-requirements-007
     title: Ma trận nền tảng, phiên bản và cấu hình cho khả năng tương thích
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2512,7 +2512,7 @@ menu:
     summary: ''
   - slug: non-functional-requirements-008
     title: Nhiệm vụ người dùng và tiêu chí khả năng sử dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2521,7 +2521,7 @@ menu:
     summary: ''
   - slug: non-functional-requirements-009
     title: Thiết kế điều kiện tiếp cận bằng bàn phím hoặc công nghệ hỗ trợ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2530,7 +2530,7 @@ menu:
     summary: ''
   - slug: non-functional-requirements-010
     title: Phân biệt test chức năng với bằng chứng định lượng về thuộc tính chất lượng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2542,7 +2542,7 @@ menu:
   childs:
   - slug: automation-design-001
     title: Chọn điểm vào và điểm quan sát ổn định cho test
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2551,7 +2551,7 @@ menu:
     summary: ''
   - slug: automation-design-002
     title: Arrange, Act, Assert và phân tách mục đích từng phần
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2560,7 +2560,7 @@ menu:
     summary: ''
   - slug: automation-design-003
     title: Ánh xạ Given, When, Then sang cấu trúc test thực thi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2569,7 +2569,7 @@ menu:
     summary: ''
   - slug: automation-design-004
     title: Tham số hóa test mà vẫn giữ tên và kết quả dễ hiểu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2578,7 +2578,7 @@ menu:
     summary: ''
   - slug: automation-design-005
     title: Thiết kế fixture tối thiểu, độc lập và có cleanup rõ ràng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2587,7 +2587,7 @@ menu:
     summary: ''
   - slug: automation-design-006
     title: Kiểm soát thời gian, tính ngẫu nhiên và dependency bên ngoài
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2596,7 +2596,7 @@ menu:
     summary: ''
   - slug: automation-design-007
     title: Assertion cụ thể với thông báo giúp chẩn đoán thất bại
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2605,7 +2605,7 @@ menu:
     summary: ''
   - slug: automation-design-008
     title: Tránh test phụ thuộc thứ tự hoặc trạng thái của test khác
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2614,7 +2614,7 @@ menu:
     summary: ''
   - slug: automation-design-009
     title: Chọn phần tự động hóa và phần cần đánh giá bởi con người
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2623,7 +2623,7 @@ menu:
     summary: ''
   - slug: automation-design-010
     title: Giữ mục đích nghiệp vụ khi chuyển test case sang mã
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2635,7 +2635,7 @@ menu:
   childs:
   - slug: coverage-and-traceability-001
     title: Xác định coverage item theo kỹ thuật thiết kế
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2644,7 +2644,7 @@ menu:
     summary: ''
   - slug: coverage-and-traceability-002
     title: Liên kết yêu cầu, rủi ro, điều kiện kiểm thử và test case
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2653,7 +2653,7 @@ menu:
     summary: ''
   - slug: coverage-and-traceability-003
     title: Ma trận truy vết và cách phát hiện yêu cầu chưa có test
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2662,7 +2662,7 @@ menu:
     summary: ''
   - slug: coverage-and-traceability-004
     title: Đối chiếu bao phủ lớp, biên, quy tắc, trạng thái và cấu trúc mã
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2671,7 +2671,7 @@ menu:
     summary: ''
   - slug: coverage-and-traceability-005
     title: Phân biệt thiết kế đủ test với test đã được thực thi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2680,7 +2680,7 @@ menu:
     summary: ''
   - slug: coverage-and-traceability-006
     title: Ghi lý do loại trừ trường hợp không khả thi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2689,7 +2689,7 @@ menu:
     summary: ''
   - slug: coverage-and-traceability-007
     title: Nhận diện test không liên kết với nhu cầu hoặc rủi ro rõ ràng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2698,7 +2698,7 @@ menu:
     summary: ''
   - slug: coverage-and-traceability-008
     title: Đánh giá độ sâu assertion bên cạnh độ rộng coverage
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2707,7 +2707,7 @@ menu:
     summary: ''
   - slug: coverage-and-traceability-009
     title: Trình bày khoảng trống bao phủ và rủi ro còn lại
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2719,7 +2719,7 @@ menu:
   childs:
   - slug: review-and-simplification-001
     title: Kiểm tra test có mục tiêu rõ, dữ liệu đủ và oracle đáng tin
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2728,7 +2728,7 @@ menu:
     summary: ''
   - slug: review-and-simplification-002
     title: Tìm trường hợp trùng, thiếu hoặc mâu thuẫn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2737,7 +2737,7 @@ menu:
     summary: ''
   - slug: review-and-simplification-003
     title: Rà soát phân lớp, biên và tổ hợp chưa được đại diện
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2746,7 +2746,7 @@ menu:
     summary: ''
   - slug: review-and-simplification-004
     title: Đối chiếu test với mô hình và quy tắc nghiệp vụ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2755,7 +2755,7 @@ menu:
     summary: ''
   - slug: review-and-simplification-005
     title: Tối giản bộ test mà vẫn giữ mức bao phủ và giá trị bảo vệ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2764,7 +2764,7 @@ menu:
     summary: ''
   - slug: review-and-simplification-006
     title: Phân biệt test dư thừa với test tương tự nhưng bắt lỗi khác
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2773,7 +2773,7 @@ menu:
     summary: ''
   - slug: review-and-simplification-007
     title: Ước lượng chi phí thực thi, điều tra và bảo trì
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2782,7 +2782,7 @@ menu:
     summary: ''
   - slug: review-and-simplification-008
     title: Rà soát chéo với người hiểu nghiệp vụ và người triển khai
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2791,7 +2791,7 @@ menu:
     summary: ''
   - slug: review-and-simplification-009
     title: Đánh giá thiết kế bằng lỗi thực tế hoặc mutant phù hợp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2803,7 +2803,7 @@ menu:
   childs:
   - slug: change-driven-design-001
     title: Phân tích tác động khi yêu cầu, API hoặc mô hình dữ liệu đổi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2812,7 +2812,7 @@ menu:
     summary: ''
   - slug: change-driven-design-002
     title: Xác định test cần thêm, sửa, giữ lại hoặc loại bỏ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2821,7 +2821,7 @@ menu:
     summary: ''
   - slug: change-driven-design-003
     title: Giữ lịch sử thay đổi kết quả mong đợi và lý do
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2830,7 +2830,7 @@ menu:
     summary: ''
   - slug: change-driven-design-004
     title: Bổ sung test từ lỗi đã phát hiện mà không chỉ sao chép tình huống duy nhất
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2839,7 +2839,7 @@ menu:
     summary: ''
   - slug: change-driven-design-005
     title: Cập nhật mô hình, dữ liệu và truy vết cùng test case
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2848,7 +2848,7 @@ menu:
     summary: ''
   - slug: change-driven-design-006
     title: Phân biệt thích nghi với yêu cầu mới và làm yếu điều kiện kiểm tra
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2857,7 +2857,7 @@ menu:
     summary: ''
   - slug: change-driven-design-007
     title: TDD và vai trò của việc thiết kế hành vi trước khi triển khai
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2866,7 +2866,7 @@ menu:
     summary: ''
   - slug: change-driven-design-008
     title: Duy trì đặc tả bằng ví dụ khi nhiều nhóm cùng phát triển
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2875,7 +2875,7 @@ menu:
     summary: ''
   - slug: change-driven-design-009
     title: Kiểm tra bộ test sau thay đổi vẫn bảo vệ hành vi cần thiết
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2887,7 +2887,7 @@ menu:
   childs:
   - slug: integrated-practice-001
     title: Thiết kế bộ test cho biểu mẫu bằng phân lớp và giá trị biên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2896,7 +2896,7 @@ menu:
     summary: ''
   - slug: integrated-practice-002
     title: Chuyển chính sách giảm giá hoặc phân quyền thành bảng quyết định
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2905,7 +2905,7 @@ menu:
     summary: ''
   - slug: integrated-practice-003
     title: Mô hình hóa vòng đời đơn hàng và sinh test chuyển trạng thái
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2914,7 +2914,7 @@ menu:
     summary: ''
   - slug: integrated-practice-004
     title: Tạo tập test cấu hình bằng pairwise có ràng buộc
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2923,7 +2923,7 @@ menu:
     summary: ''
   - slug: integrated-practice-005
     title: Thiết kế test cho biểu thức logic và giải thích mức bao phủ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2932,7 +2932,7 @@ menu:
     summary: ''
   - slug: integrated-practice-006
     title: Xây thuộc tính cùng generator cho collection hoặc phép chuyển đổi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2941,7 +2941,7 @@ menu:
     summary: ''
   - slug: integrated-practice-007
     title: Tìm lỗi parser bằng fuzzing rồi tạo test hồi quy tối thiểu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2950,7 +2950,7 @@ menu:
     summary: ''
   - slug: integrated-practice-008
     title: Cải thiện oracle dựa trên mutant sống sót
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2959,7 +2959,7 @@ menu:
     summary: ''
   - slug: integrated-practice-009
     title: Thiết kế tình huống timeout, xử lý trùng và lỗi đồng thời
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2968,7 +2968,7 @@ menu:
     summary: ''
   - slug: integrated-practice-010
     title: Bàn giao bộ test có mô hình, truy vết, ưu tiên và kết quả mong đợi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
