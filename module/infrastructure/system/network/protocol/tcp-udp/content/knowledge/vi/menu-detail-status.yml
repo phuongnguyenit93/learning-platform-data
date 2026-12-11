@@ -4,7 +4,7 @@ menu:
   childs:
   - slug: overview-001
     title: TCP và UDP là gì, giải quyết bài toán truyền dữ liệu nào
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -13,7 +13,7 @@ menu:
     summary: ''
   - slug: overview-002
     title: Vai trò của tầng giao vận trong mô hình TCP/IP
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -22,7 +22,7 @@ menu:
     summary: ''
   - slug: overview-003
     title: Mối liên hệ giữa ứng dụng, socket, TCP/UDP và IP
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -31,7 +31,7 @@ menu:
     summary: ''
   - slug: overview-004
     title: Luồng byte, đoạn TCP, gói UDP và gói IP
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -40,7 +40,7 @@ menu:
     summary: ''
   - slug: overview-005
     title: Kết nối, độ tin cậy, thứ tự và ranh giới thông điệp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -49,7 +49,7 @@ menu:
     summary: ''
   - slug: overview-006
     title: Băng thông, thông lượng, độ trễ, RTT và jitter
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -58,7 +58,7 @@ menu:
     summary: ''
   - slug: overview-007
     title: Mất gói, trùng gói và đảo thứ tự trên đường truyền
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -67,7 +67,7 @@ menu:
     summary: ''
   - slug: overview-008
     title: Phân biệt kiểm soát lỗi, điều khiển luồng và điều khiển tắc nghẽn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -76,7 +76,7 @@ menu:
     summary: ''
   - slug: overview-009
     title: Lộ trình học và kiến thức IP cần chuẩn bị
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -88,7 +88,7 @@ menu:
   childs:
   - slug: addresses-ports-001
     title: Địa chỉ IP và số cổng định danh đầu cuối như thế nào
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -97,7 +97,7 @@ menu:
     summary: ''
   - slug: addresses-ports-002
     title: Cổng nguồn, cổng đích và phân kênh tới tiến trình
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -106,7 +106,7 @@ menu:
     summary: ''
   - slug: addresses-ports-003
     title: Cổng phổ biến, cổng đăng ký và cổng tạm thời
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -115,7 +115,7 @@ menu:
     summary: ''
   - slug: addresses-ports-004
     title: Không gian cổng TCP và UDP độc lập với nhau
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -124,7 +124,7 @@ menu:
     summary: ''
   - slug: addresses-ports-005
     title: Bộ địa chỉ định danh luồng và kết nối
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -133,7 +133,7 @@ menu:
     summary: ''
   - slug: addresses-ports-006
     title: Địa chỉ wildcard, loopback và giao diện mạng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -142,7 +142,7 @@ menu:
     summary: ''
   - slug: addresses-ports-007
     title: Một cổng lắng nghe phục vụ nhiều kết nối TCP
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -151,7 +151,7 @@ menu:
     summary: ''
   - slug: addresses-ports-008
     title: Xung đột địa chỉ, chiếm cổng và nguyên tắc tái sử dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -160,7 +160,7 @@ menu:
     summary: ''
   - slug: addresses-ports-009
     title: IPv4, IPv6 và ứng dụng dùng hai ngăn xếp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -172,7 +172,7 @@ menu:
   childs:
   - slug: data-mtu-001
     title: Đóng gói dữ liệu từ ứng dụng xuống tầng liên kết
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -181,7 +181,7 @@ menu:
     summary: ''
   - slug: data-mtu-002
     title: TCP chia luồng dữ liệu thành các đoạn như thế nào
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -190,7 +190,7 @@ menu:
     summary: ''
   - slug: data-mtu-003
     title: UDP giữ ranh giới thông điệp như thế nào
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -199,7 +199,7 @@ menu:
     summary: ''
   - slug: data-mtu-004
     title: MTU, MSS, phần đầu giao thức và tải hữu ích
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -208,7 +208,7 @@ menu:
     summary: ''
   - slug: data-mtu-005
     title: Phân mảnh IP khác với phân đoạn TCP
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -217,7 +217,7 @@ menu:
     summary: ''
   - slug: data-mtu-006
     title: Khác biệt phân mảnh giữa IPv4 và IPv6
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -226,7 +226,7 @@ menu:
     summary: ''
   - slug: data-mtu-007
     title: Path MTU Discovery và vai trò của ICMP
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -235,7 +235,7 @@ menu:
     summary: ''
   - slug: data-mtu-008
     title: Packetization Layer PMTU Discovery và đường truyền chặn ICMP
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -244,7 +244,7 @@ menu:
     summary: ''
   - slug: data-mtu-009
     title: Kích thước gói, chi phí đóng gói và nguy cơ mất toàn bộ thông điệp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -253,7 +253,7 @@ menu:
     summary: ''
   - slug: data-mtu-010
     title: Jumbo frame, đường hầm và MTU hiệu dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -265,7 +265,7 @@ menu:
   childs:
   - slug: tcp-header-001
     title: Cấu trúc đoạn TCP và độ dài phần đầu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -274,7 +274,7 @@ menu:
     summary: ''
   - slug: tcp-header-002
     title: Cổng nguồn và cổng đích trong phần đầu TCP
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -283,7 +283,7 @@ menu:
     summary: ''
   - slug: tcp-header-003
     title: Sequence Number và Acknowledgment Number
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -292,7 +292,7 @@ menu:
     summary: ''
   - slug: tcp-header-004
     title: Data Offset, vùng dự trữ và cách xác định tải hữu ích
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -301,7 +301,7 @@ menu:
     summary: ''
   - slug: tcp-header-005
     title: Các cờ SYN, ACK, FIN và RST
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -310,7 +310,7 @@ menu:
     summary: ''
   - slug: tcp-header-006
     title: Các cờ PSH, URG, ECE và CWR
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -319,7 +319,7 @@ menu:
     summary: ''
   - slug: tcp-header-007
     title: Window và ý nghĩa cửa sổ quảng bá
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -328,7 +328,7 @@ menu:
     summary: ''
   - slug: tcp-header-008
     title: Checksum TCP và phần đầu giả IP
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -337,7 +337,7 @@ menu:
     summary: ''
   - slug: tcp-header-009
     title: Urgent Pointer và giới hạn dữ liệu khẩn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -346,7 +346,7 @@ menu:
     summary: ''
   - slug: tcp-header-010
     title: Vùng Options và Padding
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -355,7 +355,7 @@ menu:
     summary: ''
   - slug: tcp-header-011
     title: Đọc một đoạn TCP từ bản chụp lưu lượng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -367,7 +367,7 @@ menu:
   childs:
   - slug: tcp-handshake-001
     title: Mở chủ động, mở thụ động và vai trò hai đầu kết nối
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -376,7 +376,7 @@ menu:
     summary: ''
   - slug: tcp-handshake-002
     title: Bắt tay ba bước SYN, SYN-ACK và ACK
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -385,7 +385,7 @@ menu:
     summary: ''
   - slug: tcp-handshake-003
     title: Initial Sequence Number và đồng bộ số thứ tự
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -394,7 +394,7 @@ menu:
     summary: ''
   - slug: tcp-handshake-004
     title: Thương lượng MSS, Window Scale, SACK và Timestamp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -403,7 +403,7 @@ menu:
     summary: ''
   - slug: tcp-handshake-005
     title: SYN bị mất, SYN-ACK bị mất và truyền lại khi bắt tay
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -412,7 +412,7 @@ menu:
     summary: ''
   - slug: tcp-handshake-006
     title: ACK cuối bị mất và cách kết nối tiếp tục được xác nhận
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -421,7 +421,7 @@ menu:
     summary: ''
   - slug: tcp-handshake-007
     title: Kết nối bị từ chối, bị lọc và hết thời gian chờ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -430,7 +430,7 @@ menu:
     summary: ''
   - slug: tcp-handshake-008
     title: SYN backlog, hàng đợi accept và giới hạn tiếp nhận
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -439,7 +439,7 @@ menu:
     summary: ''
   - slug: tcp-handshake-009
     title: Mở đồng thời và các chuyển trạng thái liên quan
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -448,7 +448,7 @@ menu:
     summary: ''
   - slug: tcp-handshake-010
     title: 'TCP Fast Open: mục tiêu, điều kiện và giới hạn'
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -460,7 +460,7 @@ menu:
   childs:
   - slug: tcp-connection-close-001
     title: Đóng có trật tự bằng FIN và ACK
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -469,7 +469,7 @@ menu:
     summary: ''
   - slug: tcp-connection-close-002
     title: Đóng một chiều và trạng thái half-close
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -478,7 +478,7 @@ menu:
     summary: ''
   - slug: tcp-connection-close-003
     title: Phân biệt đóng chiều gửi với đóng toàn bộ socket
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -487,7 +487,7 @@ menu:
     summary: ''
   - slug: tcp-connection-close-004
     title: Đóng chủ động, đóng thụ động và đóng đồng thời
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -496,7 +496,7 @@ menu:
     summary: ''
   - slug: tcp-connection-close-005
     title: EOF khi đọc và dữ liệu còn lại trong bộ đệm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -505,7 +505,7 @@ menu:
     summary: ''
   - slug: tcp-connection-close-006
     title: RST và đóng kết nối đột ngột
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -514,7 +514,7 @@ menu:
     summary: ''
   - slug: tcp-connection-close-007
     title: FIN bị mất, ACK bị mất và quá trình truyền lại
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -523,7 +523,7 @@ menu:
     summary: ''
   - slug: tcp-connection-close-008
     title: SO_LINGER và ảnh hưởng tới close
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -532,7 +532,7 @@ menu:
     summary: ''
   - slug: tcp-connection-close-009
     title: Vòng đời kết nối dài và lựa chọn tái sử dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -541,7 +541,7 @@ menu:
     summary: ''
   - slug: tcp-connection-close-010
     title: Dọn tài nguyên khi ứng dụng lỗi hoặc tiến trình kết thúc
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -553,7 +553,7 @@ menu:
   childs:
   - slug: tcp-states-001
     title: Sơ đồ trạng thái và cách đọc chuyển trạng thái
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -562,7 +562,7 @@ menu:
     summary: ''
   - slug: tcp-states-002
     title: CLOSED và LISTEN
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -571,7 +571,7 @@ menu:
     summary: ''
   - slug: tcp-states-003
     title: SYN-SENT và SYN-RECEIVED
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -580,7 +580,7 @@ menu:
     summary: ''
   - slug: tcp-states-004
     title: ESTABLISHED
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -589,7 +589,7 @@ menu:
     summary: ''
   - slug: tcp-states-005
     title: FIN-WAIT-1 và FIN-WAIT-2
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -598,7 +598,7 @@ menu:
     summary: ''
   - slug: tcp-states-006
     title: CLOSE-WAIT và LAST-ACK
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -607,7 +607,7 @@ menu:
     summary: ''
   - slug: tcp-states-007
     title: CLOSING
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -616,7 +616,7 @@ menu:
     summary: ''
   - slug: tcp-states-008
     title: TIME-WAIT, 2MSL và ngăn đoạn cũ lẫn vào kết nối mới
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -625,7 +625,7 @@ menu:
     summary: ''
   - slug: tcp-states-009
     title: Phân biệt nhiều TIME-WAIT với rò rỉ CLOSE-WAIT
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -634,7 +634,7 @@ menu:
     summary: ''
   - slug: tcp-states-010
     title: Đối chiếu trạng thái hai đầu qua một phiên kết nối
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -646,7 +646,7 @@ menu:
   childs:
   - slug: sequencing-acknowledgments-001
     title: Số thứ tự đếm byte thay vì đếm gói
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -655,7 +655,7 @@ menu:
     summary: ''
   - slug: sequencing-acknowledgments-002
     title: SYN và FIN chiếm không gian số thứ tự
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -664,7 +664,7 @@ menu:
     summary: ''
   - slug: sequencing-acknowledgments-003
     title: ACK tích lũy và byte tiếp theo được mong đợi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -673,7 +673,7 @@ menu:
     summary: ''
   - slug: sequencing-acknowledgments-004
     title: Số thứ tự tương đối trong công cụ bắt gói
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -682,7 +682,7 @@ menu:
     summary: ''
   - slug: sequencing-acknowledgments-005
     title: Tràn vòng số thứ tự và so sánh trong không gian tuần hoàn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -691,7 +691,7 @@ menu:
     summary: ''
   - slug: sequencing-acknowledgments-006
     title: Nhận đoạn đến sai thứ tự và ghép lại luồng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -700,7 +700,7 @@ menu:
     summary: ''
   - slug: sequencing-acknowledgments-007
     title: Loại bỏ dữ liệu trùng và xử lý đoạn chồng lấn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -709,7 +709,7 @@ menu:
     summary: ''
   - slug: sequencing-acknowledgments-008
     title: Duplicate ACK và ý nghĩa của khoảng trống dữ liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -718,7 +718,7 @@ menu:
     summary: ''
   - slug: sequencing-acknowledgments-009
     title: SACK mô tả các khối dữ liệu đã nhận
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -727,7 +727,7 @@ menu:
     summary: ''
   - slug: sequencing-acknowledgments-010
     title: ACK xác nhận TCP đã nhận dữ liệu, chưa chứng minh nghiệp vụ hoàn tất
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -739,7 +739,7 @@ menu:
   childs:
   - slug: packet-loss-recovery-001
     title: Phân biệt mất đoạn dữ liệu với mất ACK
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -748,7 +748,7 @@ menu:
     summary: ''
   - slug: packet-loss-recovery-002
     title: Truyền lại khi hết thời gian chờ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -757,7 +757,7 @@ menu:
     summary: ''
   - slug: packet-loss-recovery-003
     title: Fast Retransmit dựa trên ACK trùng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -766,7 +766,7 @@ menu:
     summary: ''
   - slug: packet-loss-recovery-004
     title: Fast Recovery và quan hệ với cửa sổ tắc nghẽn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -775,7 +775,7 @@ menu:
     summary: ''
   - slug: packet-loss-recovery-005
     title: Phục hồi nhiều đoạn mất bằng SACK
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -784,7 +784,7 @@ menu:
     summary: ''
   - slug: packet-loss-recovery-006
     title: RACK và phát hiện mất gói theo thời gian
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -793,7 +793,7 @@ menu:
     summary: ''
   - slug: packet-loss-recovery-007
     title: Tail Loss Probe và mất gói ở cuối đợt truyền
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -802,7 +802,7 @@ menu:
     summary: ''
   - slug: packet-loss-recovery-008
     title: Truyền lại giả do đảo thứ tự hoặc độ trễ biến động
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -811,7 +811,7 @@ menu:
     summary: ''
   - slug: packet-loss-recovery-009
     title: DSACK và nhận biết dữ liệu bị nhận trùng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -820,7 +820,7 @@ menu:
     summary: ''
   - slug: packet-loss-recovery-010
     title: Giới hạn của độ tin cậy khi kết nối bị đứt
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -832,7 +832,7 @@ menu:
   childs:
   - slug: flow-control-001
     title: Bộ đệm gửi và bộ đệm nhận
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -841,7 +841,7 @@ menu:
     summary: ''
   - slug: flow-control-002
     title: Receive Window bảo vệ bên nhận
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -850,7 +850,7 @@ menu:
     summary: ''
   - slug: flow-control-003
     title: Send Window và lượng dữ liệu chưa được xác nhận
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -859,7 +859,7 @@ menu:
     summary: ''
   - slug: flow-control-004
     title: Ứng dụng đọc chậm tác động tới luồng TCP
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -868,7 +868,7 @@ menu:
     summary: ''
   - slug: flow-control-005
     title: Window Scale và kết nối có tích băng thông–độ trễ lớn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -877,7 +877,7 @@ menu:
     summary: ''
   - slug: flow-control-006
     title: Zero Window, Window Update và Zero Window Probe
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -886,7 +886,7 @@ menu:
     summary: ''
   - slug: flow-control-007
     title: Persist Timer và tránh bế tắc khi mất cập nhật cửa sổ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -895,7 +895,7 @@ menu:
     summary: ''
   - slug: flow-control-008
     title: Silly Window Syndrome và cách tránh truyền quá nhỏ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -904,7 +904,7 @@ menu:
     summary: ''
   - slug: flow-control-009
     title: Backpressure từ socket lên xử lý của ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -913,7 +913,7 @@ menu:
     summary: ''
   - slug: flow-control-010
     title: Phân biệt nghẽn bên nhận với nghẽn trên mạng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -925,7 +925,7 @@ menu:
   childs:
   - slug: congestion-control-001
     title: Tắc nghẽn mạng, hàng đợi và dấu hiệu mất gói
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -934,7 +934,7 @@ menu:
     summary: ''
   - slug: congestion-control-002
     title: Congestion Window, Receive Window và lượng dữ liệu đang bay
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -943,7 +943,7 @@ menu:
     summary: ''
   - slug: congestion-control-003
     title: Slow Start và ngưỡng ssthresh
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -952,7 +952,7 @@ menu:
     summary: ''
   - slug: congestion-control-004
     title: Congestion Avoidance và nguyên lý AIMD
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -961,7 +961,7 @@ menu:
     summary: ''
   - slug: congestion-control-005
     title: Phản ứng với timeout so với phát hiện mất gói nhanh
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -970,7 +970,7 @@ menu:
     summary: ''
   - slug: congestion-control-006
     title: TCP Tahoe, Reno và NewReno
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -979,7 +979,7 @@ menu:
     summary: ''
   - slug: congestion-control-007
     title: CUBIC và tăng cửa sổ theo thời gian
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -988,7 +988,7 @@ menu:
     summary: ''
   - slug: congestion-control-008
     title: BBR và cách tiếp cận dựa trên mô hình đường truyền
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -997,7 +997,7 @@ menu:
     summary: ''
   - slug: congestion-control-009
     title: ECN, ECE và CWR
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1006,7 +1006,7 @@ menu:
     summary: ''
   - slug: congestion-control-010
     title: Pacing, ACK Clock và độ dồn của lưu lượng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1015,7 +1015,7 @@ menu:
     summary: ''
   - slug: congestion-control-011
     title: Cạnh tranh giữa các luồng và tính công bằng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1024,7 +1024,7 @@ menu:
     summary: ''
   - slug: congestion-control-012
     title: Bufferbloat, AQM và giới hạn của điều khiển tắc nghẽn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1036,7 +1036,7 @@ menu:
   childs:
   - slug: tcp-timers-001
     title: RTT mẫu, SRTT và độ biến thiên RTT
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1045,7 +1045,7 @@ menu:
     summary: ''
   - slug: tcp-timers-002
     title: Tính RTO và lý do RTO khác RTT
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1054,7 +1054,7 @@ menu:
     summary: ''
   - slug: tcp-timers-003
     title: Thuật toán Karn và mẫu RTT sau truyền lại
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1063,7 +1063,7 @@ menu:
     summary: ''
   - slug: tcp-timers-004
     title: Exponential Backoff khi liên tiếp hết thời gian chờ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1072,7 +1072,7 @@ menu:
     summary: ''
   - slug: tcp-timers-005
     title: Delayed ACK Timer
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1081,7 +1081,7 @@ menu:
     summary: ''
   - slug: tcp-timers-006
     title: 'Keepalive: thời gian nhàn rỗi, khoảng thăm dò và số lần thử'
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1090,7 +1090,7 @@ menu:
     summary: ''
   - slug: tcp-timers-007
     title: TCP User Timeout và dữ liệu chưa được xác nhận
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1099,7 +1099,7 @@ menu:
     summary: ''
   - slug: tcp-timers-008
     title: Phân biệt connect timeout, read timeout và write timeout của ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1108,7 +1108,7 @@ menu:
     summary: ''
   - slug: tcp-timers-009
     title: Giới hạn thời gian cho toàn bộ yêu cầu và ngân sách thử lại
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1120,7 +1120,7 @@ menu:
   childs:
   - slug: tcp-options-001
     title: MSS được quảng bá ở đâu và không phải MTU
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1129,7 +1129,7 @@ menu:
     summary: ''
   - slug: tcp-options-002
     title: Window Scale và phạm vi áp dụng sau bắt tay
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1138,7 +1138,7 @@ menu:
     summary: ''
   - slug: tcp-options-003
     title: SACK Permitted và các khối SACK
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1147,7 +1147,7 @@ menu:
     summary: ''
   - slug: tcp-options-004
     title: Timestamp, đo RTT và PAWS
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1156,7 +1156,7 @@ menu:
     summary: ''
   - slug: tcp-options-005
     title: TCP Fast Open Cookie
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1165,7 +1165,7 @@ menu:
     summary: ''
   - slug: tcp-options-006
     title: NOP, End of Option List và giới hạn vùng tùy chọn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1174,7 +1174,7 @@ menu:
     summary: ''
   - slug: tcp-options-007
     title: Khả năng tương thích khi middlebox xử lý tùy chọn TCP
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1183,7 +1183,7 @@ menu:
     summary: ''
   - slug: tcp-options-008
     title: Quan sát tùy chọn được hỗ trợ và thực sự được thương lượng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1195,7 +1195,7 @@ menu:
   childs:
   - slug: tcp-stream-behavior-001
     title: Một lần write không tương ứng một lần read
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1204,7 +1204,7 @@ menu:
     summary: ''
   - slug: tcp-stream-behavior-002
     title: Đọc thiếu, ghi thiếu và lặp cho đến khi đủ dữ liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1213,7 +1213,7 @@ menu:
     summary: ''
   - slug: tcp-stream-behavior-003
     title: Gộp dữ liệu và chia nhỏ dữ liệu ở phía nhận
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1222,7 +1222,7 @@ menu:
     summary: ''
   - slug: tcp-stream-behavior-004
     title: Head-of-Line Blocking trên một luồng TCP
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1231,7 +1231,7 @@ menu:
     summary: ''
   - slug: tcp-stream-behavior-005
     title: Nagle và TCP_NODELAY
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1240,7 +1240,7 @@ menu:
     summary: ''
   - slug: tcp-stream-behavior-006
     title: Tương tác giữa Nagle, gói nhỏ và Delayed ACK
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1249,7 +1249,7 @@ menu:
     summary: ''
   - slug: tcp-stream-behavior-007
     title: PSH không tạo ranh giới thông điệp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1258,7 +1258,7 @@ menu:
     summary: ''
   - slug: tcp-stream-behavior-008
     title: Dữ liệu khẩn và giới hạn khi dùng OOB
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1267,7 +1267,7 @@ menu:
     summary: ''
   - slug: tcp-stream-behavior-009
     title: Kết nối nửa sống, mất mạng im lặng và phát hiện lỗi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1276,7 +1276,7 @@ menu:
     summary: ''
   - slug: tcp-stream-behavior-010
     title: Keepalive TCP khác heartbeat của ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1288,7 +1288,7 @@ menu:
   childs:
   - slug: udp-header-001
     title: Cấu trúc UDP datagram và phần đầu 8 byte
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1297,7 +1297,7 @@ menu:
     summary: ''
   - slug: udp-header-002
     title: Cổng nguồn và cổng đích trong phần đầu UDP
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1306,7 +1306,7 @@ menu:
     summary: ''
   - slug: udp-header-003
     title: Length bao gồm phần đầu và dữ liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1315,7 +1315,7 @@ menu:
     summary: ''
   - slug: udp-header-004
     title: Checksum UDP và phần đầu giả IP
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1324,7 +1324,7 @@ menu:
     summary: ''
   - slug: udp-header-005
     title: Ý nghĩa checksum bằng 0 trong IPv4
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1333,7 +1333,7 @@ menu:
     summary: ''
   - slug: udp-header-006
     title: Yêu cầu checksum trong IPv6 và phạm vi ngoại lệ chuyên biệt
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1342,7 +1342,7 @@ menu:
     summary: ''
   - slug: udp-header-007
     title: Checksum phát hiện lỗi nhưng không cung cấp xác thực
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1351,7 +1351,7 @@ menu:
     summary: ''
   - slug: udp-header-008
     title: Datagram không có tải và giới hạn độ dài
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1360,7 +1360,7 @@ menu:
     summary: ''
   - slug: udp-header-009
     title: Giới hạn payload thực tế theo MTU đường truyền
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1372,7 +1372,7 @@ menu:
   childs:
   - slug: udp-operation-001
     title: Gửi và nhận không cần bắt tay giao thức
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1381,7 +1381,7 @@ menu:
     summary: ''
   - slug: udp-operation-002
     title: Mỗi datagram là một thông điệp độc lập
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1390,7 +1390,7 @@ menu:
     summary: ''
   - slug: udp-operation-003
     title: Mất, trùng và đảo thứ tự datagram
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1399,7 +1399,7 @@ menu:
     summary: ''
   - slug: udp-operation-004
     title: Datagram lớn hơn bộ đệm đọc và nguy cơ bị cắt
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1408,7 +1408,7 @@ menu:
     summary: ''
   - slug: udp-operation-005
     title: Tràn bộ đệm nhận và mất gói trong máy đích
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1417,7 +1417,7 @@ menu:
     summary: ''
   - slug: udp-operation-006
     title: UDP socket đã connect và khác biệt với kết nối TCP
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1426,7 +1426,7 @@ menu:
     summary: ''
   - slug: udp-operation-007
     title: ICMP báo lỗi và cách lỗi được chuyển tới ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1435,7 +1435,7 @@ menu:
     summary: ''
   - slug: udp-operation-008
     title: Unicast, broadcast và multicast
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1444,7 +1444,7 @@ menu:
     summary: ''
   - slug: udp-operation-009
     title: Broadcast IPv4, multicast IPv6 và phạm vi truyền
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1453,7 +1453,7 @@ menu:
     summary: ''
   - slug: udp-operation-010
     title: UDP không tự điều khiển luồng hay tắc nghẽn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1465,7 +1465,7 @@ menu:
   childs:
   - slug: udp-reliability-001
     title: Chọn độ tin cậy theo yêu cầu thông điệp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1474,7 +1474,7 @@ menu:
     summary: ''
   - slug: udp-reliability-002
     title: Định danh phiên, số thứ tự và số thứ tự thông điệp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1483,7 +1483,7 @@ menu:
     summary: ''
   - slug: udp-reliability-003
     title: ACK, NACK và cơ chế truyền lại ở tầng ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1492,7 +1492,7 @@ menu:
     summary: ''
   - slug: udp-reliability-004
     title: Chống xử lý trùng bằng mã yêu cầu và tính lũy đẳng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1501,7 +1501,7 @@ menu:
     summary: ''
   - slug: udp-reliability-005
     title: Sắp xếp lại thông điệp và giới hạn thời gian chờ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1510,7 +1510,7 @@ menu:
     summary: ''
   - slug: udp-reliability-006
     title: Chia thông điệp và ghép lại có giới hạn tài nguyên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1519,7 +1519,7 @@ menu:
     summary: ''
   - slug: udp-reliability-007
     title: Kiểm soát tốc độ gửi và phản ứng với tắc nghẽn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1528,7 +1528,7 @@ menu:
     summary: ''
   - slug: udp-reliability-008
     title: Jitter Buffer, thời hạn phát và loại dữ liệu quá muộn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1537,7 +1537,7 @@ menu:
     summary: ''
   - slug: udp-reliability-009
     title: Forward Error Correction và đánh đổi dung lượng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1546,7 +1546,7 @@ menu:
     summary: ''
   - slug: udp-reliability-010
     title: Ranh giới giữa tự xây giao thức và dùng giao thức đã có
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1558,7 +1558,7 @@ menu:
   childs:
   - slug: tcp-vs-udp-001
     title: So sánh kết nối, thứ tự, độ tin cậy và ranh giới thông điệp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1567,7 +1567,7 @@ menu:
     summary: ''
   - slug: tcp-vs-udp-002
     title: So sánh chi phí bắt tay, phần đầu và trạng thái kết nối
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1576,7 +1576,7 @@ menu:
     summary: ''
   - slug: tcp-vs-udp-003
     title: UDP không mặc nhiên nhanh hơn TCP
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1585,7 +1585,7 @@ menu:
     summary: ''
   - slug: tcp-vs-udp-004
     title: TCP không đảm bảo thời hạn giao dữ liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1594,7 +1594,7 @@ menu:
     summary: ''
   - slug: tcp-vs-udp-005
     title: Truyền tệp, truy vấn dữ liệu và giao dịch nghiệp vụ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1603,7 +1603,7 @@ menu:
     summary: ''
   - slug: tcp-vs-udp-006
     title: Âm thanh, video thời gian thực và trò chơi trực tuyến
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1612,7 +1612,7 @@ menu:
     summary: ''
   - slug: tcp-vs-udp-007
     title: DNS dùng UDP và chuyển sang TCP trong những tình huống nào
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1621,7 +1621,7 @@ menu:
     summary: ''
   - slug: tcp-vs-udp-008
     title: HTTP/1.1, HTTP/2 dùng TCP và HTTP/3 dùng QUIC trên UDP
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1630,7 +1630,7 @@ menu:
     summary: ''
   - slug: tcp-vs-udp-009
     title: QUIC bổ sung những gì so với UDP thuần
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1639,7 +1639,7 @@ menu:
     summary: ''
   - slug: tcp-vs-udp-010
     title: Tiêu chí chọn giao thức theo mạng, tải và cách xử lý lỗi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1651,7 +1651,7 @@ menu:
   childs:
   - slug: socket-model-001
     title: Socket API và ranh giới giữa ứng dụng với hệ điều hành
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1660,7 +1660,7 @@ menu:
     summary: ''
   - slug: socket-model-002
     title: socket, bind, listen, accept, connect và close
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1669,7 +1669,7 @@ menu:
     summary: ''
   - slug: socket-model-003
     title: Socket lắng nghe và socket kết nối sau accept
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1678,7 +1678,7 @@ menu:
     summary: ''
   - slug: socket-model-004
     title: send, recv, sendto và recvfrom
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1687,7 +1687,7 @@ menu:
     summary: ''
   - slug: socket-model-005
     title: Blocking, non-blocking và mã lỗi cần xử lý
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1696,7 +1696,7 @@ menu:
     summary: ''
   - slug: socket-model-006
     title: Readiness khác với completion
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1705,7 +1705,7 @@ menu:
     summary: ''
   - slug: socket-model-007
     title: Select, poll, epoll và kqueue ở mức khái niệm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1714,7 +1714,7 @@ menu:
     summary: ''
   - slug: socket-model-008
     title: File descriptor, giới hạn tiến trình và vòng đời tài nguyên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1723,7 +1723,7 @@ menu:
     summary: ''
   - slug: socket-model-009
     title: SO_REUSEADDR và SO_REUSEPORT phụ thuộc hệ điều hành
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1732,7 +1732,7 @@ menu:
     summary: ''
   - slug: socket-model-010
     title: Địa chỉ đích, giao diện nguồn và lựa chọn cổng tạm thời
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1744,7 +1744,7 @@ menu:
   childs:
   - slug: tcp-programming-001
     title: Thiết kế TCP client và server tối thiểu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1753,7 +1753,7 @@ menu:
     summary: ''
   - slug: tcp-programming-002
     title: Vòng lặp accept và xử lý từng kết nối
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1762,7 +1762,7 @@ menu:
     summary: ''
   - slug: tcp-programming-003
     title: Đóng khung thông điệp bằng độ dài, dấu phân cách hoặc độ dài cố định
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1771,7 +1771,7 @@ menu:
     summary: ''
   - slug: tcp-programming-004
     title: Giới hạn kích thước thông điệp và kiểm tra dữ liệu đầu vào
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1780,7 +1780,7 @@ menu:
     summary: ''
   - slug: tcp-programming-005
     title: Đọc đủ khung, xử lý nhiều khung và khung chưa hoàn chỉnh
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1789,7 +1789,7 @@ menu:
     summary: ''
   - slug: tcp-programming-006
     title: Mã hóa ký tự, byte order và tuần tự hóa dữ liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1798,7 +1798,7 @@ menu:
     summary: ''
   - slug: tcp-programming-007
     title: Quản lý timeout, hủy thao tác và đóng tài nguyên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1807,7 +1807,7 @@ menu:
     summary: ''
   - slug: tcp-programming-008
     title: Request ID, phản hồi nghiệp vụ và giới hạn của retry
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1816,7 +1816,7 @@ menu:
     summary: ''
   - slug: tcp-programming-009
     title: Connection Pool, kết nối dài và phát hiện kết nối hỏng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1825,7 +1825,7 @@ menu:
     summary: ''
   - slug: tcp-programming-010
     title: Socket, ServerSocket và SocketChannel trong Java
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1837,7 +1837,7 @@ menu:
   childs:
   - slug: udp-programming-001
     title: Thiết kế UDP sender và receiver tối thiểu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1846,7 +1846,7 @@ menu:
     summary: ''
   - slug: udp-programming-002
     title: Bind cổng nhận, chọn đích và phân biệt từng bên gửi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1855,7 +1855,7 @@ menu:
     summary: ''
   - slug: udp-programming-003
     title: Chuẩn bị bộ đệm nhận và phát hiện nguy cơ cắt datagram
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1864,7 +1864,7 @@ menu:
     summary: ''
   - slug: udp-programming-004
     title: Giới hạn kích thước thông điệp trước khi gửi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1873,7 +1873,7 @@ menu:
     summary: ''
   - slug: udp-programming-005
     title: Timeout nhận và tổ chức vòng lặp xử lý
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1882,7 +1882,7 @@ menu:
     summary: ''
   - slug: udp-programming-006
     title: Quản lý số thứ tự, trùng gói và dữ liệu hết hạn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1891,7 +1891,7 @@ menu:
     summary: ''
   - slug: udp-programming-007
     title: Join, leave và giao diện mạng của nhóm multicast
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1900,7 +1900,7 @@ menu:
     summary: ''
   - slug: udp-programming-008
     title: TTL hoặc Hop Limit và phạm vi multicast
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1909,7 +1909,7 @@ menu:
     summary: ''
   - slug: udp-programming-009
     title: DatagramSocket, DatagramPacket và DatagramChannel trong Java
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1918,7 +1918,7 @@ menu:
     summary: ''
   - slug: udp-programming-010
     title: Thiết kế phản hồi an toàn và giới hạn lưu lượng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1930,7 +1930,7 @@ menu:
   childs:
   - slug: concurrency-io-001
     title: Một luồng cho mỗi kết nối và giới hạn tài nguyên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1939,7 +1939,7 @@ menu:
     summary: ''
   - slug: concurrency-io-002
     title: Thread Pool và hàng đợi xử lý có giới hạn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1948,7 +1948,7 @@ menu:
     summary: ''
   - slug: concurrency-io-003
     title: Event Loop và I/O không chặn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1957,7 +1957,7 @@ menu:
     summary: ''
   - slug: concurrency-io-004
     title: Selector, SelectionKey và trạng thái đọc/ghi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1966,7 +1966,7 @@ menu:
     summary: ''
   - slug: concurrency-io-005
     title: Bộ đệm đọc/ghi theo kết nối và quản lý partial I/O
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1975,7 +1975,7 @@ menu:
     summary: ''
   - slug: concurrency-io-006
     title: Hàng đợi ghi, backpressure và bên nhận chậm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1984,7 +1984,7 @@ menu:
     summary: ''
   - slug: concurrency-io-007
     title: Virtual Thread trong Java và yêu cầu kiểm soát số kết nối
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1993,7 +1993,7 @@ menu:
     summary: ''
   - slug: concurrency-io-008
     title: An toàn dữ liệu khi nhiều tác vụ dùng cùng socket
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2002,7 +2002,7 @@ menu:
     summary: ''
   - slug: concurrency-io-009
     title: Dừng server có trật tự và hoàn tất dữ liệu đang xử lý
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2014,7 +2014,7 @@ menu:
   childs:
   - slug: performance-001
     title: Bandwidth–Delay Product và kích thước cửa sổ cần thiết
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2023,7 +2023,7 @@ menu:
     summary: ''
   - slug: performance-002
     title: Đo thông lượng hữu ích thay vì chỉ đếm byte trên đường truyền
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2032,7 +2032,7 @@ menu:
     summary: ''
   - slug: performance-003
     title: Độ trễ trung bình, p95, p99 và độ biến thiên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2041,7 +2041,7 @@ menu:
     summary: ''
   - slug: performance-004
     title: Kích thước bộ đệm socket và giới hạn tự điều chỉnh
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2050,7 +2050,7 @@ menu:
     summary: ''
   - slug: performance-005
     title: Gói nhỏ, batching và đánh đổi độ trễ–thông lượng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2059,7 +2059,7 @@ menu:
     summary: ''
   - slug: performance-006
     title: Zero-copy, sendfile và phạm vi lợi ích
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2068,7 +2068,7 @@ menu:
     summary: ''
   - slug: performance-007
     title: TSO, GSO, GRO, LRO và sai khác khi quan sát trên máy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2077,7 +2077,7 @@ menu:
     summary: ''
   - slug: performance-008
     title: Checksum offload và cảnh báo checksum giả trong bản chụp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2086,7 +2086,7 @@ menu:
     summary: ''
   - slug: performance-009
     title: CPU, NIC, IRQ và điểm nghẽn xử lý gói
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2095,7 +2095,7 @@ menu:
     summary: ''
   - slug: performance-010
     title: Cổng tạm thời, conntrack và giới hạn số kết nối
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2104,7 +2104,7 @@ menu:
     summary: ''
   - slug: performance-011
     title: Thử nghiệm trước khi thay sysctl hoặc tùy chọn socket
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2116,7 +2116,7 @@ menu:
   childs:
   - slug: nat-middleboxes-001
     title: NAT và biến đổi địa chỉ, cổng của luồng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2125,7 +2125,7 @@ menu:
     summary: ''
   - slug: nat-middleboxes-002
     title: Conntrack theo dõi TCP và UDP khác nhau
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2134,7 +2134,7 @@ menu:
     summary: ''
   - slug: nat-middleboxes-003
     title: Ánh xạ UDP có thời hạn dù giao thức không có kết nối
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2143,7 +2143,7 @@ menu:
     summary: ''
   - slug: nat-middleboxes-004
     title: Timeout nhàn rỗi của NAT, firewall và load balancer
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2152,7 +2152,7 @@ menu:
     summary: ''
   - slug: nat-middleboxes-005
     title: Kết nối ra ngoài thành công nhưng không nhận được kết nối vào
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2161,7 +2161,7 @@ menu:
     summary: ''
   - slug: nat-middleboxes-006
     title: UDP hole punching và giới thiệu STUN, TURN, ICE
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2170,7 +2170,7 @@ menu:
     summary: ''
   - slug: nat-middleboxes-007
     title: Proxy kết thúc TCP và tách một đường truyền thành nhiều kết nối
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2179,7 +2179,7 @@ menu:
     summary: ''
   - slug: nat-middleboxes-008
     title: Load Balancer lớp 4, duy trì phiên và thay đổi đường truyền
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2188,7 +2188,7 @@ menu:
     summary: ''
   - slug: nat-middleboxes-009
     title: Bất đối xứng tuyến đường và ảnh hưởng tới thiết bị có trạng thái
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2197,7 +2197,7 @@ menu:
     summary: ''
   - slug: nat-middleboxes-010
     title: VPN, tunnel và các lỗi MTU phát sinh
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2209,7 +2209,7 @@ menu:
   childs:
   - slug: security-001
     title: Mô hình đe dọa đối với truyền tải TCP và UDP
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2218,7 +2218,7 @@ menu:
     summary: ''
   - slug: security-002
     title: TCP và UDP thuần không mã hóa nội dung
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2227,7 +2227,7 @@ menu:
     summary: ''
   - slug: security-003
     title: TLS trên TCP, DTLS trên UDP và bảo mật của QUIC
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2236,7 +2236,7 @@ menu:
     summary: ''
   - slug: security-004
     title: Giả mạo địa chỉ nguồn và giới hạn tin cậy danh tính
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2245,7 +2245,7 @@ menu:
     summary: ''
   - slug: security-005
     title: SYN Flood, SYN Cookie và giới hạn hàng đợi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2254,7 +2254,7 @@ menu:
     summary: ''
   - slug: security-006
     title: UDP Flood, phản xạ và khuếch đại lưu lượng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2263,7 +2263,7 @@ menu:
     summary: ''
   - slug: security-007
     title: Giả mạo RST, chèn dữ liệu và ý nghĩa số thứ tự
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2272,7 +2272,7 @@ menu:
     summary: ''
   - slug: security-008
     title: Slow Client, kết nối nhàn rỗi và cạn tài nguyên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2281,7 +2281,7 @@ menu:
     summary: ''
   - slug: security-009
     title: Giới hạn tốc độ, kích thước và số phiên theo nguồn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2290,7 +2290,7 @@ menu:
     summary: ''
   - slug: security-010
     title: Xác thực thông điệp và kiểm tra quyền ở tầng ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2299,7 +2299,7 @@ menu:
     summary: ''
   - slug: security-011
     title: Bảo vệ dữ liệu nhạy cảm trong log và bản chụp gói
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2311,7 +2311,7 @@ menu:
   childs:
   - slug: traffic-observability-001
     title: Xác định giao diện, hướng bắt và vị trí quan sát
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2320,7 +2320,7 @@ menu:
     summary: ''
   - slug: traffic-observability-002
     title: Bộ lọc bắt gói và bộ lọc hiển thị
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2329,7 +2329,7 @@ menu:
     summary: ''
   - slug: traffic-observability-003
     title: 'tcpdump: bắt theo host, port, TCP và UDP'
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2338,7 +2338,7 @@ menu:
     summary: ''
   - slug: traffic-observability-004
     title: 'Wireshark: phân tích phiên và Follow TCP Stream'
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2347,7 +2347,7 @@ menu:
     summary: ''
   - slug: traffic-observability-005
     title: Đọc handshake, payload, ACK, FIN và RST theo thời gian
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2356,7 +2356,7 @@ menu:
     summary: ''
   - slug: traffic-observability-006
     title: Nhận diện retransmission, out-of-order và duplicate ACK
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2365,7 +2365,7 @@ menu:
     summary: ''
   - slug: traffic-observability-007
     title: Phân tích receive window, zero window và RTT
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2374,7 +2374,7 @@ menu:
     summary: ''
   - slug: traffic-observability-008
     title: Thống kê luồng UDP, tốc độ, mất gói và jitter
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2383,7 +2383,7 @@ menu:
     summary: ''
   - slug: traffic-observability-009
     title: Giới hạn của suy luận từ bản chụp một phía
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2392,7 +2392,7 @@ menu:
     summary: ''
   - slug: traffic-observability-010
     title: Đồng bộ thời gian và đối chiếu bản chụp hai đầu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2401,7 +2401,7 @@ menu:
     summary: ''
   - slug: traffic-observability-011
     title: Ẩn danh và lưu trữ tệp PCAP phục vụ phân tích
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2413,7 +2413,7 @@ menu:
   childs:
   - slug: diagnostics-tools-001
     title: 'ss và netstat: cổng, trạng thái và hàng đợi socket'
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2422,7 +2422,7 @@ menu:
     summary: ''
   - slug: diagnostics-tools-002
     title: 'lsof: ánh xạ socket với tiến trình'
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2431,7 +2431,7 @@ menu:
     summary: ''
   - slug: diagnostics-tools-003
     title: 'nc và socat: thử kết nối và truyền dữ liệu tối thiểu'
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2440,7 +2440,7 @@ menu:
     summary: ''
   - slug: diagnostics-tools-004
     title: curl và giới hạn khi dùng công cụ tầng ứng dụng để suy luận TCP
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2449,7 +2449,7 @@ menu:
     summary: ''
   - slug: diagnostics-tools-005
     title: 'iperf3: đo TCP, UDP và chọn tham số thí nghiệm'
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2458,7 +2458,7 @@ menu:
     summary: ''
   - slug: diagnostics-tools-006
     title: ping, traceroute và giới hạn khi suy luận chất lượng TCP/UDP
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2467,7 +2467,7 @@ menu:
     summary: ''
   - slug: diagnostics-tools-007
     title: Thông số TCP theo kết nối qua TCP_INFO
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2476,7 +2476,7 @@ menu:
     summary: ''
   - slug: diagnostics-tools-008
     title: Bộ đếm lỗi mạng, dropped packets và bộ đệm hệ điều hành
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2485,7 +2485,7 @@ menu:
     summary: ''
   - slug: diagnostics-tools-009
     title: Phân biệt lỗi DNS, IP, transport và giao thức ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2497,7 +2497,7 @@ menu:
   childs:
   - slug: troubleshooting-001
     title: Connection Refused và kiểm tra cổng lắng nghe
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2506,7 +2506,7 @@ menu:
     summary: ''
   - slug: troubleshooting-002
     title: Connect timeout, SYN không có phản hồi và đường đi bị lọc
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2515,7 +2515,7 @@ menu:
     summary: ''
   - slug: troubleshooting-003
     title: Handshake thành công nhưng không truyền được dữ liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2524,7 +2524,7 @@ menu:
     summary: ''
   - slug: troubleshooting-004
     title: Connection Reset và xác định bên gửi RST
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2533,7 +2533,7 @@ menu:
     summary: ''
   - slug: troubleshooting-005
     title: Broken Pipe, EOF và ghi vào kết nối đã đóng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2542,7 +2542,7 @@ menu:
     summary: ''
   - slug: troubleshooting-006
     title: CLOSE-WAIT tăng kéo dài và kiểm tra vòng đời tài nguyên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2551,7 +2551,7 @@ menu:
     summary: ''
   - slug: troubleshooting-007
     title: TIME-WAIT nhiều, cạn cổng tạm thời và giới hạn thiết kế
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2560,7 +2560,7 @@ menu:
     summary: ''
   - slug: troubleshooting-008
     title: Zero Window, ứng dụng đọc chậm và hàng đợi tăng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2569,7 +2569,7 @@ menu:
     summary: ''
   - slug: troubleshooting-009
     title: Truyền chậm do mất gói, RTT cao hoặc cửa sổ nhỏ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2578,7 +2578,7 @@ menu:
     summary: ''
   - slug: troubleshooting-010
     title: Kết nối treo do PMTU black hole
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2587,7 +2587,7 @@ menu:
     summary: ''
   - slug: troubleshooting-011
     title: UDP gửi thành công nhưng bên nhận không thấy dữ liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2596,7 +2596,7 @@ menu:
     summary: ''
   - slug: troubleshooting-012
     title: UDP bị cắt, trùng, đảo thứ tự hoặc mất theo đợt
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2605,7 +2605,7 @@ menu:
     summary: ''
   - slug: troubleshooting-013
     title: Lập giả thuyết, thu bằng chứng và kiểm chứng nguyên nhân
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2617,7 +2617,7 @@ menu:
   childs:
   - slug: transport-testing-001
     title: Thiết kế môi trường lab và sơ đồ hai đầu truyền
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2626,7 +2626,7 @@ menu:
     summary: ''
   - slug: transport-testing-002
     title: Tạo độ trễ, mất gói, trùng và đảo thứ tự bằng netem
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2635,7 +2635,7 @@ menu:
     summary: ''
   - slug: transport-testing-003
     title: Kiểm thử băng thông giới hạn và hàng đợi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2644,7 +2644,7 @@ menu:
     summary: ''
   - slug: transport-testing-004
     title: Mô phỏng đóng có trật tự, reset và mất mạng im lặng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2653,7 +2653,7 @@ menu:
     summary: ''
   - slug: transport-testing-005
     title: Kiểm thử đọc từng phần và nhiều thông điệp trong một lần đọc
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2662,7 +2662,7 @@ menu:
     summary: ''
   - slug: transport-testing-006
     title: Kiểm thử gói UDP sát MTU và datagram vượt bộ đệm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2671,7 +2671,7 @@ menu:
     summary: ''
   - slug: transport-testing-007
     title: Kiểm thử tải, soak test và giải phóng tài nguyên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2680,7 +2680,7 @@ menu:
     summary: ''
   - slug: transport-testing-008
     title: Đo kết quả có kiểm soát và tránh nhầm lẫn do công cụ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2689,7 +2689,7 @@ menu:
     summary: ''
   - slug: transport-testing-009
     title: Đặt tiêu chí đạt cho độ đúng, độ trễ, thông lượng và mất gói
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2698,7 +2698,7 @@ menu:
     summary: ''
   - slug: transport-testing-010
     title: Lưu cấu hình, PCAP, số đo và cách tái hiện
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2710,7 +2710,7 @@ menu:
   childs:
   - slug: hands-on-labs-001
     title: Theo dõi vòng đời TCP từ bắt tay tới đóng kết nối
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2719,7 +2719,7 @@ menu:
     summary: ''
   - slug: hands-on-labs-002
     title: Xây giao thức TCP có khung độ dài và phản hồi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2728,7 +2728,7 @@ menu:
     summary: ''
   - slug: hands-on-labs-003
     title: Mô phỏng bên nhận chậm để quan sát backpressure
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2737,7 +2737,7 @@ menu:
     summary: ''
   - slug: hands-on-labs-004
     title: So sánh truyền gói nhỏ khi bật và tắt TCP_NODELAY
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2746,7 +2746,7 @@ menu:
     summary: ''
   - slug: hands-on-labs-005
     title: Đo TCP dưới các mức RTT, mất gói và băng thông
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2755,7 +2755,7 @@ menu:
     summary: ''
   - slug: hands-on-labs-006
     title: Xây UDP echo có số thứ tự và thống kê mất gói
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2764,7 +2764,7 @@ menu:
     summary: ''
   - slug: hands-on-labs-007
     title: Tạo luồng UDP thời gian thực có jitter buffer đơn giản
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2773,7 +2773,7 @@ menu:
     summary: ''
   - slug: hands-on-labs-008
     title: Thử retry và chống xử lý trùng cho thông điệp UDP
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2782,7 +2782,7 @@ menu:
     summary: ''
   - slug: hands-on-labs-009
     title: Chẩn đoán một phiên truyền lỗi từ PCAP và log
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2791,7 +2791,7 @@ menu:
     summary: ''
   - slug: hands-on-labs-010
     title: So sánh TCP, UDP thuần và yêu cầu dùng QUIC cho một tình huống
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2803,7 +2803,7 @@ menu:
   childs:
   - slug: design-operations-001
     title: Chuyển yêu cầu nghiệp vụ thành tiêu chí truyền tải
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2812,7 +2812,7 @@ menu:
     summary: ''
   - slug: design-operations-002
     title: Chọn giao thức, kiểu thông điệp và mô hình kết nối
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2821,7 +2821,7 @@ menu:
     summary: ''
   - slug: design-operations-003
     title: Lập ngân sách timeout, retry, backoff và giới hạn tải
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2830,7 +2830,7 @@ menu:
     summary: ''
   - slug: design-operations-004
     title: Thiết kế heartbeat, reconnect và khôi phục phiên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2839,7 +2839,7 @@ menu:
     summary: ''
   - slug: design-operations-005
     title: Giữ ranh giới giữa xác nhận truyền tải và xác nhận nghiệp vụ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2848,7 +2848,7 @@ menu:
     summary: ''
   - slug: design-operations-006
     title: Thiết lập chỉ số, log và cảnh báo có thể hành động
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2857,7 +2857,7 @@ menu:
     summary: ''
   - slug: design-operations-007
     title: Kiểm soát dung lượng kết nối, bộ đệm và tài nguyên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2866,7 +2866,7 @@ menu:
     summary: ''
   - slug: design-operations-008
     title: Đánh giá khả năng tương thích IPv4, IPv6, NAT và firewall
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2875,7 +2875,7 @@ menu:
     summary: ''
   - slug: design-operations-009
     title: Checklist rà soát trước khi đưa ứng dụng vào vận hành
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2884,7 +2884,7 @@ menu:
     summary: ''
   - slug: design-operations-010
     title: Những ngộ nhận thường gặp và cách kiểm chứng bằng thí nghiệm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
