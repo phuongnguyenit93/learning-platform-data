@@ -98,9 +98,6 @@ modules:
   - location: module/platform/development/programming/framework/spring-batch/scaling-operations
     status: PHASE_1_COMPLETED
     reason: ""
-  - location: module/platform/development/programming/framework/spring-boot/actuator
-    status: PHASE_1_COMPLETED
-    reason: ""
   - location: module/platform/development/programming/framework/spring-boot/application-runtime
     status: PHASE_1_COMPLETED
     reason: ""
@@ -182,9 +179,6 @@ modules:
   - location: module/platform/development/programming/framework/spring-data/elasticsearch
     status: PHASE_1_COMPLETED
     reason: ""
-  - location: module/platform/development/programming/framework/spring-data/jpa
-    status: PHASE_1_COMPLETED
-    reason: ""
   - location: module/platform/development/programming/framework/spring-data/key-value
     status: PHASE_1_COMPLETED
     reason: ""
@@ -206,16 +200,10 @@ modules:
   - location: module/platform/development/programming/framework/spring-framework/aspect
     status: PHASE_1_COMPLETED
     reason: ""
-  - location: module/platform/development/programming/framework/spring-framework/concurrency
-    status: PHASE_1_COMPLETED
-    reason: ""
   - location: module/platform/development/programming/framework/spring-data/ldap
     status: PHASE_1_COMPLETED
     reason: ""
   - location: module/platform/development/programming/framework/spring-data/redis
-    status: PHASE_1_COMPLETED
-    reason: ""
-  - location: module/platform/development/programming/framework/spring-data/rest
     status: PHASE_1_COMPLETED
     reason: ""
   - location: module/platform/development/programming/framework/spring-framework/cache
@@ -386,9 +374,6 @@ modules:
   - location: module/platform/development/programming/language/java/advance/security-cryptography
     status: PHASE_1_COMPLETED
     reason: ""
-  - location: module/platform/development/programming/language/java/core/abstract-interface
-    status: PHASE_1_COMPLETED
-    reason: ""
   - location: module/platform/development/programming/language/java/core/annotation
     status: PHASE_1_COMPLETED
     reason: ""
@@ -413,16 +398,10 @@ modules:
   - location: module/platform/development/programming/language/java/core/io
     status: PHASE_1_COMPLETED
     reason: ""
-  - location: module/platform/development/programming/language/java/core/date-time
-    status: PHASE_1_COMPLETED
-    reason: ""
   - location: module/platform/development/programming/language/java/core/generics
     status: PHASE_1_COMPLETED
     reason: ""
   - location: module/platform/development/programming/language/java/core/jdk-tooling
-    status: PHASE_1_COMPLETED
-    reason: ""
-  - location: module/platform/development/programming/language/java/core/language-basics
     status: PHASE_1_COMPLETED
     reason: ""
   - location: module/platform/development/programming/language/java/core/localization
@@ -447,9 +426,6 @@ modules:
     status: PHASE_1_COMPLETED
     reason: ""
   - location: module/platform/development/programming/language/java/core/stream-api
-    status: PHASE_1_COMPLETED
-    reason: ""
-  - location: module/platform/development/programming/language/java/core/string
     status: PHASE_1_COMPLETED
     reason: ""
   - location: module/platform/development/programming/language/java/version/java10
@@ -489,9 +465,6 @@ modules:
     status: PHASE_1_COMPLETED
     reason: ""
   - location: module/platform/development/programming/language/java/version/java26
-    status: PHASE_1_COMPLETED
-    reason: ""
-  - location: module/platform/development/programming/language/java/version/java5
     status: PHASE_1_COMPLETED
     reason: ""
   - location: module/platform/development/programming/language/java/version/java6
@@ -587,9 +560,6 @@ modules:
   - location: module/platform/code-quality/static-analysis/tool/spotbugs
     status: PHASE_1_COMPLETED
     reason: ""
-  - location: module/platform/development/computer-science/algorithm-analysis
-    status: PHASE_1_COMPLETED
-    reason: ""
   - location: module/platform/development/computer-science/algorithms
     status: PHASE_1_COMPLETED
     reason: ""
@@ -603,9 +573,6 @@ modules:
     status: PHASE_1_COMPLETED
     reason: ""
   - location: module/platform/development/computer-science/fundamentals
-    status: PHASE_1_COMPLETED
-    reason: ""
-  - location: module/platform/development/computer-science/mathematical-foundations
     status: PHASE_1_COMPLETED
     reason: ""
   - location: module/platform/development/computer-science/programming-language-concepts
@@ -1683,9 +1650,6 @@ modules:
     status: PHASE_1_COMPLETED
     reason: ""
   - location: module/infrastructure/system/security/token-security/jwt
-    status: PHASE_1_COMPLETED
-    reason: ""
-  - location: module/infrastructure/system/security/token-security/opaque-token
     status: PHASE_1_COMPLETED
     reason: ""
   - location: module/infrastructure/system/security/zero-trust

@@ -2,3 +2,15 @@ modules:
   - location: module/platform/development/programming/paradigm/object-oriented
     status: "BLOCKED"
     reason: "CURRENT_STEP_FINAL; do not generate Phase 1"
+  - location: module/infrastructure/system/security/token-security/opaque-token
+  - location: module/platform/development/computer-science/algorithm-analysis
+  - location: module/platform/development/computer-science/mathematical-foundations
+  - location: module/platform/development/programming/framework/spring-boot/actuator
+  - location: module/platform/development/programming/framework/spring-data/jpa
+  - location: module/platform/development/programming/framework/spring-data/rest
+  - location: module/platform/development/programming/framework/spring-framework/concurrency
+  - location: module/platform/development/programming/language/java/core/abstract-interface
+  - location: module/platform/development/programming/language/java/core/date-time
+  - location: module/platform/development/programming/language/java/core/language-basics
+  - location: module/platform/development/programming/language/java/core/string
+  - location: module/platform/development/programming/language/java/version/java5

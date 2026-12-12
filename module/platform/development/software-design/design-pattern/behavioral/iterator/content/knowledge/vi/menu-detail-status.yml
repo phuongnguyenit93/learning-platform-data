@@ -4,7 +4,7 @@ menu:
   childs:
   - slug: iterator-fundamentals-and-applicability-001
     title: Bài toán duyệt phần tử khi mã sử dụng phụ thuộc cấu trúc lưu trữ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -13,7 +13,7 @@ menu:
     summary: ""
   - slug: iterator-fundamentals-and-applicability-002
     title: Mục tiêu tách thuật toán sử dụng phần tử khỏi cơ chế duyệt
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -22,7 +22,7 @@ menu:
     summary: ""
   - slug: iterator-fundamentals-and-applicability-003
     title: Khái niệm tập hợp, iterator, con trỏ duyệt và phần tử hiện tại
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -31,7 +31,7 @@ menu:
     summary: ""
   - slug: iterator-fundamentals-and-applicability-004
     title: Truy cập tuần tự theo giao thức và thứ tự do iterator quy định
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -40,7 +40,7 @@ menu:
     summary: ""
   - slug: iterator-fundamentals-and-applicability-005
     title: 'Tình huống phù hợp: cùng một giao thức cho nhiều cấu trúc dữ liệu'
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -49,7 +49,7 @@ menu:
     summary: ""
   - slug: iterator-fundamentals-and-applicability-006
     title: Lợi ích đóng gói cấu trúc lưu trữ và giảm phụ thuộc của mã sử dụng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -58,7 +58,7 @@ menu:
     summary: ""
   - slug: iterator-fundamentals-and-applicability-007
     title: Chi phí tạo đối tượng, quản lý trạng thái và mở rộng giao diện
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -67,7 +67,7 @@ menu:
     summary: ""
   - slug: iterator-fundamentals-and-applicability-008
     title: Nhận diện trường hợp vòng lặp trực tiếp đã đáp ứng nhu cầu
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -79,7 +79,7 @@ menu:
   childs:
   - slug: iterator-roles-and-design-variants-001
     title: 'Iterator: khai báo giao thức kiểm tra và lấy phần tử tiếp theo'
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -88,7 +88,7 @@ menu:
     summary: ""
   - slug: iterator-roles-and-design-variants-002
     title: 'ConcreteIterator: lưu trạng thái và hiện thực chiến lược duyệt'
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -97,7 +97,7 @@ menu:
     summary: ""
   - slug: iterator-roles-and-design-variants-003
     title: 'Aggregate và ConcreteAggregate: cung cấp điểm tạo iterator'
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -106,7 +106,7 @@ menu:
     summary: ""
   - slug: iterator-roles-and-design-variants-004
     title: 'Client: sử dụng giao thức chung thay cho chi tiết lưu trữ'
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -115,7 +115,7 @@ menu:
     summary: ""
   - slug: iterator-roles-and-design-variants-005
     title: Luồng cộng tác từ tạo iterator đến kết thúc lượt duyệt
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -124,7 +124,7 @@ menu:
     summary: ""
   - slug: iterator-roles-and-design-variants-006
     title: Iterator bên ngoài và duyệt do tập hợp điều khiển
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -133,7 +133,7 @@ menu:
     summary: ""
   - slug: iterator-roles-and-design-variants-007
     title: Nhiều iterator độc lập trên cùng một tập hợp
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -142,7 +142,7 @@ menu:
     summary: ""
   - slug: iterator-roles-and-design-variants-008
     title: Thứ tự duyệt, quyền sửa đổi và vòng đời là quyết định của từng iterator
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -154,7 +154,7 @@ menu:
   childs:
   - slug: java-iterator-contract-001
     title: Kiểu phần tử E, generic và an toàn kiểu khi duyệt
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -163,7 +163,7 @@ menu:
     summary: ""
   - slug: java-iterator-contract-002
     title: 'hasNext(): quan sát khả năng còn phần tử mà không tiến con trỏ'
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -172,7 +172,7 @@ menu:
     summary: ""
   - slug: java-iterator-contract-003
     title: 'next(): trả phần tử tiếp theo và cập nhật trạng thái duyệt'
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -181,7 +181,7 @@ menu:
     summary: ""
   - slug: java-iterator-contract-004
     title: NoSuchElementException khi next() được gọi sau phần tử cuối
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -190,7 +190,7 @@ menu:
     summary: ""
   - slug: java-iterator-contract-005
     title: Phân biệt kết thúc lượt duyệt với phần tử có giá trị null
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -199,7 +199,7 @@ menu:
     summary: ""
   - slug: java-iterator-contract-006
     title: 'remove(): thao tác tùy chọn trên phần tử vừa được trả về'
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -208,7 +208,7 @@ menu:
     summary: ""
   - slug: java-iterator-contract-007
     title: IllegalStateException khi remove() sai trạng thái
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -217,7 +217,7 @@ menu:
     summary: ""
   - slug: java-iterator-contract-008
     title: UnsupportedOperationException đối với thao tác không được hỗ trợ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -226,7 +226,7 @@ menu:
     summary: ""
   - slug: java-iterator-contract-009
     title: 'forEachRemaining(): duyệt phần còn lại từ vị trí hiện tại'
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -235,7 +235,7 @@ menu:
     summary: ""
   - slug: java-iterator-contract-010
     title: Ngoại lệ trong hành động forEachRemaining() và giới hạn bảo đảm trạng thái
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -247,7 +247,7 @@ menu:
   childs:
   - slug: custom-collection-design-001
     title: Xác định hành vi duyệt từ yêu cầu của tập hợp miền nghiệp vụ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -256,7 +256,7 @@ menu:
     summary: ""
   - slug: custom-collection-design-002
     title: Tách thao tác quản lý tập hợp khỏi thao tác di chuyển con trỏ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -265,7 +265,7 @@ menu:
     summary: ""
   - slug: custom-collection-design-003
     title: Chọn thứ tự duyệt mặc định và mô tả rõ thứ tự được bảo đảm
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -274,7 +274,7 @@ menu:
     summary: ""
   - slug: custom-collection-design-004
     title: Quy định xử lý null, phần tử trùng lặp và tập hợp rỗng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -283,7 +283,7 @@ menu:
     summary: ""
   - slug: custom-collection-design-005
     title: Chọn lớp iterator lồng nhau hoặc lớp iterator độc lập
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -292,7 +292,7 @@ menu:
     summary: ""
   - slug: custom-collection-design-006
     title: Giới hạn quyền truy cập vào mảng, nút liên kết và trạng thái nội bộ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -301,7 +301,7 @@ menu:
     summary: ""
   - slug: custom-collection-design-007
     title: Chọn hỗ trợ remove() hoặc công bố iterator chỉ đọc
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -310,7 +310,7 @@ menu:
     summary: ""
   - slug: custom-collection-design-008
     title: Quy định hành vi khi tập hợp thay đổi trong thời gian duyệt
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -322,7 +322,7 @@ menu:
   childs:
   - slug: array-based-iterator-001
     title: Biểu diễn kích thước logic và sức chứa của mảng nền
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -331,7 +331,7 @@ menu:
     summary: ""
   - slug: array-based-iterator-002
     title: Khởi tạo cursor và giới hạn phần tử có thể duyệt
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -340,7 +340,7 @@ menu:
     summary: ""
   - slug: array-based-iterator-003
     title: Cài đặt hasNext() theo kích thước logic
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -349,7 +349,7 @@ menu:
     summary: ""
   - slug: array-based-iterator-004
     title: Cài đặt next() với kiểm tra biên và ngoại lệ đúng hợp đồng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -358,7 +358,7 @@ menu:
     summary: ""
   - slug: array-based-iterator-005
     title: Tách lastReturned khỏi cursor để theo dõi phần tử vừa trả về
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -367,7 +367,7 @@ menu:
     summary: ""
   - slug: array-based-iterator-006
     title: Cài đặt remove() với dịch phần tử và điều chỉnh cursor
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -376,7 +376,7 @@ menu:
     summary: ""
   - slug: array-based-iterator-007
     title: Xử lý mảng tăng dung lượng theo chính sách thay đổi đã chọn
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -385,7 +385,7 @@ menu:
     summary: ""
   - slug: array-based-iterator-008
     title: Bảo đảm mỗi lần tạo iterator sinh trạng thái duyệt độc lập
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -394,7 +394,7 @@ menu:
     summary: ""
   - slug: array-based-iterator-009
     title: Chạy thử tập hợp rỗng, một phần tử, null và các phần tử trùng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -406,7 +406,7 @@ menu:
   childs:
   - slug: linked-list-iterator-001
     title: Lưu tham chiếu nút tiếp theo thay cho chỉ số truy cập ngẫu nhiên
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -415,7 +415,7 @@ menu:
     summary: ""
   - slug: linked-list-iterator-002
     title: Cài đặt hasNext() và next() khi nút cuối trỏ tới null
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -424,7 +424,7 @@ menu:
     summary: ""
   - slug: linked-list-iterator-003
     title: Theo dõi nút vừa trả về và nút trước trong danh sách liên kết đơn
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -433,7 +433,7 @@ menu:
     summary: ""
   - slug: linked-list-iterator-004
     title: Cài đặt remove() khi phần tử nằm ở đầu, giữa hoặc cuối danh sách
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -442,7 +442,7 @@ menu:
     summary: ""
   - slug: linked-list-iterator-005
     title: Xử lý danh sách chỉ có một nút và chuyển về trạng thái rỗng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -451,7 +451,7 @@ menu:
     summary: ""
   - slug: linked-list-iterator-006
     title: Cập nhật liên kết và bất biến đầu danh sách, cuối danh sách, kích thước
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -460,7 +460,7 @@ menu:
     summary: ""
   - slug: linked-list-iterator-007
     title: Thiết kế con trỏ cho danh sách liên kết đôi
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -469,7 +469,7 @@ menu:
     summary: ""
   - slug: linked-list-iterator-008
     title: So sánh cùng giao thức Iterator trên mảng và danh sách liên kết
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -481,7 +481,7 @@ menu:
   childs:
   - slug: iterable-and-for-each-001
     title: Vai trò của Iterable<T> và phương thức iterator()
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -490,7 +490,7 @@ menu:
     summary: ""
   - slug: iterable-and-for-each-002
     title: Hiện thực Iterable<T> cho tập hợp tùy chỉnh
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -499,7 +499,7 @@ menu:
     summary: ""
   - slug: iterable-and-for-each-003
     title: Liên hệ giữa for-each trên Iterable và giao thức Iterator
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -508,7 +508,7 @@ menu:
     summary: ""
   - slug: iterable-and-for-each-004
     title: Phân biệt for-each trên mảng với for-each trên Iterable
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -517,7 +517,7 @@ menu:
     summary: ""
   - slug: iterable-and-for-each-005
     title: Trả iterator mới cho mỗi lần gọi iterator()
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -526,7 +526,7 @@ menu:
     summary: ""
   - slug: iterable-and-for-each-006
     title: Duyệt lồng nhau mà các con trỏ không ảnh hưởng lẫn nhau
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -535,7 +535,7 @@ menu:
     summary: ""
   - slug: iterable-and-for-each-007
     title: Phân biệt nguồn có thể duyệt lại với iterator chỉ tiến một lượt
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -544,7 +544,7 @@ menu:
     summary: ""
   - slug: iterable-and-for-each-008
     title: Iterable.forEach() và lựa chọn giữa callback với điều khiển con trỏ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -556,7 +556,7 @@ menu:
   childs:
   - slug: java-collections-iteration-001
     title: Duyệt List và phân biệt chỉ số danh sách với trạng thái iterator
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -565,7 +565,7 @@ menu:
     summary: ""
   - slug: java-collections-iteration-002
     title: Duyệt Set theo bảo đảm thứ tự của từng loại tập hợp
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -574,7 +574,7 @@ menu:
     summary: ""
   - slug: java-collections-iteration-003
     title: Duyệt Map qua keySet(), values() và entrySet()
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -583,7 +583,7 @@ menu:
     summary: ""
   - slug: java-collections-iteration-004
     title: Phân biệt thứ tự duyệt của HashSet, LinkedHashSet và TreeSet
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -592,7 +592,7 @@ menu:
     summary: ""
   - slug: java-collections-iteration-005
     title: Phân biệt thứ tự duyệt của HashMap, LinkedHashMap và TreeMap
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -601,7 +601,7 @@ menu:
     summary: ""
   - slug: java-collections-iteration-006
     title: Duyệt Queue và Deque theo hợp đồng của triển khai cụ thể
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -610,7 +610,7 @@ menu:
     summary: ""
   - slug: java-collections-iteration-007
     title: 'PriorityQueue: phân biệt thứ tự iterator với thứ tự lấy bằng poll()'
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -619,7 +619,7 @@ menu:
     summary: ""
   - slug: java-collections-iteration-008
     title: Tập hợp không sửa đổi được, khung nhìn không cho sửa và iterator tương ứng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -628,7 +628,7 @@ menu:
     summary: ""
   - slug: java-collections-iteration-009
     title: Chọn Iterator khi cần dừng sớm, giữ con trỏ hoặc xóa có kiểm soát
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -640,7 +640,7 @@ menu:
   childs:
   - slug: bidirectional-list-iterator-001
     title: ListIterator mở rộng Iterator dành cho danh sách
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -649,7 +649,7 @@ menu:
     summary: ""
   - slug: bidirectional-list-iterator-002
     title: Tạo listIterator() và listIterator(index) tại vị trí hợp lệ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -658,7 +658,7 @@ menu:
     summary: ""
   - slug: bidirectional-list-iterator-003
     title: Con trỏ nằm giữa các phần tử và ý nghĩa của vị trí size()
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -667,7 +667,7 @@ menu:
     summary: ""
   - slug: bidirectional-list-iterator-004
     title: IndexOutOfBoundsException và NoSuchElementException theo từng thao tác ListIterator
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -676,7 +676,7 @@ menu:
     summary: ""
   - slug: bidirectional-list-iterator-005
     title: hasPrevious() và previous() khi duyệt ngược
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -685,7 +685,7 @@ menu:
     summary: ""
   - slug: bidirectional-list-iterator-006
     title: nextIndex() và previousIndex() tại đầu, giữa và cuối danh sách
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -694,7 +694,7 @@ menu:
     summary: ""
   - slug: bidirectional-list-iterator-007
     title: Đổi hướng next() và previous() mà không nhầm phần tử trả về
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -703,7 +703,7 @@ menu:
     summary: ""
   - slug: bidirectional-list-iterator-008
     title: 'remove(): xóa phần tử vừa được next() hoặc previous() trả về'
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -712,7 +712,7 @@ menu:
     summary: ""
   - slug: bidirectional-list-iterator-009
     title: 'set(): thay thế phần tử vừa được trả về và điều kiện trạng thái'
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -721,7 +721,7 @@ menu:
     summary: ""
   - slug: bidirectional-list-iterator-010
     title: 'add(): chèn tại con trỏ và vị trí con trỏ sau khi chèn'
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -730,7 +730,7 @@ menu:
     summary: ""
   - slug: bidirectional-list-iterator-011
     title: Tương tác giữa add(), remove(), set() và IllegalStateException
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -739,7 +739,7 @@ menu:
     summary: ""
   - slug: bidirectional-list-iterator-012
     title: Thao tác tùy chọn và hỗ trợ ListIterator của từng loại List
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -751,7 +751,7 @@ menu:
   childs:
   - slug: collection-mutation-during-iteration-001
     title: Phân biệt thay đổi cấu trúc với cập nhật giá trị phần tử
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -760,7 +760,7 @@ menu:
     summary: ""
   - slug: collection-mutation-during-iteration-002
     title: Xóa bằng Iterator.remove() theo đúng trạng thái của iterator
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -769,7 +769,7 @@ menu:
     summary: ""
   - slug: collection-mutation-during-iteration-003
     title: Rủi ro gọi collection.remove() khi iterator vẫn đang hoạt động
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -778,7 +778,7 @@ menu:
     summary: ""
   - slug: collection-mutation-during-iteration-004
     title: Giới hạn sửa đổi collection trong vòng lặp for-each
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -787,7 +787,7 @@ menu:
     summary: ""
   - slug: collection-mutation-during-iteration-005
     title: Sử dụng ListIterator cho chèn, xóa và thay thế khi duyệt List
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -796,7 +796,7 @@ menu:
     summary: ""
   - slug: collection-mutation-during-iteration-006
     title: Lựa chọn removeIf() hoặc thu thập phần tử rồi cập nhật sau
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -805,7 +805,7 @@ menu:
     summary: ""
   - slug: collection-mutation-during-iteration-007
     title: Thay đổi qua khung nhìn subList(), keySet() và entrySet()
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -814,7 +814,7 @@ menu:
     summary: ""
   - slug: collection-mutation-during-iteration-008
     title: Giới hạn của Map.Entry.setValue() và thay đổi phần tử ánh xạ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -823,7 +823,7 @@ menu:
     summary: ""
   - slug: collection-mutation-during-iteration-009
     title: Ảnh hưởng của một iterator sửa tập hợp lên iterator khác
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -832,7 +832,7 @@ menu:
     summary: ""
   - slug: collection-mutation-during-iteration-010
     title: Phân biệt lỗi sửa đổi trong một luồng với tranh chấp giữa nhiều luồng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -844,7 +844,7 @@ menu:
   childs:
   - slug: fail-fast-iterators-001
     title: Mục đích của ConcurrentModificationException trong iterator fail-fast
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -853,7 +853,7 @@ menu:
     summary: ""
   - slug: fail-fast-iterators-002
     title: Fail-fast là phát hiện lỗi theo nỗ lực tốt nhất
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -862,7 +862,7 @@ menu:
     summary: ""
   - slug: fail-fast-iterators-003
     title: Vì sao không dùng ConcurrentModificationException để bảo đảm đồng bộ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -871,7 +871,7 @@ menu:
     summary: ""
   - slug: fail-fast-iterators-004
     title: Thiết kế modCount cho các thay đổi cấu trúc của tập hợp tùy chỉnh
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -880,7 +880,7 @@ menu:
     summary: ""
   - slug: fail-fast-iterators-005
     title: Khởi tạo expectedModCount khi tạo iterator
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -889,7 +889,7 @@ menu:
     summary: ""
   - slug: fail-fast-iterators-006
     title: Chọn điểm kiểm tra thay đổi theo hợp đồng của iterator tự cài đặt
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -898,7 +898,7 @@ menu:
     summary: ""
   - slug: fail-fast-iterators-007
     title: Cập nhật expectedModCount sau remove() hợp lệ của chính iterator
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -907,7 +907,7 @@ menu:
     summary: ""
   - slug: fail-fast-iterators-008
     title: Xử lý mở rộng mảng, clear() và thay đổi qua các đường cập nhật khác
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -916,7 +916,7 @@ menu:
     summary: ""
   - slug: fail-fast-iterators-009
     title: Kiểm thử phát hiện thay đổi mà không giả định mọi iterator có cùng thời điểm ném lỗi
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -928,7 +928,7 @@ menu:
   childs:
   - slug: concurrent-iteration-and-consistency-001
     title: Phân biệt nhiều iterator độc lập với chia sẻ một iterator giữa các luồng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -937,7 +937,7 @@ menu:
     summary: ""
   - slug: concurrent-iteration-and-consistency-002
     title: Trạng thái con trỏ dùng chung và nguy cơ tranh chấp dữ liệu
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -946,7 +946,7 @@ menu:
     summary: ""
   - slug: concurrent-iteration-and-consistency-003
     title: 'Collections.synchronizedList(): khóa phù hợp trong toàn bộ lượt duyệt'
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -955,7 +955,7 @@ menu:
     summary: ""
   - slug: concurrent-iteration-and-consistency-004
     title: Chọn đối tượng khóa đúng khi duyệt khung nhìn của collection được đồng bộ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -964,7 +964,7 @@ menu:
     summary: ""
   - slug: concurrent-iteration-and-consistency-005
     title: Tạo bản sao dưới cơ chế đồng bộ phù hợp trước khi duyệt
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -973,7 +973,7 @@ menu:
     summary: ""
   - slug: concurrent-iteration-and-consistency-006
     title: 'CopyOnWriteArrayList: iterator duyệt ảnh chụp tại lúc tạo'
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -982,7 +982,7 @@ menu:
     summary: ""
   - slug: concurrent-iteration-and-consistency-007
     title: Giới hạn sửa đổi qua iterator của CopyOnWriteArrayList
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -991,7 +991,7 @@ menu:
     summary: ""
   - slug: concurrent-iteration-and-consistency-008
     title: 'ConcurrentHashMap: iterator nhất quán yếu và khả năng quan sát thay đổi'
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1000,7 +1000,7 @@ menu:
     summary: ""
   - slug: concurrent-iteration-and-consistency-009
     title: Phân biệt fail-fast, ảnh chụp và nhất quán yếu theo hợp đồng thư viện
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1009,7 +1009,7 @@ menu:
     summary: ""
   - slug: concurrent-iteration-and-consistency-010
     title: Chọn khóa, sao chép hoặc collection đồng thời theo yêu cầu đọc và ghi
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1021,7 +1021,7 @@ menu:
   childs:
   - slug: custom-iteration-strategies-001
     title: Duyệt thuận và duyệt ngược với cùng kiểu phần tử
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1030,7 +1030,7 @@ menu:
     summary: ""
   - slug: custom-iteration-strategies-002
     title: Duyệt một khoảng chỉ số và xác định biên bao gồm hoặc loại trừ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1039,7 +1039,7 @@ menu:
     summary: ""
   - slug: custom-iteration-strategies-003
     title: Iterator lọc phần tử mà không tạo collection trung gian
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1048,7 +1048,7 @@ menu:
     summary: ""
   - slug: custom-iteration-strategies-004
     title: Chuẩn bị phần tử kế tiếp để hasNext() không làm mất dữ liệu
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1057,7 +1057,7 @@ menu:
     summary: ""
   - slug: custom-iteration-strategies-005
     title: Lặp lại hasNext() và lưu đệm kết quả lọc đúng trạng thái
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1066,7 +1066,7 @@ menu:
     summary: ""
   - slug: custom-iteration-strategies-006
     title: Iterator ánh xạ kiểu phần tử và truyền ngoại lệ từ hàm chuyển đổi
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1075,7 +1075,7 @@ menu:
     summary: ""
   - slug: custom-iteration-strategies-007
     title: Ghép nhiều iterator thành một chuỗi duyệt liên tục
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1084,7 +1084,7 @@ menu:
     summary: ""
   - slug: custom-iteration-strategies-008
     title: Làm phẳng các iterator lồng nhau có tập hợp con rỗng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1093,7 +1093,7 @@ menu:
     summary: ""
   - slug: custom-iteration-strategies-009
     title: Giới hạn số phần tử và khả năng kết thúc nguồn duyệt không hữu hạn
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1105,7 +1105,7 @@ menu:
   childs:
   - slug: tree-and-graph-iteration-001
     title: Chọn thứ tự tiền tự, trung tự, hậu tự theo cấu trúc cây
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1114,7 +1114,7 @@ menu:
     summary: ""
   - slug: tree-and-graph-iteration-002
     title: Cài đặt iterator duyệt sâu bằng ngăn xếp tường minh
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1123,7 +1123,7 @@ menu:
     summary: ""
   - slug: tree-and-graph-iteration-003
     title: Cài đặt iterator duyệt rộng bằng hàng đợi
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1132,7 +1132,7 @@ menu:
     summary: ""
   - slug: tree-and-graph-iteration-004
     title: Ẩn cấu trúc nút và chỉ trả về dữ liệu cần cho mã sử dụng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1141,7 +1141,7 @@ menu:
     summary: ""
   - slug: tree-and-graph-iteration-005
     title: Xử lý cây rỗng, nút lá và cây lệch sâu
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1150,7 +1150,7 @@ menu:
     summary: ""
   - slug: tree-and-graph-iteration-006
     title: Duyệt đồ thị có chu trình với tập đỉnh đã thăm
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1159,7 +1159,7 @@ menu:
     summary: ""
   - slug: tree-and-graph-iteration-007
     title: Phân biệt duyệt theo đỉnh, theo cạnh và phần tử trùng trong kết quả
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1168,7 +1168,7 @@ menu:
     summary: ""
   - slug: tree-and-graph-iteration-008
     title: Quy định thứ tự, chi phí bộ nhớ và hành vi khi cấu trúc thay đổi
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1180,7 +1180,7 @@ menu:
   childs:
   - slug: lazy-iteration-and-data-sources-001
     title: 'Iterator lười: chỉ tính hoặc tải phần tử khi cần thiết'
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1189,7 +1189,7 @@ menu:
     summary: ""
   - slug: lazy-iteration-and-data-sources-002
     title: Chuyển nguồn dữ liệu phân trang thành giao thức duyệt phần tử
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1198,7 +1198,7 @@ menu:
     summary: ""
   - slug: lazy-iteration-and-data-sources-003
     title: Phân biệt trang rỗng, trang cuối và lỗi tải dữ liệu
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1207,7 +1207,7 @@ menu:
     summary: ""
   - slug: lazy-iteration-and-data-sources-004
     title: Giới hạn chi phí tiền nạp và tác dụng phụ trong hasNext()
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1216,7 +1216,7 @@ menu:
     summary: ""
   - slug: lazy-iteration-and-data-sources-005
     title: Chính sách lỗi, hủy lượt duyệt và tránh lặp lại tác dụng phụ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1225,7 +1225,7 @@ menu:
     summary: ""
   - slug: lazy-iteration-and-data-sources-006
     title: Quản lý vòng đời tài nguyên vì Iterator không có hợp đồng đóng tài nguyên
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1234,7 +1234,7 @@ menu:
     summary: ""
   - slug: lazy-iteration-and-data-sources-007
     title: Thiết kế nguồn có thể đóng khi duyệt tệp hoặc kết nối ngoài
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1243,7 +1243,7 @@ menu:
     summary: ""
   - slug: lazy-iteration-and-data-sources-008
     title: Dừng sớm và trách nhiệm giải phóng tài nguyên của mã sử dụng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1255,7 +1255,7 @@ menu:
   childs:
   - slug: related-patterns-and-iteration-apis-001
     title: Iterator và Composite khi duyệt cấu trúc phân cấp
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1264,7 +1264,7 @@ menu:
     summary: ""
   - slug: related-patterns-and-iteration-apis-002
     title: Iterator và Strategy khi thay đổi thuật toán hoặc thứ tự duyệt
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1273,7 +1273,7 @@ menu:
     summary: ""
   - slug: related-patterns-and-iteration-apis-003
     title: Iterator và Visitor khi tách phép xử lý khỏi cấu trúc phần tử
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1282,7 +1282,7 @@ menu:
     summary: ""
   - slug: related-patterns-and-iteration-apis-004
     title: Iterator và Adapter khi thống nhất giao thức của nguồn dữ liệu
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1291,7 +1291,7 @@ menu:
     summary: ""
   - slug: related-patterns-and-iteration-apis-005
     title: Iterator và Enumeration trong các API Java cũ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1300,7 +1300,7 @@ menu:
     summary: ""
   - slug: related-patterns-and-iteration-apis-006
     title: 'Iterator và Stream: điều khiển con trỏ so với chuỗi phép xử lý'
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1309,7 +1309,7 @@ menu:
     summary: ""
   - slug: related-patterns-and-iteration-apis-007
     title: 'Iterator và Spliterator: phạm vi phân tách phục vụ xử lý song song'
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1318,7 +1318,7 @@ menu:
     summary: ""
   - slug: related-patterns-and-iteration-apis-008
     title: PrimitiveIterator và chi phí boxing của phần tử nguyên thủy
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1330,7 +1330,7 @@ menu:
   childs:
   - slug: iterator-performance-and-api-quality-001
     title: Đánh giá chi phí tạo iterator và chi phí mỗi bước duyệt
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1339,7 +1339,7 @@ menu:
     summary: ""
   - slug: iterator-performance-and-api-quality-002
     title: Đánh giá tổng chi phí khi hasNext() có lọc hoặc tiền nạp
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1348,7 +1348,7 @@ menu:
     summary: ""
   - slug: iterator-performance-and-api-quality-003
     title: Tránh duyệt LinkedList bằng get(index) lặp lại
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1357,7 +1357,7 @@ menu:
     summary: ""
   - slug: iterator-performance-and-api-quality-004
     title: So sánh chi phí xóa trên mảng với xóa trên cấu trúc liên kết
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1366,7 +1366,7 @@ menu:
     summary: ""
   - slug: iterator-performance-and-api-quality-005
     title: Chi phí bộ nhớ của con trỏ, ngăn xếp, ảnh chụp và tập đã thăm
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1375,7 +1375,7 @@ menu:
     summary: ""
   - slug: iterator-performance-and-api-quality-006
     title: Đánh đổi hiệu năng đọc và ghi khi dùng CopyOnWriteArrayList
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1384,7 +1384,7 @@ menu:
     summary: ""
   - slug: iterator-performance-and-api-quality-007
     title: Thời gian giữ khóa và nguy cơ gọi mã bên ngoài trong lúc khóa
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1393,7 +1393,7 @@ menu:
     summary: ""
   - slug: iterator-performance-and-api-quality-008
     title: Ghi rõ bảo đảm thứ tự, khả năng sửa đổi và giới hạn an toàn luồng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1402,7 +1402,7 @@ menu:
     summary: ""
   - slug: iterator-performance-and-api-quality-009
     title: Đo lường theo tình huống sử dụng trước khi tối ưu cơ chế duyệt
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1414,7 +1414,7 @@ menu:
   childs:
   - slug: iterator-contract-and-edge-case-testing-001
     title: Lập ma trận kiểm thử cho iterator chỉ đọc và iterator có sửa đổi
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1423,7 +1423,7 @@ menu:
     summary: ""
   - slug: iterator-contract-and-edge-case-testing-002
     title: Kiểm thử tập hợp rỗng, một phần tử và nhiều phần tử
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1432,7 +1432,7 @@ menu:
     summary: ""
   - slug: iterator-contract-and-edge-case-testing-003
     title: Kiểm thử null, phần tử trùng và phần tử ở hai đầu tập hợp
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1441,7 +1441,7 @@ menu:
     summary: ""
   - slug: iterator-contract-and-edge-case-testing-004
     title: Kiểm thử gọi hasNext() nhiều lần mà kết quả duyệt không bị thay đổi
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1450,7 +1450,7 @@ menu:
     summary: ""
   - slug: iterator-contract-and-edge-case-testing-005
     title: Kiểm thử next() trực tiếp và next() sau khi đã hết phần tử
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1459,7 +1459,7 @@ menu:
     summary: ""
   - slug: iterator-contract-and-edge-case-testing-006
     title: Kiểm thử remove() trước next(), gọi hai lần và gọi sau next() mới
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1468,7 +1468,7 @@ menu:
     summary: ""
   - slug: iterator-contract-and-edge-case-testing-007
     title: Kiểm thử xóa đầu, giữa, cuối mà không bỏ sót hoặc lặp phần tử
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1477,7 +1477,7 @@ menu:
     summary: ""
   - slug: iterator-contract-and-edge-case-testing-008
     title: Kiểm thử forEachRemaining() khi mới tạo, đã duyệt dở và đã cạn
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1486,7 +1486,7 @@ menu:
     summary: ""
   - slug: iterator-contract-and-edge-case-testing-009
     title: Kiểm thử nhiều iterator và vòng lặp lồng nhau
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1495,7 +1495,7 @@ menu:
     summary: ""
   - slug: iterator-contract-and-edge-case-testing-010
     title: Kiểm thử ListIterator đổi hướng, chỉ số con trỏ và chuỗi add/set/remove
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1504,7 +1504,7 @@ menu:
     summary: ""
   - slug: iterator-contract-and-edge-case-testing-011
     title: Kiểm thử thay đổi cấu trúc theo chính sách fail-fast đã công bố
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1513,7 +1513,7 @@ menu:
     summary: ""
   - slug: iterator-contract-and-edge-case-testing-012
     title: Kiểm thử ảnh chụp và nhất quán yếu theo bảo đảm thay vì lịch chạy ngẫu nhiên
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1522,7 +1522,7 @@ menu:
     summary: ""
   - slug: iterator-contract-and-edge-case-testing-013
     title: Kiểm thử iterator lọc, cây, đồ thị có chu trình và dừng sớm
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1531,7 +1531,7 @@ menu:
     summary: ""
   - slug: iterator-contract-and-edge-case-testing-014
     title: Đối chiếu iterator tùy chỉnh với một mô hình kết quả tham chiếu
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1543,7 +1543,7 @@ menu:
   childs:
   - slug: iterator-practice-and-integration-001
     title: Xây dựng kệ sách Iterable<Book> có iterator chỉ đọc
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1552,7 +1552,7 @@ menu:
     summary: ""
   - slug: iterator-practice-and-integration-002
     title: Thay cấu trúc lưu trữ kệ sách mà giữ nguyên mã sử dụng iterator
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1561,7 +1561,7 @@ menu:
     summary: ""
   - slug: iterator-practice-and-integration-003
     title: Hoàn thiện iterator cho mảng động có remove() và phát hiện sửa đổi
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1570,7 +1570,7 @@ menu:
     summary: ""
   - slug: iterator-practice-and-integration-004
     title: Hoàn thiện iterator cho danh sách liên kết với kiểm thử bất biến
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1579,7 +1579,7 @@ menu:
     summary: ""
   - slug: iterator-practice-and-integration-005
     title: Viết bài xử lý danh sách bằng ListIterator theo cả hai hướng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1588,7 +1588,7 @@ menu:
     summary: ""
   - slug: iterator-practice-and-integration-006
     title: Xây dựng iterator lọc và ghép nguồn với bộ kiểm thử hợp đồng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1597,7 +1597,7 @@ menu:
     summary: ""
   - slug: iterator-practice-and-integration-007
     title: Xây dựng iterator duyệt cây thư mục giả lập theo chiều sâu và chiều rộng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1606,7 +1606,7 @@ menu:
     summary: ""
   - slug: iterator-practice-and-integration-008
     title: So sánh duyệt có khóa, duyệt ảnh chụp và duyệt nhất quán yếu
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1615,7 +1615,7 @@ menu:
     summary: ""
   - slug: iterator-practice-and-integration-009
     title: Tích hợp tập hợp miền nghiệp vụ, mã sử dụng và kiểm thử hồi quy
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1627,7 +1627,7 @@ menu:
   childs:
   - slug: iterator-pitfalls-and-design-review-001
     title: Rò rỉ mảng hoặc nút nội bộ làm mất đóng gói tập hợp
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1636,7 +1636,7 @@ menu:
     summary: ""
   - slug: iterator-pitfalls-and-design-review-002
     title: Dùng null báo hết lượt duyệt hoặc trả sai ngoại lệ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1645,7 +1645,7 @@ menu:
     summary: ""
   - slug: iterator-pitfalls-and-design-review-003
     title: Di chuyển con trỏ trong hasNext() làm bỏ sót phần tử
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1654,7 +1654,7 @@ menu:
     summary: ""
   - slug: iterator-pitfalls-and-design-review-004
     title: Tái sử dụng cùng iterator cho nhiều lượt duyệt độc lập
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1663,7 +1663,7 @@ menu:
     summary: ""
   - slug: iterator-pitfalls-and-design-review-005
     title: Sai trạng thái lastReturned sau remove(), add() hoặc đổi hướng
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1672,7 +1672,7 @@ menu:
     summary: ""
   - slug: iterator-pitfalls-and-design-review-006
     title: Nhầm fail-fast với an toàn luồng hoặc dùng vòng retry thiếu căn cứ
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1681,7 +1681,7 @@ menu:
     summary: ""
   - slug: iterator-pitfalls-and-design-review-007
     title: Hứa hẹn thứ tự hoặc ảnh chụp vượt quá hợp đồng của collection
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
@@ -1690,7 +1690,7 @@ menu:
     summary: ""
   - slug: iterator-pitfalls-and-design-review-008
     title: Checklist hợp đồng, cấu trúc, khả năng mở rộng và kiểm thử trước khi hoàn tất
-    status: ""
+    status: WRITTEN
     difficult: ""
     focus: ""
     problemSolved: ""
