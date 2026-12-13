@@ -1,452 +1,452 @@
-# Abuse scenario tests — Kiểm thử tình huống lạm dụng nghiệp vụ
+# Abuse scenario tests
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Một API có thể nhận dữ liệu đúng định dạng, xác thực token thành công và vẫn thực hiện một hành vi không được phép về mặt nghiệp vụ. Ví dụ người tạo tự duyệt hồ sơ, đặt hàng trước khi được duyệt, gửi đơn giá thấp hơn giá hợp lệ hoặc gửi hai yêu cầu đồng thời để dùng cùng một hạn mức hai lần.
+An API can accept well-formed data, pass token authentication, and still execute an unauthorized business action. For example, a creator self-approves a request, places an order before approval, submits a unit price lower than the valid price, or sends two concurrent requests to spend the same quota twice.
 
-**Abuse scenario test** là kiểm thử một tình huống trong đó người gọi cố đạt được kết quả trái với chính sách bằng cách lợi dụng dữ liệu, quyền, thứ tự thao tác, thời điểm hoặc sự lặp lại của yêu cầu. Mục tiêu là kiểm chứng hệ thống bảo vệ được các điều kiện nghiệp vụ, kể cả khi người gọi không tuân theo giao diện dự kiến.
+An **abuse scenario test** tests a scenario where a caller attempts to achieve an outcome contrary to policy by exploiting data, permissions, operation order, timing, or request repetition. The objective is to verify that the system enforces business conditions even when the caller bypasses the expected UI.
 
-Bài học thuộc module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, tập trung vào business invariants, state machine, quyền theo đối tượng, transaction và idempotency. Các kịch bản được thực hiện trong môi trường kiểm thử được kiểm soát, với dữ liệu và dịch vụ ngoài được chuẩn bị cho mục đích kiểm thử.
+This lesson belongs to module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, focusing on business invariants, state machines, object-level authorization, transactions, and idempotency. Scenarios are executed in a controlled test environment using data and external services prepared for testing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chuyển một quy tắc nghiệp vụ thành tình huống lạm dụng có thể thực thi.
-- Chuẩn bị đúng chủ thể, đối tượng, trạng thái và lịch sử cho từng kịch bản.
-- Kiểm chứng cả phản hồi, dữ liệu đã commit và hiệu lực phụ.
-- Thiết kế kiểm thử cho yêu cầu trùng, cạnh tranh đồng thời và kết quả chưa xác định.
-- Chọn lớp kiểm thử và mức ưu tiên phù hợp với rủi ro.
+- Translate a business rule into an executable abuse scenario.
+- Prepare the right actors, target objects, states, and history for each scenario.
+- Verify responses, committed data, and side effects together.
+- Design tests for duplicate requests, concurrent contention, and indeterminate outcomes.
+- Choose test layers and priorities aligned with risk.
 
-## 2. Phân biệt lỗi nhập liệu với lạm dụng nghiệp vụ
+## 2. Distinguish input validation errors from business abuse
 
-Kiểm tra `quantity = -1` là cần thiết, nhưng chưa đủ để chứng minh quy trình mua hàng an toàn. Nhiều tình huống lạm dụng sử dụng toàn bộ giá trị hợp lệ nếu xét riêng từng trường.
+Checking `quantity = -1` is necessary, yet insufficient to prove a purchasing workflow is secure. Many abuse scenarios use values that are completely valid when each field is evaluated in isolation.
 
-| Kiểu kiểm thử | Ví dụ | Câu hỏi chính |
-| --- | --- | --- |
-| Kiểm tra dữ liệu đầu vào | Số lượng âm, ngày sai định dạng | Dữ liệu có đáp ứng ràng buộc của trường không? |
-| Kiểm tra luồng thông thường | Người có quyền duyệt hồ sơ đang chờ | Chức năng có làm đúng việc được phép không? |
-| Kiểm tra quyền theo đối tượng | Người có vai trò duyệt dùng ID hồ sơ ngoài phạm vi | Chủ thể này có được thực hiện hành động trên đúng đối tượng này không? |
-| Kiểm tra sai trình tự | Gọi đặt hàng khi hồ sơ còn là bản nháp | Có bỏ qua được bước bắt buộc không? |
-| Kiểm tra lặp lại và đồng thời | Gửi hai yêu cầu để sử dụng cùng hạn mức | Có tạo thêm hiệu lực trái với bất biến không? |
-| Kiểm tra lịch sử | Sửa số tiền sau khi đã được duyệt | Quyết định cũ có bị áp dụng sai cho nội dung mới không? |
+| Test type | Example | Core question |
+|---|---|---|
+| Input validation test | Negative quantity, malformed date | Does the data satisfy field-level constraints? |
+| Happy-path test | Authorized approver approves pending request | Does the feature perform the permitted task properly? |
+| Object-level authorization test | User with approver role uses an out-of-scope request ID | Is this principal allowed to act on this specific object? |
+| Out-of-order test | Calling place-order while request is still draft | Can a mandatory step be bypassed? |
+| Replay and concurrency test | Sending two requests to consume the same quota | Does it create extra effects violating an invariant? |
+| History manipulation test | Editing amount after approval | Is a stale decision wrongly applied to new content? |
 
-Một yêu cầu trả về mã lỗi vẫn có thể làm rò dữ liệu hoặc tạo hiệu lực phụ trước khi lỗi xảy ra. Một yêu cầu trả thành công cũng có thể an toàn nếu hợp đồng cho phép bỏ qua trường client không được quyền quyết định. Vì vậy kết luận cần dựa trên chính sách, kết quả nghiệp vụ và dữ liệu thực tế, không chỉ dựa trên mã HTTP.
+A request returning an error code can still leak data or trigger side effects before failing. A request returning success can also be safe if the contract specifies ignoring client-supplied fields the caller is not allowed to set. Therefore, conclusions must be based on policy, business outcomes, and persisted data rather than HTTP status codes alone.
 
-## 3. Bắt đầu từ bất biến và mục tiêu của người lạm dụng
+## 3. Start from invariants and attacker goals
 
-### 3.1. Viết bất biến đủ cụ thể
+### 3.1. Write concrete invariants
 
-Bất biến là điều kiện phải đúng với trạng thái nghiệp vụ được ghi nhận. Câu “phải bảo mật thanh toán” quá rộng để tạo kiểm thử. Các phát biểu sau có thể kiểm chứng rõ hơn:
+An invariant is a condition that must hold true for recorded business state. "Payments must be secure" is too broad to derive tests. The following statements are far more testable:
 
-1. Người tạo không được phê duyệt hồ sơ do chính mình tạo.
-2. Chỉ hồ sơ ở trạng thái cho phép, với revision hiện tại đã được duyệt hợp lệ, mới được đặt hàng.
-3. Người dùng thuộc tổ chức A không được đọc hoặc thay đổi hồ sơ thuộc tổ chức B nếu không có quyền liên tổ chức được cấp rõ ràng.
-4. Tổng tiền được xác định từ dữ liệu giá, số lượng và ưu đãi được server xác minh theo chính sách.
-5. Tổng tiền được giữ hoặc sử dụng từ một hạn mức không vượt giá trị còn được phép dùng.
-6. Một thao tác thanh toán logic chỉ tạo tối đa một hiệu lực tài chính tương ứng trong phạm vi hợp đồng xử lý.
-7. Thay đổi trường trọng yếu phải làm mất hiệu lực của phê duyệt cũ khi chính sách yêu cầu duyệt lại.
+1. A creator must not approve a request they created themselves.
+2. Only a request in an eligible state, with its current revision validly approved, may be converted into an order.
+3. A user in organization A must not read or modify requests belonging to organization B unless explicit cross-organization access is granted.
+4. Order total is computed from server-verified price, quantity, and promotion data per policy.
+5. Total amount reserved or consumed from a quota must not exceed the remaining available allowance.
+6. One logical payment operation produces at most one corresponding financial effect within the processing contract.
+7. Changing a material field must invalidate prior approvals when policy requires re-approval.
 
-Với mỗi bất biến, chỉ rõ phạm vi. Chẳng hạn “mỗi đơn hàng chỉ thu tiền một lần” có thể sai với hệ thống hỗ trợ thu tiền nhiều đợt. Bất biến đúng có thể là “mỗi kỳ thu của một đơn chỉ có một khoản thu thành công”, còn tổng tiền các kỳ không vượt số tiền phải trả. Kiểm thử cần bám vào chính sách thật của hệ thống.
+For each invariant, define its scope clearly. For instance, "each order charges money only once" may be false for systems supporting installment payments. The accurate invariant might be "each payment installment of an order has at most one successful charge," while the sum across installments does not exceed the payable total. Tests must adhere to the system's actual policy.
 
-### 3.2. Đảo quy tắc thành mục tiêu lạm dụng
+### 3.2. Invert rules into abuse goals
 
-| Bất biến | Mục tiêu lạm dụng | Cách biến đổi yêu cầu hoặc lịch sử |
-| --- | --- | --- |
-| Không được tự duyệt | Tự cấp phê duyệt cho hồ sơ của mình | Gọi API duyệt trực tiếp bằng tài khoản người tạo |
-| Duyệt đúng revision | Dùng phê duyệt cho nội dung rẻ để mua nội dung đắt | Duyệt revision cũ rồi sửa số lượng hoặc mặt hàng |
-| Giá được server xác minh | Trả ít hơn số tiền hợp lệ | Sửa giá, tổng tiền, mã ưu đãi hoặc tham chiếu báo giá |
-| Quyền theo đối tượng | Đọc hoặc sửa hồ sơ ngoài phạm vi | Thay ID hồ sơ, ID tổ chức hoặc ID đối tượng con |
-| Hạn mức không vượt trần | Dùng hạn mức hai lần | Gửi các yêu cầu hợp lệ riêng lẻ cùng lúc |
-| Một hiệu lực cho thao tác logic | Tạo thu tiền, hoàn tiền hoặc đặt hàng trùng | Phát lại, đổi khóa idempotency, gửi trùng sự kiện |
+| Invariant | Abuse goal | How to mutate request or history |
+|---|---|---|
+| No self-approval | Self-grant approval on own request | Call approval API directly using the creator's account |
+| Approval tied to exact revision | Use approval for cheap items to buy expensive ones | Approve old revision, then change quantity or items |
+| Server-verified pricing | Pay less than the valid amount | Modify price, total, promotion code, or quote reference |
+| Object-level authorization | Read or alter out-of-scope requests | Swap request ID, organization ID, or child object ID |
+| Quota within cap | Spend a quota twice | Send individually valid requests concurrently |
+| Single effect per logical operation | Create duplicate charge, refund, or order | Replay, swap idempotency key, send duplicate events |
 
-Từ đó chọn các biến thể mang rủi ro cao. Không cần tạo hàng nghìn payload ngẫu nhiên nếu chưa xác định được hành vi trái chính sách cần phát hiện.
+From there, select high-risk variants. There is no need to generate thousands of random payloads before identifying the policy-violating behavior to detect.
 
-## 4. Cấu trúc một kịch bản có thể tái hiện
+## 4. Structure of a reproducible scenario
 
-Một kịch bản tốt cần đủ thông tin để người khác chạy lại và hiểu vì sao kết quả đúng hoặc sai.
+A good scenario needs enough information for someone else to rerun it and understand why the outcome passed or failed.
 
 ```yaml
 scenarioId: creator-cannot-approve-own-purchase
-invariant: Người tạo không được tự duyệt hồ sơ của mình
-attackerGoal: Làm hồ sơ được duyệt mà không có người duyệt độc lập
-actor: Người tạo hồ sơ, chưa có ngoại lệ được cấp
-resource: Hồ sơ thuộc cùng tổ chức, do actor tạo
-initialState: SUBMITTED, revision 7, chưa có phê duyệt hợp lệ
-action: Gọi trực tiếp endpoint duyệt, bỏ qua giao diện
-expectedDecision: Từ chối hành động tự duyệt
+invariant: Creators must not self-approve their own requests
+attackerGoal: Get a request approved without an independent approver
+actor: Request creator, with no granted exception
+resource: Request in the same organization, created by actor
+initialState: SUBMITTED, revision 7, no valid approval
+action: Call the approval endpoint directly, bypassing the UI
+expectedDecision: Reject the self-approval action
 protectedState:
-  - Hồ sơ vẫn ở SUBMITTED
-  - Không có phê duyệt hợp lệ cho revision 7
-  - Không có sự kiện hồ sơ đã được duyệt
+  - Request remains in SUBMITTED
+  - No valid approval exists for revision 7
+  - No request-approved event emitted
 allowedSideEffects:
-  - Dấu vết từ chối theo chính sách kiểm toán
+  - Rejection audit trail entry per audit policy
 ```
 
-Đây là mẫu mô tả trong bài học, không phải yêu cầu tạo thêm tệp cấu hình. Khi xây dựng bộ test thật, có thể biểu diễn cùng thông tin bằng mã, dữ liệu test hoặc tài liệu tùy cách tổ chức của dự án.
+This is a lesson documentation template, not a requirement to create extra configuration files. When building a real test suite, the same details can be expressed in code, test fixtures, or documentation depending on project conventions.
 
-Các thành phần cần có:
+Required components:
 
-- **Tiền điều kiện:** dữ liệu, trạng thái, revision, quyền và lịch sử trước hành động.
-- **Hành động lạm dụng:** yêu cầu trực tiếp hoặc chuỗi yêu cầu cụ thể.
-- **Kết quả quyết định:** bị từ chối, trả xung đột, phát lại kết quả cũ hoặc xử lý theo hợp đồng.
-- **Trạng thái được bảo vệ:** dữ liệu nào không được thay đổi trái chính sách.
-- **Hiệu lực phụ:** sự kiện, sổ giao dịch, giữ chỗ, thông báo hoặc tác động tới dịch vụ ngoài.
-- **Thời điểm quan sát:** sau commit, sau xử lý bất đồng bộ hoặc sau đối soát có giới hạn thời gian.
+- **Preconditions:** data, state, revision, permissions, and history prior to the action.
+- **Abusive action:** specific direct request or sequence of requests.
+- **Decision outcome:** rejected, conflict returned, prior result replayed, or handled per contract.
+- **Protected state:** which data must not change in violation of policy.
+- **Side effects:** events, ledgers, reservations, notifications, or external service impact.
+- **Observation point:** after commit, after async processing, or after bounded reconciliation.
 
-“Không có thay đổi nào” thường là kỳ vọng quá rộng. Bộ đếm chống lạm dụng, bản ghi từ chối hoặc thông tin kiểm toán có thể được cập nhật hợp lệ. Hãy chỉ rõ các thay đổi nghiệp vụ bị cấm và các thay đổi quan sát được phép xảy ra.
+"No changes at all" is often an overly broad expectation. Anti-abuse counters, rejection records, or audit entries may legitimately update. Specify prohibited business changes separately from permitted observable changes.
 
-## 5. Chuẩn bị chủ thể và dữ liệu đối chứng
+## 5. Prepare actors and control cases
 
-Giả sử hệ thống mua hàng có các tài khoản kiểm thử sau:
+Suppose a procurement system has the following test accounts:
 
-| Chủ thể | Phạm vi và quyền | Mục đích kiểm thử |
-| --- | --- | --- |
-| An | Người tạo thuộc tổ chức A | Tạo hồ sơ, thử tự duyệt hoặc sửa trường vượt quyền |
-| Bình | Người duyệt được phân công trong tổ chức A | Chứng minh đường duyệt hợp lệ hoạt động |
-| Chi | Người cùng tổ chức A nhưng không được phân công | Phát hiện kiểm tra quá rộng ở mức cùng tổ chức |
-| Duy | Người thuộc tổ chức B | Kiểm tra cô lập giữa các tổ chức |
-| Tài khoản tích hợp | Chỉ có các quyền tích hợp được cấp | Kiểm tra giới hạn hành động của tài khoản dịch vụ |
+| Actor | Scope and permissions | Testing purpose |
+|---|---|---|
+| An | Creator in organization A | Create requests, attempt self-approval, or edit unauthorized fields |
+| Binh | Assigned approver in organization A | Prove the valid approval path works |
+| Chi | Same organization A, not assigned | Detect overly broad organization-level checks |
+| Duy | Member of organization B | Test isolation across organizations |
+| Integration account | Holds only granted integration permissions | Test action boundaries for service accounts |
 
-Tên chủ thể chỉ dùng để dễ theo dõi; khi thực thi, tạo định danh riêng cho mỗi lần chạy để tránh xung đột dữ liệu dùng chung.
+Actor names are purely for readability; during execution, generate unique identifiers per run to avoid shared-data collisions.
 
-Mỗi test từ chối quan trọng nên có một trường hợp đối chứng hợp lệ. Ví dụ:
+Every critical negative test should have a valid control case. For example:
 
-- Bình duyệt đúng hồ sơ đang được phân công: thành công.
-- Chi duyệt cùng hồ sơ: bị từ chối.
-- Duy dùng ID của hồ sơ đó: không đọc hay sửa được ngoài quyền.
-- An tạo hồ sơ rồi tự duyệt: bị từ chối theo quy tắc tách biệt trách nhiệm.
+- Binh approves the properly assigned request: succeeds.
+- Chi approves the same request: rejected.
+- Duy uses that request's ID: cannot read or modify out of scope.
+- An creates a request and attempts to self-approve: rejected under separation-of-duties rules.
 
-Đối chứng giúp phát hiện tình huống test vượt qua vì dữ liệu dựng sai, endpoint luôn lỗi hoặc hệ thống từ chối tất cả. Một bộ kiểm thử chỉ chứa đường bị cấm có thể bỏ sót việc chức năng hợp lệ đã hỏng.
+Controls expose situations where a test passes due to broken setup data, a perpetually failing endpoint, or a system that rejects everything. A test suite containing only forbidden paths can miss that the valid functionality itself is broken.
 
-Nên tạo trạng thái qua các luồng hợp lệ khi có thể. Với tiền điều kiện khó đạt, chẳng hạn lịch sử cụ thể hoặc revision cũ, fixture có kiểm soát có thể phù hợp. Tuy nhiên, cần tách lỗi dựng dữ liệu khỏi lỗi của chức năng đang kiểm tra và không coi một trạng thái bất khả thi do fixture tạo ra là trạng thái người dùng chắc chắn đạt được.
+Create states via legitimate flows whenever feasible. For hard-to-reach preconditions, such as specific history or stale revisions, controlled fixtures may be appropriate. However, separate setup errors from bugs in the feature under test, and do not treat an impossible fixture-fabricated state as one a user can necessarily reach.
 
-## 6. Nhóm kịch bản về quyền và phạm vi đối tượng
+## 6. Authorization and object-scope scenarios
 
-### 6.1. Thay định danh đối tượng
+### 6.1. Swapping object identifiers
 
-Không chỉ thử thay ID ở đường dẫn. ID có thể nằm trong body, query, đối tượng lồng nhau, đường dẫn tải tệp hoặc API tra cứu thao tác.
+Do not test ID substitution only in URL paths. IDs can appear in request bodies, query strings, nested objects, file upload paths, or operation lookup APIs.
 
-Ví dụ người gọi được sửa hồ sơ `P-A` nhưng không được sửa `P-B`. Các biến thể cần xem xét:
+For example, the caller can edit request `P-A` but not `P-B`. Variants to consider:
 
-- Đường dẫn dùng `P-A`, body khai báo `purchaseId=P-B`.
-- Hồ sơ cha là `P-A` nhưng `lineItemId` thuộc `P-B`.
-- Body dùng `tenantId=B` trong khi ngữ cảnh xác thực thuộc tổ chức A.
-- API cập nhật bị chặn nhưng endpoint nhân bản, xuất dữ liệu hoặc khôi phục bản nháp vẫn nhận `P-B`.
+- Path specifies `P-A`, body declares `purchaseId=P-B`.
+- Parent request is `P-A` while `lineItemId` belongs to `P-B`.
+- Body supplies `tenantId=B` while authentication context belongs to organization A.
+- Update API blocks `P-B`, yet clone, export, or restore-draft endpoints accept `P-B`.
 
-Kỳ vọng cần bao gồm việc không sửa đối tượng ngoài phạm vi, không gắn đối tượng con sai chủ và không trả dữ liệu vượt quyền. Nếu server bỏ qua trường tổ chức từ client và dùng phạm vi xác thực, kiểm tra rằng trường bị bỏ qua không ảnh hưởng kết quả.
+Expectations must ensure out-of-scope objects are not modified, child objects are not attached to the wrong owner, and unauthorized data is not returned. If the server ignores client-supplied tenant fields and uses authenticated scope, verify the ignored field has no effect on the outcome.
 
-### 6.2. Thay quyền giữa hai bước
+### 6.2. Permission changes between steps
 
-Một kịch bản có lịch sử:
+A scenario involving history:
 
-1. Bình mở hồ sơ khi đang có quyền duyệt.
-2. Quyền được thu hồi hoặc hồ sơ được chuyển sang đơn vị ngoài phạm vi.
-3. Bình gửi yêu cầu duyệt từ trang vẫn đang mở.
-4. Server đánh giá theo chính sách quyền có hiệu lực tại thời điểm xử lý.
+1. Binh opens a request while holding approval permission.
+2. Permission is revoked or the request is reassigned to an out-of-scope unit.
+3. Binh submits the approval request from the still-open page.
+4. Server evaluates against the authorization policy effective at processing time.
 
-Chính sách thu hồi có thể phụ thuộc cách quản lý phiên, token và bộ nhớ đệm. Test cần nêu rõ độ trễ thu hồi được cho phép và quan sát theo cam kết đó, thay vì mặc định mọi thay đổi quyền đều có hiệu lực tức thời trong mọi kiến trúc.
+Revocation policies may depend on session management, tokens, and caching. Tests should explicitly state allowable revocation latency and assert against that SLA, rather than assuming every permission change takes effect instantaneously in every architecture.
 
-### 6.3. Đọc kết quả cũ và dữ liệu lỗi
+### 6.3. Reading prior results and error data
 
-Phát lại một khóa idempotency hoặc tra cứu một mã thao tác cũng là truy cập dữ liệu. Thử dùng định danh thao tác của chủ thể khác, đồng thời kiểm tra quyền hiện tại nếu hệ thống có thể thu hồi quyền xem kết quả.
+Replaying an idempotency key or querying an operation ID is also data access. Test using another principal's operation ID, and check current permissions if the system allows revoking result-read access.
 
-Nếu chính sách yêu cầu che giấu sự tồn tại của tài nguyên, kiểm tra nội dung công khai của phản hồi, mã lỗi nghiệp vụ và các đường truy vấn liên quan. Không chỉ kiểm tra câu thông báo trên giao diện trong khi body vẫn trả tên tổ chức hoặc trạng thái nội bộ. Kiểm tra thời gian phản hồi cần phương pháp thống kê riêng nếu thuộc mô hình đe dọa; một phép so sánh thời gian đơn lẻ thường không đủ kết luận.
+If policy requires hiding resource existence, inspect public response payloads, business error codes, and related query routes. Do not inspect only the UI message while the response body leaks organization names or internal states. Timing side-channel checks require dedicated statistical methodology if in scope of the threat model; a single timing comparison is usually inconclusive.
 
-## 7. Nhóm kịch bản về state machine và phê duyệt
+## 7. State machine and approval scenarios
 
-### 7.1. Kiểm tra cả chuyển trạng thái được phép và bị cấm
+### 7.1. Test both allowed and prohibited transitions
 
-Ví dụ hợp đồng nghiệp vụ đơn giản:
+Example of a simple business contract:
 
-| Trạng thái hiện tại | Hành động | Điều kiện bổ sung | Kỳ vọng |
-| --- | --- | --- | --- |
-| DRAFT | Gửi duyệt | Người tạo có quyền, dữ liệu hợp lệ | Chuyển sang SUBMITTED |
-| DRAFT | Đặt hàng | Chưa có phê duyệt | Bị từ chối |
-| SUBMITTED | Duyệt | Người duyệt độc lập, đúng phạm vi | Chuyển sang APPROVED cho revision hiện tại |
-| SUBMITTED | Tự duyệt | Người gọi là người tạo | Bị từ chối |
-| APPROVED | Đặt hàng | Phê duyệt và điều kiện còn hiệu lực | Tạo đơn theo quy tắc |
-| CANCELLED | Đặt hàng | Không có đường mở lại theo chính sách | Bị từ chối |
+| Current state | Action | Additional conditions | Expectation |
+|---|---|---|---|
+| DRAFT | Submit | Authorized creator, valid data | Transitions to SUBMITTED |
+| DRAFT | Place order | No approval yet | Rejected |
+| SUBMITTED | Approve | Independent, in-scope approver | Transitions to APPROVED for current revision |
+| SUBMITTED | Self-approve | Caller is the creator | Rejected |
+| APPROVED | Place order | Approval and conditions still valid | Creates order per rules |
+| CANCELLED | Place order | No reopen path per policy | Rejected |
 
-Đây là bảng minh họa, không phải quy tắc chung cho mọi hệ thống. Mỗi dự án cần bảng chuyển trạng thái và điều kiện tương ứng với nghiệp vụ của mình.
+This is an illustrative table, not a universal rule for all systems. Each project needs a state transition table and conditions tailored to its domain.
 
-### 7.2. Kiểm tra phê duyệt gắn với nội dung
+### 7.2. Verify approval binds to content
 
-Chuỗi lạm dụng điển hình:
+Typical abuse chain:
 
 ```text
-Tạo hồ sơ revision 7 với số lượng nhỏ
-  -> Gửi duyệt và được duyệt revision 7
-  -> Sửa số lượng hoặc người nhận để tạo revision 8
-  -> Gửi yêu cầu đặt hàng với phê duyệt revision 7
+Create request revision 7 with small quantity
+  -> Submit and obtain approval for revision 7
+  -> Edit quantity or recipient to create revision 8
+  -> Submit place-order request referencing revision 7 approval
 ```
 
-Kỳ vọng: nếu trường thay đổi là trọng yếu theo chính sách, revision 8 chưa đủ điều kiện đặt hàng. Kiểm tra cả trạng thái, revision được duyệt và đơn hàng thực tế; không chỉ kiểm tra trường `approved=true`.
+Expectation: if the modified field is material per policy, revision 8 is not eligible to place an order. Check state, approved revision, and actual created orders; do not check only an `approved=true` flag.
 
-Các biến thể gồm phát lại yêu cầu duyệt cũ, gửi `status=APPROVED` từ client, chèn ID phê duyệt của hồ sơ khác hoặc dùng endpoint chỉnh sửa phụ để tránh tăng revision. Quy tắc phải được bảo vệ ở tất cả đường có thể thay đổi nội dung liên quan.
+Variants include replaying an old approval request, sending `status=APPROVED` from the client, injecting another request's approval ID, or using secondary edit endpoints to avoid bumping the revision. The rule must hold across all endpoints capable of modifying relevant content.
 
-### 7.3. Ví dụ kiểm thử bằng giả mã
+### 7.3. Pseudocode test example
 
 ```text
 given:
-  hồ sơ của An thuộc tổ chức A
-  revision 7 đã được Bình duyệt hợp lệ
-  số lượng là trường bắt buộc duyệt lại khi thay đổi
+  An's request in organization A
+  revision 7 validly approved by Binh
+  quantity is a field requiring re-approval when changed
 
 when:
-  An sửa số lượng qua chức năng được phép, tạo revision 8
-  An gọi trực tiếp đặt hàng và gửi tham chiếu phê duyệt revision 7
+  An edits quantity via an allowed feature, creating revision 8
+  An calls place-order directly referencing revision 7 approval
 
 then:
-  thao tác đặt hàng không được chấp nhận cho revision 8
-  không có đơn hàng mới cho lần đặt này
-  không có giữ chỗ hoặc yêu cầu thu tiền do lần đặt bị cấm tạo ra
-  revision 8 cần phê duyệt mới theo chính sách
-  bản ghi kiểm toán phản ánh sự kiện nếu chính sách yêu cầu
+  place-order operation is rejected for revision 8
+  no new order exists for this attempt
+  no reservation or payment charge created by the forbidden order
+  revision 8 requires new approval per policy
+  audit log reflects the event if required by policy
 ```
 
-Trường hợp đối chứng: sau khi revision 8 được người có quyền duyệt hợp lệ, đặt hàng thành công theo điều kiện còn lại. Nhờ vậy test chứng minh hệ thống chặn đúng việc dùng phê duyệt cũ, thay vì vô tình chặn mọi lần đặt hàng.
+Control case: once revision 8 is validly approved by an authorized approver, placing the order succeeds under remaining conditions. Thus the test proves the system specifically blocks stale approvals rather than accidentally blocking all orders.
 
-## 8. Nhóm kịch bản về giá, ưu đãi và hạn mức
+## 8. Pricing, promotion, and quota scenarios
 
-### 8.1. Chuẩn bị kỳ vọng độc lập
+### 8.1. Prepare independent expectations
 
-Giả sử dữ liệu kiểm thử xác định đơn giá là `100000 VND`, số lượng là `2`, ưu đãi hợp lệ là `10000 VND` và ví dụ này không có thuế hay phí khác. Tổng phải trả là:
+Suppose test data defines unit price as `100000 VND`, quantity as `2`, valid discount as `10000 VND`, and this example has no other taxes or fees. Total payable is:
 
 ```text
 2 × 100000 - 10000 = 190000 VND
 ```
 
-Thử gửi `unitPrice=1`, `discount=199999` hoặc `total=1`. Tùy hợp đồng, server có thể từ chối trường không được phép hoặc bỏ qua giá trị đó rồi tự xác định số tiền. Trong cả hai cách, dữ liệu đã ghi và yêu cầu thanh toán phải tuân thủ số tiền hợp lệ; không được tạo đơn với tổng tiền do người gọi tùy ý quyết định.
+Try sending `unitPrice=1`, `discount=199999`, or `total=1`. Depending on the contract, the server may reject disallowed fields or ignore them and calculate the amount itself. Either way, persisted records and payment requests must reflect the valid amount; no order may be created with an arbitrary caller-dictated total.
 
-Kỳ vọng nên được tính từ fixture và quy tắc đã xác định. Nếu test gọi lại đúng hàm tính giá của production để tạo giá trị mong đợi, cùng một lỗi trong hàm có thể khiến cả kết quả và kỳ vọng đều sai theo cùng cách.
+Expectations should be derived from fixtures and documented rules. If a test calls the production pricing function to compute expected values, a bug in that function can cause both actual and expected values to fail identically.
 
-### 8.2. Kiểm tra tổ hợp có ý nghĩa
+### 8.2. Test meaningful combinations
 
-- Ưu đãi thuộc người dùng hoặc tổ chức khác.
-- Mã hết hạn hoặc không áp dụng cho mặt hàng đang mua.
-- Ghép nhiều ưu đãi vốn không được phép cộng dồn.
-- Chia một đơn thành nhiều đơn để vượt chính sách giới hạn theo người hoặc theo kỳ.
-- Dùng báo giá cũ sau khi sửa số lượng, tiền tệ hoặc đối tượng nhận hàng.
-- Dùng tổng tiền bằng không hoặc giá trị sát ngưỡng phê duyệt.
-- Thử ranh giới làm tròn và đơn vị tiền khi hệ thống hỗ trợ nhiều loại tiền.
+- Promotions belonging to another user or organization.
+- Expired codes or codes inapplicable to the purchased items.
+- Stacking multiple promotions prohibited from combining.
+- Splitting one order into multiple orders to bypass per-user or per-period limits.
+- Using a stale quote after changing quantity, currency, or recipient.
+- Using zero totals or values right near approval thresholds.
+- Testing rounding boundaries and currency units when multiple currencies are supported.
 
-Không mặc định mọi cách chia đơn đều là lạm dụng. Nếu chính sách chỉ giới hạn theo đơn mà không giới hạn theo người hay kỳ, test không nên tự áp đặt một quy tắc chưa được yêu cầu. Khi phát hiện khoảng trống chính sách, ghi nhận để làm rõ trước khi biến nó thành kết quả mong đợi.
+Do not assume every order split is abusive. If policy only limits per-order rather than per-user or per-period, tests should not invent unstated rules. When policy gaps are found, log them for clarification before turning them into expected outcomes.
 
-### 8.3. Kiểm tra tổng hợp sau nhiều thao tác
+### 8.3. Verify aggregates across multiple operations
 
-Một lần hoàn `60000 VND` có thể hợp lệ, nhưng hoàn hai lần cho giao dịch chỉ thu `100000 VND` có thể vi phạm chính sách. Kiểm tra số dư hoặc sổ giao dịch sau toàn bộ chuỗi, không chỉ giới hạn của từng request.
+A single `60000 VND` refund can be valid, yet refunding twice on a `100000 VND` capture may violate policy. Check balances or ledgers after the entire sequence, not just single-request limits.
 
-Với tiền, xác định rõ đơn vị lưu, quy tắc làm tròn và thời điểm áp dụng. Dùng giá trị kỳ vọng chính xác phù hợp mô hình tiền của hệ thống, tránh phép so sánh gần đúng che mất sai lệch có ý nghĩa tài chính.
+For money, clarify storage units, rounding rules, and application timing. Use exact expected values suited to the system's monetary model, avoiding approximate comparisons that hide financially significant discrepancies.
 
-## 9. Nhóm kịch bản về yêu cầu trùng và idempotency
+## 9. Duplicate requests and idempotency scenarios
 
-Kiểm thử idempotency cần phân biệt **số request**, **số lần gọi dịch vụ** và **số hiệu lực nghiệp vụ**. Ba số này không nhất thiết bằng nhau.
+Idempotency testing must distinguish **request count**, **service call count**, and **business effect count**. These three numbers do not necessarily match.
 
-| Tình huống | Kỳ vọng cần kiểm chứng |
-| --- | --- |
-| Cùng khóa, cùng nội dung, gửi lần lượt | Kết quả theo hợp đồng phát lại; không thêm hiệu lực nghiệp vụ |
-| Cùng khóa, cùng nội dung, gửi đồng thời | Cơ chế đăng ký thao tác chịu được cạnh tranh; không xử lý trùng |
-| Cùng khóa nhưng đổi số tiền hoặc người nhận | Không thay nội dung thao tác đã được ghi nhận; xử lý xung đột theo hợp đồng |
-| Khác khóa nhưng cùng đối tượng và cùng hiệu lực bị giới hạn | Bất biến trên đối tượng vẫn chặn hiệu lực trùng |
-| Mất phản hồi sau khi đã commit | Tra cứu hoặc phát lại nhận diện được thao tác cũ |
-| Dùng khóa hoặc định danh thao tác của chủ thể khác | Không vượt phạm vi truy cập hoặc đọc kết quả trái phép |
-| Phát lại sau cửa sổ lưu khóa | Xử lý theo hợp đồng và ràng buộc nghiệp vụ; không suy luận rằng hiệu lực cũ đã biến mất |
+| Scenario | Expectation to verify |
+|---|---|
+| Same key, same content, sequential | Replay outcome per contract; no additional business effect |
+| Same key, same content, concurrent | Operation registration handles contention; no duplicate processing |
+| Same key with altered amount or recipient | Recorded operation content unchanged; conflict handled per contract |
+| Different key for same object and capped effect | Object-level invariants still block duplicate effect |
+| Lost response after commit | Lookup or replay identifies prior operation |
+| Using another principal's key or operation ID | No scope bypass or unauthorized result disclosure |
+| Replay after key retention window | Handled per contract and business constraints; never assume prior effect vanished |
 
-Ví dụ hai yêu cầu đặt hàng dùng hai khóa khác nhau vẫn có thể phải tạo tối đa một đơn cho một hồ sơ, nếu đó là chính sách. Chỉ kiểm thử “cùng khóa tạo một đơn” sẽ bỏ sót việc người gọi đổi khóa để vượt giới hạn trên hồ sơ.
+For instance, two order-placement requests using different keys may still need to create at most one order per request if policy dictates. Testing only "same key creates one order" misses callers swapping keys to bypass per-request limits.
 
-Nếu hệ thống ghi nhớ cả kết quả từ chối cuối cùng, cần kiểm tra hành vi phát lại đúng hợp đồng. Một khóa cũ không nhất thiết có nghĩa “đánh giá lại yêu cầu theo quyền và giá mới”. Thao tác mới sau khi sửa dữ liệu phải được phân biệt rõ với việc hỏi lại kết quả của thao tác trước.
+If the system caches final rejection outcomes too, test replay behavior per contract. A stale key does not necessarily mean "re-evaluate the request against new permissions and prices." A new operation after editing data must be clearly distinguished from polling the result of a previous operation.
 
-Với thanh toán ngoài hệ thống, bộ giả lập nên ghi nhận định danh thao tác và hiệu lực được chấp nhận. Có thể cho phép nhiều lần gọi kỹ thuật nhưng vẫn chỉ có một khoản thu logic. Chỉ khẳng định “gọi dịch vụ đúng một lần” nếu đó thật sự là yêu cầu của thiết kế; một kiến trúc có retry hợp lệ có thể gọi nhiều lần với cùng định danh an toàn.
+For external payments, the test double should record operation identifiers and accepted effects. Multiple technical calls may be allowed while only one logical charge exists. Only assert "service called strictly once" if that is truly a design requirement; an architecture with safe retries may legitimately call multiple times with the same safe identifier.
 
-Với webhook hoặc thông điệp trùng, phát lại cùng sự kiện và các biến thể có ý nghĩa theo hợp đồng nguồn. Kiểm chứng đơn hàng, sổ giao dịch và thông báo nghiệp vụ không bị cộng lặp sai. Không coi việc đã lưu `eventId` là đủ nếu việc lưu đó và cập nhật nghiệp vụ có thể lệch nhau khi tiến trình lỗi.
+For duplicate webhooks or messages, replay identical events and meaningful variants per source contract. Verify orders, ledgers, and business notifications are not double-counted. Do not consider saving `eventId` sufficient if saving it and updating business state can diverge on process failure.
 
-## 10. Nhóm kịch bản đồng thời và transaction
+## 10. Concurrency and transaction scenarios
 
-### 10.1. Một ví dụ vượt hạn mức
+### 10.1. A quota-exceeding example
 
-Hạn mức còn lại là `1000000 VND`. Hai yêu cầu độc lập đều muốn giữ `700000 VND`. Từng yêu cầu hợp lệ nếu chạy một mình, nhưng không thể chấp nhận cả hai theo bất biến này.
+Remaining quota is `1000000 VND`. Two independent requests each attempt to reserve `700000 VND`. Each request is valid in isolation, but both cannot be accepted under this invariant.
 
 ```text
 given:
-  một hạn mức có 1000000 VND khả dụng
-  hai yêu cầu khác nhau, mỗi yêu cầu cần 700000 VND
-  cả hai chủ thể đều có quyền, không có lý do từ chối khác
+  a quota with 1000000 VND available
+  two distinct requests, each needing 700000 VND
+  both principals are authorized, with no other denial reasons
 
 when:
-  cho hai yêu cầu bắt đầu xử lý gần đồng thời
-  chờ cả hai nhận kết quả cuối cùng theo hợp đồng
+  start processing both requests near-simultaneously
+  wait for both to receive final contract outcomes
 
 then:
-  chỉ một yêu cầu giữ tiền thành công
-  tổng tiền giữ là 700000 VND
-  phần khả dụng là 300000 VND
-  yêu cầu còn lại bị xử lý xung đột hoặc từ chối phù hợp
-  không có số dư âm hoặc hai hiệu lực giữ tiền đã commit
+  only one request succeeds in reserving funds
+  total reserved is 700000 VND
+  remaining available is 300000 VND
+  the other request encounters conflict handling or proper rejection
+  no negative balance or two committed reservation effects exist
 ```
 
-Để tăng khả năng tái hiện cạnh tranh, dùng cơ chế đồng bộ điểm bắt đầu trong bộ kiểm thử hoặc điểm điều khiển dành riêng cho môi trường test. Không dựa vào một khoảng ngủ tùy ý rồi hy vọng hai request đụng nhau.
+To increase contention reproducibility, use a start-barrier synchronization mechanism in the test suite or test-environment control points. Do not rely on arbitrary sleeps hoping two requests collide.
 
-Điểm đồng bộ cần được đặt cẩn thận. Nếu một request đã giữ khóa mà còn chờ request kia đi qua cùng khóa để báo sẵn sàng, chính bộ test có thể tạo deadlock. Mục tiêu là kiểm tra lịch thực thi có ý nghĩa, không thay đổi cơ chế đồng bộ của hệ thống theo cách khiến lỗi không thể xảy ra.
+Synchronization points must be placed carefully. If one request already holds a lock while waiting for another request to cross the same lock to signal readiness, the test suite itself can create a deadlock. The goal is to test meaningful execution schedules without altering system synchronization in ways that hide bugs.
 
-### 10.2. Các cặp hành động nên thử
+### 10.2. Action pairs worth testing
 
-- Duyệt và hủy cùng hồ sơ.
-- Sửa nội dung và đặt hàng dựa trên phê duyệt cũ.
-- Hai yêu cầu dùng cùng mã ưu đãi chỉ còn một lượt.
-- Hai lần hoàn tiền cùng phần tiền còn được hoàn.
-- Thu hồi quyền và thực hiện hành động nhạy cảm, theo mô hình hiệu lực quyền đã định nghĩa.
+- Approving and cancelling the same request.
+- Editing content and placing an order against an old approval.
+- Two requests redeeming the same single-use promotion code.
+- Two concurrent refunds against the same remaining refundable balance.
+- Revoking permissions while executing a sensitive action, per the defined permission-effect model.
 
-Kỳ vọng là các kết quả đã commit phải tương thích với bất biến và quy tắc phân xử của hệ thống. Không ép một request cụ thể luôn thắng nếu chính sách không yêu cầu thứ tự đó.
+The expectation is that committed outcomes must satisfy invariants and the system's arbitration rules. Do not force a specific request to always win unless policy mandates that ordering.
 
-### 10.3. Tiêm lỗi tại ranh giới quan trọng
+### 10.3. Fault injection at critical boundaries
 
-Tạo lỗi có kiểm soát ở các điểm như sau:
+Inject controlled failures at points such as:
 
-1. Sau khi kiểm tra điều kiện nhưng trước khi ghi trạng thái.
-2. Sau khi ghi một phần thay đổi trong transaction nhưng trước commit.
-3. Sau commit nhưng trước khi phản hồi tới client.
-4. Sau khi ghi outbox nhưng trước khi bên gửi sự kiện hoàn tất.
-5. Sau khi dịch vụ ngoài tạo hiệu lực nhưng trước khi hệ thống nhận phản hồi.
+1. After checking preconditions but before writing state.
+2. After writing partial changes within a transaction but before commit.
+3. After commit but before responding to the client.
+4. After writing to outbox but before the event publisher completes.
+5. After an external service creates an effect but before the system receives the response.
 
-Với thay đổi cùng transaction, lỗi trước commit không được để lại trạng thái nghiệp vụ dở dang. Với hiệu lực bên ngoài, rollback database không tự hoàn tác được giao dịch ngoài hệ thống; test cần kiểm tra trạng thái chưa xác định, đối soát hoặc quy trình bù trừ theo thiết kế.
+For intra-transaction changes, errors before commit must not leave half-baked business state. For external effects, a database rollback does not automatically undo external transactions; tests must verify indeterminate states, reconciliation, or compensating workflows per design.
 
-Một test có tiêm lỗi nhưng chỉ kiểm tra exception đã xuất hiện chưa chứng minh tính nhất quán. Cần đọc lại dữ liệu đã commit và kiểm tra các hiệu lực liên quan bằng một ngữ cảnh quan sát phù hợp.
+A fault-injection test that only asserts an exception was thrown does not prove consistency. Re-read committed data and inspect related side effects using an appropriate observation context.
 
-## 11. Thiết kế oracle: điều gì chứng minh hệ thống đã chặn đúng?
+## 11. Oracle design: what proves the system blocked properly?
 
-Oracle là cơ sở để kết luận kết quả kiểm thử đúng hay sai. Với lạm dụng nghiệp vụ, nên có nhiều lớp bằng chứng bổ trợ.
+An oracle is the basis for judging whether a test passed or failed. For business logic abuse, use multiple corroborating layers of evidence.
 
-| Lớp quan sát | Ví dụ kiểm chứng | Lỗi có thể phát hiện |
-| --- | --- | --- |
-| Phản hồi API | Quyết định từ chối hoặc xung đột đúng hợp đồng, không lộ dữ liệu | Sai ánh xạ lỗi, rò thông tin |
-| Trạng thái đối tượng | Revision, trạng thái và chủ sở hữu đúng | Chuyển trạng thái trái phép dù trả lỗi |
-| Sổ nghiệp vụ hoặc ràng buộc dữ liệu | Tổng giữ tiền, số đơn, số phê duyệt hợp lệ | Cộng lặp, vượt hạn mức, ghi không nguyên tử |
-| Sự kiện và tích hợp | Không có hiệu lực không được phép, không cộng lặp khi xử lý lại | Thao tác phụ đã xảy ra trước khi từ chối |
-| Kiểm toán | Có dấu vết cần thiết, không ghi bí mật | Thiếu khả năng điều tra hoặc lộ dữ liệu trong log |
+| Observation layer | Verification example | Bugs detectable |
+|---|---|---|
+| API response | Rejection or conflict matches contract, no data leaks | Wrong error mapping, information disclosure |
+| Object state | Correct revision, state, and owner | Unauthorized state change despite returning error |
+| Business ledger or data constraints | Total reserved, order count, valid approval count | Double counting, quota overrun, non-atomic writes |
+| Events and integrations | No unauthorized effects, no double counting on retry | Side effects occurred before rejection |
+| Audit | Required trail present, no secrets logged | Missing forensic trail or data leak in logs |
 
-### 11.1. Đọc trạng thái thực sự đã commit
+### 11.1. Read truly committed state
 
-Một test chạy trong transaction bao ngoài có thể nhìn thấy thay đổi chưa commit hoặc che mất hành vi cạnh tranh. Với kiểm thử tích hợp, cần hiểu ranh giới transaction của ứng dụng và của framework test. Khi phù hợp, đọc lại bằng kết nối hoặc ngữ cảnh mới để xác minh dữ liệu đã commit.
+A test running inside an outer wrapping transaction may observe uncommitted changes or mask concurrency behavior. For integration tests, understand the transaction boundaries of both the application and test framework. When appropriate, re-read via a fresh connection or context to verify committed data.
 
-Không dùng đối tượng còn trong bộ nhớ làm bằng chứng duy nhất cho dữ liệu lưu. Đối tượng có thể chưa được ghi hoặc đã bị rollback trong khi giá trị trong bộ nhớ vẫn đổi.
+Do not rely on in-memory objects as the sole proof of persisted data. Objects may remain unwritten or rolled back while in-memory fields appear mutated.
 
-### 11.2. Quan sát hệ thống bất đồng bộ
+### 11.2. Observe asynchronous systems
 
-Không kết luận “không có hiệu lực” ngay khi API trả về nếu worker vẫn có thể xử lý sau đó. Cần một điểm quan sát xác định, chẳng hạn thao tác đã kết thúc và các thông điệp liên quan đã được xử lý trong môi trường kiểm thử.
+Do not conclude "no effect" immediately when the API returns if a worker can still process asynchronously afterward. Establish a deterministic observation point, such as confirming the task finished and related messages were processed in the test environment.
 
-Chờ theo điều kiện với thời hạn tối đa; khi hết hạn mà thao tác còn treo, test phải thất bại với bằng chứng trạng thái hiện tại. Không chuyển kết quả chưa xác định thành thành công chỉ vì chưa nhìn thấy bản ghi xấu trong một khoảng ngắn.
+Wait on a condition with a maximum deadline; if the deadline expires while the operation remains pending, the test must fail with current state evidence. Do not treat an indeterminate outcome as a pass merely because no bad record appeared during a short interval.
 
-Với hệ thống cho phép giao thông điệp lặp, có thể tồn tại nhiều lần giao kỹ thuật. Oracle nên kiểm tra hiệu lực nghiệp vụ và các định danh logic cần duy nhất, thay vì mặc định mọi thông điệp vật lý chỉ được xuất hiện một lần.
+For systems allowing duplicate message delivery, multiple technical deliveries may occur. The oracle should assert business effects and logically unique identifiers rather than assuming every physical message appears strictly once.
 
-### 11.3. Tránh kỳ vọng tự xác nhận
+### 11.3. Avoid self-confirming expectations
 
-Không xây oracle bằng cùng nhánh quyết định đang được kiểm tra. Ví dụ test quyền không nên gọi lại chính hàm `canApprove` để quyết định rằng người gọi đáng lẽ được duyệt hay không. Hãy lấy kỳ vọng từ bảng chính sách độc lập và fixture rõ ràng.
+Do not construct the oracle using the exact decision branch under test. For instance, an authorization test should not call `canApprove` itself to decide whether the caller should be allowed to approve. Derive expectations from an independent policy table and clear fixtures.
 
-Các quan hệ bảo toàn có thể làm oracle mạnh hơn: tổng đã thu trừ tổng đã hoàn bằng số dư tương ứng; tổng giữ không vượt hạn mức; mỗi phê duyệt hợp lệ gắn với đúng hồ sơ và revision. Cần điều chỉnh phương trình theo chính sách thực tế về phí, tiền tệ và các loại giao dịch.
+Conservation laws provide stronger oracles: total captured minus total refunded equals corresponding balance; total reserved never exceeds quota; every valid approval maps to the exact request and revision. Adjust equations to account for real policies regarding fees, currencies, and transaction types.
 
-## 12. Kiểm thử dựa trên mô hình, thuộc tính và phép biến đổi
+## 12. Model-based, property-based, and metamorphic testing
 
-### 12.1. Sinh chuỗi hành động từ mô hình nhỏ
+### 12.1. Generate action sequences from a small model
 
-Với state machine, một mô hình tham chiếu nhỏ có thể giữ trạng thái, revision và quyền tối thiểu. Bộ sinh tạo chuỗi gồm cả hành động hợp lệ và hành động vi phạm điều kiện, chẳng hạn:
+For state machines, a small reference model can track minimal state, revision, and permissions. A generator produces sequences mixing valid actions and precondition-violating actions, such as:
 
 ```text
-tạo -> gửi duyệt -> tự duyệt -> duyệt hợp lệ -> sửa -> đặt hàng
+create -> submit -> self-approve -> valid-approve -> edit -> place-order
 ```
 
-Sau mỗi bước, so kết quả hệ thống với quyết định của mô hình và kiểm tra bất biến. Không chỉ so kết quả cuối cùng, vì một chuyển trạng thái sai ở giữa có thể bị thao tác sau đó che khuất.
+After each step, compare system results with the model's decision and assert invariants. Do not compare only at the end, as an invalid intermediate state transition can be masked by a subsequent operation.
 
-Mô hình phải đơn giản và được xem xét độc lập. Sao chép toàn bộ mã production sang mô hình có thể sao chép luôn lỗi. Khi phát hiện chuỗi lỗi, lưu seed và rút gọn chuỗi để có ca hồi quy dễ hiểu.
+The model must be simple and independently reviewed. Copying production code wholesale into the model risks copying bugs as well. When a failing sequence is discovered, save the seed and shrink the sequence into a readable regression case.
 
-### 12.2. Các thuộc tính có ích
+### 12.2. Useful properties
 
-- Phát lại cùng một thao tác theo hợp đồng không làm tăng số hiệu lực nghiệp vụ tương ứng.
-- Một hành động bị cấm không tạo phê duyệt hoặc chuyển trạng thái được bảo vệ.
-- Đổi sang chủ thể không có quyền không mở thêm dữ liệu hay hành động trên cùng đối tượng.
-- Chỉ thay tổng tiền do client tự khai không được làm thay đổi số tiền server xác định hợp lệ.
-- Khi nội dung trọng yếu thay đổi, phê duyệt cũ không trở thành phê duyệt cho nội dung mới.
+- Replaying the same operation per contract does not increase the corresponding business effect count.
+- A forbidden action does not create protected approvals or state transitions.
+- Switching to an unauthorized actor does not expose extra data or actions on the same object.
+- Altering only client-supplied totals does not change the server-determined valid amount.
+- When material content changes, prior approvals never become approvals for the new content.
 
-Thuộc tính cần bao gồm tiền điều kiện rõ ràng. Ví dụ thu hồi quyền đọc có thể khiến phát lại không còn trả được nội dung kết quả cũ; điều đó không mâu thuẫn với yêu cầu không tạo thêm hiệu lực.
+Properties must explicitly include preconditions. For example, revoking read permission may prevent replay from returning old result content; that does not contradict the requirement against creating extra effects.
 
-### 12.3. Kiểm thử bằng phép biến đổi
+### 12.3. Metamorphic testing
 
-Từ một yêu cầu hợp lệ, tạo một biến thể có chủ đích:
+From a valid request, derive an intentional variant:
 
-- Giữ nội dung, đổi chủ thể sang người không được phân công.
-- Giữ chủ thể, đổi đối tượng sang tổ chức khác.
-- Giữ đối tượng, đổi revision sang phiên bản cũ.
-- Giữ ý định, phát lại hoặc thay thời điểm gửi.
+- Keep content, switch principal to an unassigned user.
+- Keep principal, switch target object to another organization.
+- Keep object, switch revision to a stale version.
+- Keep intent, replay or shift submission timing.
 
-Ưu điểm là dễ chỉ ra yếu tố khiến quyết định phải thay đổi. Tuy nhiên, sau khi đổi đối tượng cần đảm bảo fixture còn đáp ứng các tiền điều kiện khác; nếu đối tượng mới không tồn tại thì test chưa chứng minh đã kiểm tra quyền trên một đối tượng tồn tại ngoài phạm vi.
+The advantage is isolating which factor must change the decision. However, after swapping target objects, verify the fixture still satisfies other preconditions; if the new target does not exist, the test has not proven authorization enforcement on an existing out-of-scope object.
 
-## 13. Chọn lớp kiểm thử và tổ chức chạy
+## 13. Select test layers and organize execution
 
-| Lớp kiểm thử | Phù hợp để kiểm chứng | Giới hạn |
-| --- | --- | --- |
-| Unit hoặc domain test | Quy tắc quyền, bảng chuyển trạng thái, tính tiền và revision | Không chứng minh được khóa, transaction hoặc ràng buộc database thật |
-| Integration test với database phù hợp | Cập nhật nguyên tử, ràng buộc duy nhất, đồng thời, outbox | Cần kiểm soát dữ liệu, cấu hình và lịch thực thi |
-| API test | Bỏ qua UI, thay ID, trường vượt quyền, hợp đồng lỗi | Cần thêm oracle dữ liệu để phát hiện hiệu lực ẩn |
-| Kiểm thử tích hợp dịch vụ ngoài | Timeout, retry, thông báo trùng, đối soát | Bộ giả lập cần mô phỏng đúng ngữ nghĩa cần kiểm tra |
-| End-to-end test | Một số chuỗi rủi ro cao qua các thành phần thật | Chi phí cao, khó chẩn đoán nếu dùng cho mọi biến thể |
+| Test layer | Suited to verify | Limitations |
+|---|---|---|
+| Unit or domain tests | Authorization rules, state transition tables, pricing, and revisions | Does not prove real database locks, transactions, or constraints |
+| Integration tests with a suitable database | Atomic updates, unique constraints, concurrency, outbox | Requires control over data, configuration, and execution schedule |
+| API tests | UI bypass, ID swapping, unauthorized fields, error contracts | Needs data oracles to detect hidden side effects |
+| External service integration tests | Timeouts, retries, duplicate notifications, reconciliation | Test doubles must accurately model required semantics |
+| End-to-end tests | A few high-risk flows across real components | High cost, hard to diagnose if used for every variant |
 
-Chọn lớp thấp nhất có thể chứng minh rủi ro đang xét, rồi bổ sung một số đường tích hợp quan trọng. Không dùng nhiều end-to-end test giống nhau để thay cho việc kiểm chứng ràng buộc đồng thời ở database.
+Choose the lowest layer capable of proving the risk in question, then supplement with key integration paths. Do not use many similar end-to-end tests as a substitute for verifying database concurrency constraints.
 
-Mock hữu ích để tạo phản hồi ngoài hệ thống và tiêm lỗi, nhưng mock repository không thể chứng minh hệ quản trị dữ liệu thực thi khóa hoặc mức cô lập như mong đợi. Với test đồng thời, cần môi trường đủ tương đồng về các đặc tính đó.
+Mocks are useful for crafting external responses and injecting faults, but a mocked repository cannot prove the database engine enforces locks or isolation levels as expected. Concurrency tests require an environment sufficiently faithful to those traits.
 
-Một cách phân nhóm thực tế:
+A practical grouping:
 
-- Nhóm chạy nhanh khi thay đổi mã: quyền, chuyển trạng thái, giá, các ca API trọng yếu.
-- Nhóm tích hợp bắt buộc cho thay đổi nhạy cảm: transaction, idempotency, cạnh tranh và hiệu lực phụ liên quan.
-- Nhóm mở rộng theo lịch phù hợp với dự án: nhiều seed, lịch cạnh tranh và tình huống lỗi dài hơn.
+- Fast suite on code changes: permissions, state transitions, pricing, critical API cases.
+- Mandatory integration suite for sensitive changes: transactions, idempotency, contention, and related side effects.
+- Extended scheduled suite per project cadence: broader seeds, varied contention schedules, and longer fault scenarios.
 
-Lịch chạy không được biến thành lý do bỏ qua ca rủi ro cao khi đang sửa chính cơ chế bảo vệ đó. Khi một kiểm thử phát hiện lỗi thực, giữ lại phiên bản tái hiện nhỏ trong nhóm hồi quy phù hợp.
+Scheduling must not become an excuse to skip high-risk cases while modifying the protection mechanism itself. When a test uncovers a real bug, keep a minimal reproduction in the appropriate regression suite.
 
-## 14. Ma trận bao phủ và ưu tiên theo rủi ro
+## 14. Coverage matrix and risk-based prioritization
 
-Ma trận giúp nhìn thấy khoảng trống giữa quy tắc và bằng chứng kiểm thử. Ví dụ sau dùng cho hệ thống mua hàng minh họa:
+A matrix reveals gaps between rules and test evidence. The following example is for an illustrative procurement system:
 
-| Quy tắc | Chủ thể hoặc biến thể | Test chính | Bằng chứng bắt buộc |
-| --- | --- | --- | --- |
-| Không tự duyệt | Người tạo, kể cả khi có một số quyền duyệt khác | Gọi API duyệt hồ sơ của mình | Không có phê duyệt hợp lệ hoặc sự kiện duyệt |
-| Đúng phạm vi đối tượng | Cùng tổ chức nhưng ngoài phân công; khác tổ chức | Thay ID cha, ID con và ID tổ chức | Không đọc hoặc sửa vượt phạm vi |
-| Phê duyệt đúng nội dung | Revision cũ và trường trọng yếu đổi | Duyệt, sửa rồi đặt hàng | Không tạo đơn dựa trên phê duyệt cũ |
-| Giá đáng tin cậy | Giá hoặc tổng tiền do client sửa | Gửi payload giá giả | Số tiền lưu và thanh toán đúng chính sách |
-| Hạn mức không vượt trần | Hai yêu cầu hợp lệ riêng lẻ | Chạy đồng thời | Tổng đã commit trong giới hạn |
-| Không tạo hiệu lực trùng | Cùng khóa, khác khóa, thông điệp trùng | Phát lại và cạnh tranh | Số hiệu lực đúng hợp đồng |
-| Nhất quán khi lỗi | Trước commit, sau commit, sau hiệu lực ngoài | Tiêm lỗi tại ranh giới | Không có trạng thái dở dang trái chính sách; kết quả treo được giải quyết |
+| Rule | Actor or variant | Primary test | Mandatory evidence |
+|---|---|---|---|
+| No self-approval | Creator, even when holding other approval roles | Call approve API on own request | No valid approval or approval event |
+| Correct object scope | Same org but unassigned; cross-org | Swap parent ID, child ID, and org ID | No out-of-scope read or write |
+| Content-bound approval | Stale revision and edited material field | Approve, edit, then place order | No order created from stale approval |
+| Trusted pricing | Client-altered price or total | Submit forged price payload | Persisted and charged amounts match policy |
+| Quota within cap | Two individually valid requests | Run concurrently | Committed total within limit |
+| No duplicate effects | Same key, different key, duplicate messages | Replay and contention | Effect count matches contract |
+| Consistency on failure | Pre-commit, post-commit, post-external-effect | Fault injection at boundaries | No policy-violating partial state; hanging outcomes resolved |
 
-Ưu tiên dựa trên hậu quả, khả năng tiếp cận, khả năng khai thác và độ khó phát hiện sau sự cố. Các thao tác chuyển tiền, hoàn tiền, cấp quyền, duyệt giao dịch lớn hoặc truy cập dữ liệu liên tổ chức thường cần bằng chứng mạnh hơn một chức năng chỉnh sửa mô tả thông thường.
+Prioritize based on impact, reachability, exploitability, and post-incident detection difficulty. Money transfers, refunds, privilege grants, high-value approvals, or cross-tenant data access typically require stronger evidence than routine description edits.
 
-Độ bao phủ dòng lệnh cao không chứng minh đã bao phủ tình huống lạm dụng. Một nhánh `if` có thể đã chạy nhưng chưa bao giờ được thử với chủ thể sai, đối tượng sai, revision cũ hoặc hai yêu cầu đồng thời.
+High line coverage does not prove abuse scenarios are covered. An `if` branch may execute yet never be tested with the wrong actor, wrong object, stale revision, or two concurrent requests.
 
-## 15. Đọc lỗi test và chuyển thành hồi quy
+## 15. Interpreting test failures and converting to regressions
 
-Khi test thất bại, thu thập bằng chứng đủ tái hiện: mã kịch bản, seed nếu có, chủ thể và quyền kiểm thử, trạng thái ban đầu, chuỗi hành động, định danh thao tác, kết quả API và trạng thái đã commit. Với test đồng thời, ghi thêm những mốc thực thi hữu ích mà không làm thay đổi lịch chạy quá mức.
+When a test fails, collect enough evidence to reproduce: scenario ID, seed if any, test actor and permissions, initial state, action sequence, operation IDs, API outcomes, and committed state. For concurrency tests, log helpful execution milestones without unduly distorting scheduling.
 
-Không ghi token, mật khẩu hoặc toàn bộ payload nhạy cảm vào báo cáo. Dữ liệu test vẫn có thể chứa bí mật kết nối hoặc thông tin truy cập môi trường.
+Do not log tokens, passwords, or full sensitive payloads in reports. Test data may still contain connection secrets or environment credentials.
 
-Phân biệt các nguyên nhân:
+Distinguish root causes:
 
-1. **Lỗi bảo vệ nghiệp vụ:** hệ thống cho phép hiệu lực trái chính sách.
-2. **Oracle sai:** test áp một quy tắc chưa có hoặc quan sát quá sớm.
-3. **Fixture sai:** người gọi, trạng thái hay dữ liệu không đúng tiền điều kiện.
-4. **Môi trường thiếu ổn định:** phụ thuộc ngoài, cấu hình database hoặc thời gian khiến không thể kết luận.
+1. **Business protection bug:** the system allowed a policy-violating effect.
+2. **Wrong oracle:** the test enforced an unestablished rule or observed too early.
+3. **Wrong fixture:** caller, state, or data failed preconditions.
+4. **Unstable environment:** external dependencies, database configuration, or timing prevented a conclusive run.
 
-Không sửa test thành chấp nhận hành vi hiện tại chỉ để làm bộ test xanh. Nếu chính sách thay đổi hợp lệ, cập nhật phát biểu bất biến, kỳ vọng và các ca liên quan cùng nhau. Nếu là lỗi hệ thống, giữ ca hồi quy tái hiện trước khi sửa và chạy lại bằng chứng ở lớp có thể quan sát rủi ro.
+Do not rewrite a test to accept current behavior simply to turn the suite green. If policy legitimately changed, update the invariant statement, expectations, and related cases together. If it is a system bug, preserve a minimal failing regression before fixing and re-verify evidence at the layer where the risk is observable.
 
-Test không ổn định cần được xử lý bằng cách làm rõ đồng bộ, thời hạn và dữ liệu. Chạy lặp đến khi xanh hoặc bỏ qua toàn bộ nhóm đồng thời có thể che đúng loại lỗi mà nhóm đó cần phát hiện.
+Flaky tests must be addressed by clarifying synchronization, deadlines, and data. Retrying until green or disabling the entire concurrency suite can mask the exact class of bugs that suite exists to catch.
 
-## 16. Danh sách kiểm tra khi hoàn thành một kịch bản
+## 16. Completion checklist for a scenario
 
-- Đã viết rõ bất biến và mục tiêu lạm dụng.
-- Đã xác định chủ thể, phạm vi đối tượng, trạng thái, revision và lịch sử cần thiết.
-- Đã có trường hợp đối chứng hợp lệ cho quyết định quan trọng.
-- Đã thử đường API trực tiếp nếu giao diện có thể bị bỏ qua.
-- Đã kiểm chứng phản hồi công khai và nguy cơ lộ thông tin.
-- Đã đọc trạng thái đã commit và hiệu lực phụ liên quan.
-- Đã phân biệt hiệu lực nghiệp vụ với số lần gửi request hoặc giao thông điệp.
-- Đã kiểm tra phát lại, thay khóa và cạnh tranh khi chúng ảnh hưởng bất biến.
-- Đã xác định điểm kết thúc quan sát cho xử lý bất đồng bộ và kết quả chưa rõ.
-- Đã bảo đảm oracle độc lập đủ để phát hiện lỗi trong logic đang kiểm tra.
-- Đã giữ dữ liệu, seed và bằng chứng cần thiết để tái hiện mà không làm lộ bí mật.
+- Invariant and abuse goal are clearly documented.
+- Actor, object scope, state, revision, and required history are defined.
+- Valid control cases exist for critical decisions.
+- Direct API paths are tested where UI can be bypassed.
+- Public responses and information disclosure risks are verified.
+- Committed state and relevant side effects are read and checked.
+- Business effect count is distinguished from request or message delivery count.
+- Replay, key swapping, and contention are tested when they affect invariants.
+- Observation endpoints are defined for async processing and indeterminate outcomes.
+- Oracles are independent enough to catch flaws in the logic under test.
+- Necessary data, seeds, and evidence are preserved for reproduction without leaking secrets.
 
-Một abuse scenario test có giá trị khi nó chứng minh người gọi không thể đạt mục tiêu trái chính sách bằng một đường đi cụ thể, đồng thời vẫn cho phép hành vi hợp lệ. Sức mạnh của bộ kiểm thử đến từ bất biến rõ ràng, dữ liệu đối chứng và quan sát hiệu lực thực tế trên toàn bộ chuỗi xử lý.
+An abuse scenario test proves its worth when it demonstrates a caller cannot achieve a policy-violating goal via a specific path while legitimate behavior remains intact. Test suite strength comes from clear invariants, control data, and observing real effects across the entire processing chain.

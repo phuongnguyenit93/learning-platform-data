@@ -1,139 +1,139 @@
-# Webhook event freshness — Kiểm soát độ mới của sự kiện webhook
+# Webhook event freshness — Controlling the freshness of webhook events
 
-## 1. Một webhook hợp lệ chưa chắc còn phù hợp để tạo tác động
+## 1. A valid webhook is not necessarily still eligible to cause an effect
 
-Webhook thường báo rằng thanh toán đã được ghi nhận, khoản hoàn tiền đã hoàn tất hoặc quyền truy cập đã thay đổi. Bên nhận cần biết nguồn gửi có hợp lệ, nội dung có bị sửa và thông điệp có còn được phép tác động tới trạng thái hiện tại hay không.
+Webhooks typically report that a payment has been recorded, a refund has completed, or access permissions have changed. The receiver needs to know whether the sender is legitimate, whether the content was tampered with, and whether the message is still permitted to affect the current state.
 
-Một request có chữ ký đúng có thể là:
+A request with a valid signature can be:
 
-- Lần gửi mới của một sự kiện vừa phát sinh.
-- Retry hợp lệ cho một sự kiện đã xảy ra từ lâu.
-- Bản sao của một request bị phát lại trong cửa sổ còn hiệu lực.
-- Một sự thật lịch sử chưa từng được hệ thống ghi nhận.
-- Một sự kiện từng đúng nhưng không còn đủ để cho phép một hành động mới.
+- A fresh delivery of a newly occurred event.
+- A legitimate retry of an event that happened long ago.
+- A copy of a request replayed within the valid window.
+- A historical fact never previously recorded by the system.
+- An event that was once valid but is no longer sufficient to authorize a new action.
 
-**Webhook event freshness** là cách đánh giá thời gian và điều kiện sử dụng webhook để không biến dữ liệu cũ hoặc request bị replay thành tác động nghiệp vụ mới trái quy tắc.
+**Webhook event freshness** is how the timing and usage conditions of a webhook are evaluated so that stale data or replayed requests are not turned into unauthorized new business effects.
 
-Trong bảo mật logic nghiệp vụ, cần bảo vệ đồng thời ba lớp:
+In business logic security, three layers must be protected simultaneously:
 
-1. **Xác thực lần giao:** request do nguồn được phép ký và được nhận trong cửa sổ thời gian chấp nhận.
-2. **Nhận diện sự kiện:** sự kiện đã được tiếp nhận hoặc áp dụng trước đó chưa.
-3. **Quyết định nghiệp vụ:** sự thật trong event cho phép thay đổi gì ở trạng thái hiện tại.
+1. **Delivery authentication:** the request is signed by an authorized source and received within the accepted time window.
+2. **Event identification:** whether the event has already been received or applied previously.
+3. **Business decision:** what changes the fact in the event allows in the current state.
 
-Không dùng một phép so timestamp để thay thế cả ba lớp.
+Do not use a single timestamp comparison to replace all three layers.
 
-### Tình huống xuyên suốt
+### End-to-end scenario
 
-Nền tảng bán hàng nhận webhook từ cổng thanh toán. Một đơn có thể đã bị hủy trước khi webhook `PaymentCaptured` đến.
+An e-commerce platform receives webhooks from a payment gateway. An order may already have been cancelled before the `PaymentCaptured` webhook arrives.
 
-Quy tắc ví dụ:
+Example rules:
 
-- Webhook cần được xác thực bằng cấu hình tin cậy của endpoint.
-- Timestamp dùng để giới hạn replay phải nằm trong dữ liệu được chữ ký bảo vệ.
-- Cùng sự kiện không được cộng tiền hoặc mở tác vụ giao hàng nhiều lần.
-- Thanh toán đến muộn vẫn cần được ghi nhận và đối soát.
-- Việc đã thu tiền không tự động cho phép mở lại đơn đã hủy.
-- Nếu muốn giao hàng hoặc hoàn tiền sau đối soát, đó là quyết định nghiệp vụ có điều kiện riêng.
+- Webhooks must be authenticated using trusted endpoint configuration.
+- Timestamps used to bound replay must be inside data protected by the signature.
+- The same event must not credit funds or open fulfillment tasks multiple times.
+- Late-arriving payments still need to be recorded and reconciled.
+- Having captured funds does not automatically allow reopening a cancelled order.
+- Whether to fulfill or refund after reconciliation is a separate conditional business decision.
 
-Những giá trị thời gian trong bài chỉ là ví dụ thiết kế, không phải mặc định chung của các nhà cung cấp webhook.
+Time values in this lesson are design examples, not universal defaults across webhook providers.
 
-## 2. Tách các mốc thời gian trước khi kiểm tra freshness
+## 2. Separating timestamps before checking freshness
 
-### 2.1. Các mốc có ý nghĩa khác nhau
+### 2.1. Timestamps with different meanings
 
-| Mốc | Ý nghĩa | Ai cung cấp? | Có thể dùng trực tiếp để chống replay không? |
+| Timestamp | Meaning | Provided by whom? | Can it be used directly against replay? |
 | --- | --- | --- | --- |
-| `occurredAt` | Sự việc nghiệp vụ xảy ra lúc nào | Hệ thống nguồn | Không đủ; sự kiện có thể được gửi lại hợp lệ rất lâu sau đó |
-| `signedAt` | Lần giao được ký lúc nào | Bên gửi theo hợp đồng chữ ký | Có thể, nếu thực sự được ký và có ngữ nghĩa phù hợp |
-| `receivedAt` | Bên nhận thấy request lúc nào | Hạ tầng bên nhận | Là mốc so sánh, không tự xác thực nguồn |
-| `verifiedAt` | Bên nhận hoàn tất xác thực lúc nào | Bên nhận | Bằng chứng kiểm tra, không thay thế thời điểm tiếp nhận |
-| `processedAt` | Worker áp dụng kết quả lúc nào | Bên nhận | Phục vụ độ trễ xử lý và kiểm tra điều kiện nghiệp vụ |
-| `validUntil` | Hạn một quyền hoặc command còn được dùng | Nguồn có thẩm quyền theo nghiệp vụ | Chỉ có ý nghĩa nếu được xác thực và đúng loại thông điệp |
+| `occurredAt` | When the business fact happened | Source system | Insufficient; an event can be validly redelivered much later |
+| `signedAt` | When the delivery was signed | Sender per signature contract | Possible, if actually signed and carrying appropriate semantics |
+| `receivedAt` | When the receiver observed the request | Receiver infrastructure | A comparison baseline; does not authenticate source by itself |
+| `verifiedAt` | When the receiver completed verification | Receiver | Verification evidence; does not replace intake time |
+| `processedAt` | When the worker applied the result | Receiver | Serves processing lag tracking and business condition checks |
+| `validUntil` | Expiry of an authorization or command | Business-authoritative source | Meaningful only if authenticated and matching message type |
 
-Các tên field là ví dụ. Một nhà cung cấp có thể dùng cùng một field timestamp với ngữ nghĩa khác; cần dựa vào hợp đồng giao thức thực tế, không suy từ tên.
+Field names are examples. Different providers may use the same timestamp field name with different semantics; rely on the actual protocol contract, not inferences from names.
 
-### 2.2. Lần giao mới có thể chứa sự kiện cũ
+### 2.2. A new delivery can carry an old event
 
-Giả sử:
+Suppose:
 
 ~~~text
-10:00  Thanh toán được ghi nhận ở nguồn.
-10:01  Nguồn thử gửi webhook nhưng không tới được ứng dụng.
-10:30  Nguồn retry và ký lần giao mới.
-10:30  Ứng dụng nhận webhook.
+10:00  Payment is recorded at the source.
+10:01  Source attempts to send webhook but fails to reach the app.
+10:30  Source retries and signs a new delivery.
+10:30  Application receives the webhook.
 ~~~
 
-Nếu timestamp chữ ký biểu diễn lần giao 10:30, request có thể đủ mới dù `occurredAt` là 10:00.
+If the signature timestamp represents the 10:30 delivery, the request can be fresh enough even though `occurredAt` is 10:00.
 
-Nếu nhà cung cấp giữ nguyên chữ ký và timestamp cũ khi retry, việc áp dụng cửa sổ ngắn sẽ cho kết quả khác. Không tự giả định mọi nguồn đều ký lại mỗi lần gửi; chính sách phải phù hợp khả năng giao thức.
+If a provider retains the old signature and timestamp across retries, applying a short window yields a different result. Do not assume all sources re-sign every attempt; policy must fit protocol capabilities.
 
-### 2.3. Độ mới lúc nhận khác độ mới lúc xử lý
+### 2.3. Freshness at intake differs from freshness at processing
 
-Một webhook đến đúng hạn có thể nằm trong hàng đợi nội bộ thêm vài phút hoặc vài giờ. Worker không nên kiểm tra lại chữ ký gốc bằng đồng hồ hiện tại rồi coi request từng được nhận hợp lệ là replay.
+A webhook arriving on time may sit in an internal queue for minutes or hours. The worker should not re-check the original signature against the current clock and reject a validly received request as a replay.
 
-Thay vào đó, lưu bằng chứng đã xác thực tại ingress: thời điểm nhận, kết quả kiểm tra, phiên bản khóa, digest nội dung và định danh nguồn. Worker dựa vào bản ghi tiếp nhận được bảo vệ, đồng thời kiểm tra điều kiện nghiệp vụ tại thời điểm tạo tác động.
+Instead, store verified evidence at ingress: intake time, check result, key version, content digest, and source identity. The worker relies on the protected intake record while checking business conditions at the time the effect is applied.
 
-Độ trễ xử lý vẫn cần được giám sát. Việc ingress đã xác thực không phải quyền bỏ qua thời hạn của một command hoặc trạng thái hiện tại của đối tượng.
+Processing latency still needs monitoring. Verification at ingress is not permission to ignore a command's expiration or the object's current state.
 
-## 3. Cửa sổ thời gian cho lần giao được ký
+## 3. Time window for signed deliveries
 
-### 3.1. Timestamp phải thuộc dữ liệu được bảo vệ
+### 3.1. The timestamp must be in protected data
 
-Nếu chữ ký chỉ bao phủ body còn timestamp nằm trong header không được ký, kẻ có bản sao request có thể thay header thành thời gian hiện tại. Phép kiểm tra độ mới khi đó không bảo vệ request khỏi replay.
+If the signature covers only the body while the timestamp sits in an unsigned header, someone holding a copy of the request can replace the header with the current time. The freshness check then fails to protect the request from replay.
 
-Timestamp có thể nằm trong body hoặc header, nhưng phải được ràng buộc vào thông điệp theo đúng cơ chế xác thực của nguồn. Event ID, tài khoản nguồn và ngữ cảnh endpoint cũng cần được liên kết phù hợp để tránh dùng request hợp lệ sai phạm vi.
+The timestamp may live in the body or header, but it must be bound to the message per the source's authentication mechanism. Event ID, source account, and endpoint context must also be properly linked to prevent out-of-scope reuse of a valid request.
 
-Không tự thiết kế lại chuỗi ký cho một dịch vụ đã có giao thức. Khi triển khai, dùng hợp đồng xác thực và thư viện được hỗ trợ của nguồn tương ứng.
+Do not redesign the signing string for a service that already specifies a protocol. When implementing, use the source's authentication contract and supported libraries.
 
-### 3.2. So sánh với giới hạn quá khứ và tương lai
+### 3.2. Comparing against past and future limits
 
-Một chính sách minh họa:
+An illustrative policy:
 
 ~~~text
 age = receivedAt - signedAt
 
-Chấp nhận về thời gian khi:
+Accepted in time when:
     -futureSkew <= age <= maxDeliveryAge
 ~~~
 
-Trong đó:
+Where:
 
-- `maxDeliveryAge`: tuổi tối đa chấp nhận của lần giao.
-- `futureSkew`: độ lệch về tương lai được dung sai.
-- `receivedAt`: mốc do bên nhận ghi ở ranh giới ingress được xác định.
-- `signedAt`: mốc đã được xác thực theo hợp đồng chữ ký.
+- `maxDeliveryAge`: maximum accepted age of a delivery.
+- `futureSkew`: tolerated future clock skew.
+- `receivedAt`: timestamp recorded by the receiver at the defined ingress boundary.
+- `signedAt`: timestamp verified per the signature contract.
 
-Ví dụ `maxDeliveryAge = 300 giây`, `futureSkew = 30 giây`:
+Example `maxDeliveryAge = 300 seconds`, `futureSkew = 30 seconds`:
 
-| Tuổi lần giao | Kết quả thời gian theo ví dụ | Ý nghĩa |
+| Delivery age | Example timing result | Meaning |
 | --- | --- | --- |
-| 20 giây | Trong cửa sổ | Vẫn cần chống trùng và kiểm tra nghiệp vụ |
-| 300 giây | Trong cửa sổ, nếu chọn ranh giới bao gồm | Cách xử lý biên phải thống nhất |
-| 301 giây | Ngoài cửa sổ | Không đi thẳng vào luồng áp dụng mới |
-| -10 giây | Trong dung sai tương lai | Có thể do lệch đồng hồ trong giới hạn |
-| -31 giây | Ngoài dung sai | Cần xử lý như lỗi thời gian hoặc giao thức |
+| 20 seconds | Within window | Still requires deduplication and business checks |
+| 300 seconds | Within window, if inclusive boundaries chosen | Boundary handling must be consistent |
+| 301 seconds | Outside window | Does not enter the normal new-application flow directly |
+| -10 seconds | Within future tolerance | May be due to bounded clock skew |
+| -31 seconds | Outside tolerance | Must be handled as a time or protocol error |
 
-Không dùng chỉ một điều kiện “timestamp chưa quá cũ” mà quên giới hạn tương lai. Một request mang thời gian rất xa trong tương lai không được sống lâu tùy ý.
+Do not use only a "timestamp not too old" check while forgetting the future limit. A request bearing a timestamp far in the future must not remain valid arbitrarily long.
 
-### 3.3. Kiểm tra định dạng và đơn vị
+### 3.3. Checking format and units
 
-Server cần xác định rõ giây, mili giây hoặc định dạng thời gian nào được giao thức dùng; kiểm tra kiểu, miền giá trị, khả năng tràn số và độ chính xác.
+The server must unambiguously determine whether seconds, milliseconds, or another time format is used by the protocol; check type, value range, overflow potential, and precision.
 
-Không thử đoán nhiều đơn vị rồi chọn cách diễn giải làm request được chấp nhận. Không nhận timestamp số thực tùy ý hoặc dữ liệu có nhiều giá trị mâu thuẫn nếu hợp đồng không cho phép.
+Do not guess multiple units and pick whichever interpretation makes the request pass. Do not accept arbitrary floating-point timestamps or conflicting multi-value inputs if disallowed by the contract.
 
-Cần xử lý header trùng, chữ ký thiếu và phiên bản giao thức không hỗ trợ theo quy tắc xác định. Mốc chưa được xác thực chỉ là dữ liệu đầu vào, chưa phải căn cứ tin cậy.
+Duplicate headers, missing signatures, and unsupported protocol versions must follow deterministic rules. Unverified timestamps are raw input data, not trusted evidence.
 
-### 3.4. Chọn cửa sổ theo đặc điểm hệ thống
+### 3.4. Choosing the window according to system characteristics
 
-Cửa sổ quá rộng tạo điều kiện replay kéo dài. Cửa sổ quá hẹp có thể loại các lần giao hợp lệ vì độ trễ mạng, proxy, cơ chế ký hoặc sai lệch đồng hồ.
+An overly wide window enables prolonged replay. An overly narrow window can drop legitimate deliveries due to network latency, proxies, signing mechanisms, or clock drift.
 
-Cần xem xét độ trễ từ lúc ký tới ingress, chính sách retry của nguồn, khả năng đồng bộ giờ và thời gian chuyển qua hạ tầng trung gian. Đo riêng độ trễ hàng đợi sau tiếp nhận; không lấy nó làm lý do tự động nới cửa sổ chữ ký.
+Consider latency from signing to ingress, the source's retry policy, clock synchronization health, and transit time through intermediaries. Measure post-intake queue latency separately; do not use it as a reason to automatically widen the signature window.
 
-Không tự tăng dung sai toàn hệ thống mỗi khi có nhiều request bị từ chối. Trước hết cần xác định mốc nào lệch, cơ chế retry nào đang được dùng và nguồn nào chịu ảnh hưởng.
+Do not blindly increase global tolerance whenever rejections rise. First identify which clock drifted, what retry mechanism is active, and which source is affected.
 
-## 4. Các business invariant cần giữ
+## 4. Business invariants to maintain
 
-### 4.1. Request được áp dụng mới phải có bằng chứng xác thực
+### 4.1. Newly applied requests must carry verified evidence
 
 ~~~text
 WebhookApplied
@@ -144,57 +144,57 @@ WebhookApplied
        AND AuthorizedBusinessTransition
 ~~~
 
-Đây là quy tắc cho luồng nhận trực tiếp đã chọn kiểm tra freshness. Một sự kiện cần khôi phục ngoài cửa sổ có thể được xử lý qua luồng đối soát riêng với bằng chứng và quyền thích hợp; không đánh dấu nó như thể đã vượt qua cửa sổ ban đầu.
+This rule applies to the direct intake path with freshness checks enabled. An event requiring recovery outside the window can be processed via a separate reconciliation flow with proper evidence and authorization; do not mark it as if it had passed the original window.
 
-### 4.2. Trong cửa sổ không có nghĩa chỉ xuất hiện một lần
+### 4.2. Being within the window does not mean appearing only once
 
-Một request hợp lệ có thể bị phát lại nhiều lần trong 300 giây. Chữ ký và timestamp vẫn đúng, nhưng tác động không được nhân lên.
+A valid request can be replayed many times within 300 seconds. Signature and timestamp remain valid, yet the effect must not multiply.
 
-Cần khóa chống trùng ở cấp sự kiện và khóa nghiệp vụ ở cấp tác động. Freshness chỉ hạn chế một loại replay theo thời gian.
+Event-level deduplication locks and effect-level business locks are required. Freshness only bounds one class of replay over time.
 
-### 4.3. Không lấy dữ liệu chưa xác thực để chọn tenant có quyền
+### 4.3. Do not pick an authorized tenant from unverified data
 
-Endpoint có cấu hình ánh xạ tới nguồn, tài khoản và phạm vi tenant được phép. Có thể dùng một định danh endpoint không bí mật để tìm cấu hình ứng viên, nhưng quyền xử lý phải được xác minh sau đó.
+An endpoint has configuration mapping it to an authorized source, account, and tenant scope. A non-secret endpoint identifier may be used to look up a candidate configuration, but processing authority must be verified afterward.
 
-Không đọc `tenantId` hoặc `merchantAccount` từ body rồi tự chọn tenant, khóa ký hoặc tài khoản thanh toán tương ứng mà không đối chiếu ràng buộc tin cậy.
+Do not read `tenantId` or `merchantAccount` from the body and automatically select the corresponding tenant, signing key, or payment account without checking trusted bindings.
 
-### 4.4. Sự thật đến muộn không được tự tạo quyền hiện tại
+### 4.4. Late-arriving facts must not manufacture current authority
 
-`PaymentCaptured` có thể cần được ghi sổ dù đơn đã hủy. Nó không tự cho phép chuyển đơn sang trạng thái giao hàng.
+`PaymentCaptured` may need to be posted to the ledger even if the order was cancelled. It does not automatically allow transitioning the order to shipped.
 
-Giá trị giao dịch, tiền tệ, tài khoản nguồn, đối tượng nhận tiền và quan hệ với đơn phải được kiểm tra. Khi cần xác minh thêm, sử dụng API và cấu hình nguồn đã được cấp quyền.
+Transaction value, currency, source account, payee, and relationship to the order must be verified. When additional verification is needed, use authorized source APIs and configuration.
 
-### 4.5. Không được giả mạo thời điểm để làm sự kiện trông mới
+### 4.5. Do not forge timestamps to make an event look fresh
 
-Retry hoặc đối soát không được sửa `occurredAt` thành thời gian hiện tại. Giữ riêng thời điểm sự việc, thời điểm tiếp nhận và thời điểm khôi phục để audit phản ánh đúng diễn biến.
+Retries or reconciliation must not overwrite `occurredAt` with the current time. Keep event occurrence time, intake time, and recovery time separate so the audit reflects the real timeline.
 
-## 5. Luồng xác thực và tiếp nhận webhook
+## 5. Webhook verification and intake flow
 
-### 5.1. Thứ tự kiểm soát ở ingress
+### 5.1. Control ordering at ingress
 
-Một luồng có thể được tổ chức như sau:
+A flow may be structured as follows:
 
 ~~~text
-Nhận request và ghi receivedAt tại ranh giới tin cậy
-    → Giới hạn kích thước và định dạng đầu vào
-    → Tìm cấu hình endpoint được quản lý ở server
-    → Xác minh chữ ký theo đúng giao thức
-    → Kiểm tra signedAt đã xác thực
-    → Parse và kiểm tra schema sự kiện
-    → Đối chiếu tài khoản, môi trường và phạm vi
-    → Ghi tiếp nhận + chống trùng + outbox
-    → Trả kết quả nhận theo hợp đồng HTTP
+Receive request and record receivedAt at trust boundary
+    → Enforce input size and format limits
+    → Look up server-managed endpoint configuration
+    → Verify signature per exact protocol
+    → Check verified signedAt
+    → Parse and validate event schema
+    → Cross-check account, environment, and scope
+    → Persist intake + deduplication + outbox
+    → Return intake result per HTTP contract
 ~~~
 
-Không thực hiện tác động tiền bạc hoặc truy vấn tùy ý tới một URL trong payload trước khi xác thực.
+Do not perform monetary effects or arbitrary requests to a URL inside the payload prior to authentication.
 
-Cần giữ đúng bytes mà giao thức yêu cầu khi kiểm tra chữ ký. Parse rồi serialize lại JSON có thể làm thay đổi khoảng trắng, thứ tự field hoặc biểu diễn dữ liệu. Các phép biến đổi body, giải mã và header qua proxy cũng phải phù hợp hợp đồng xác thực.
+Preserve the exact bytes required by the protocol when checking the signature. Parsing and re-serializing JSON can alter whitespace, field order, or data representation. Body transformations, decoding, and headers through proxies must also conform to the verification contract.
 
-Nếu có cơ chế nén, phiên bản chữ ký hoặc dạng mã hóa đặc biệt, xử lý theo giao thức cụ thể, không tự thử nhiều cách cho tới khi một cách khớp.
+If compression, signature versioning, or special encodings exist, handle them per the explicit protocol—do not try multiple ways until one matches.
 
-### 5.2. Mã giả cho ranh giới tiếp nhận
+### 5.2. Pseudocode for the intake boundary
 
-Đoạn sau là mã giả theo phong cách Java. Các helper biểu diễn trách nhiệm kiểm soát, không phải API của một nhà cung cấp cụ thể.
+The following is Java-style pseudocode. Helpers represent control responsibilities, not a specific provider's API.
 
 ~~~java
 IntakeReceipt receiveWebhook(HttpRequest request) {
@@ -219,7 +219,7 @@ IntakeReceipt receiveWebhook(HttpRequest request) {
     bindings.requireExpectedSourceAccountAndEnvironment(endpoint, event);
 
     return transaction.execute(() -> {
-        // Khóa theo sự kiện nghiệp vụ của nguồn, không theo attempt giao.
+        // Lock by source business event, not by delivery attempt.
         InboxResult result = webhookInbox.receiveOrLoad(
             endpoint.consumerPurpose(),
             event.providerId(),
@@ -250,33 +250,33 @@ IntakeReceipt receiveWebhook(HttpRequest request) {
 }
 ~~~
 
-`trustedCompletedRequestAt` không đọc tùy ý một header do người ngoài gửi. Nếu dùng timestamp do gateway đóng dấu, cần ranh giới tin cậy rõ, loại bỏ giá trị bên ngoài có thể giả mạo và bảo vệ đường truyền nội bộ.
+`trustedCompletedRequestAt` must not blindly read an externally supplied header. If a gateway-stamped timestamp is used, establish a clear trust boundary, strip spoofable external values, and protect the internal channel.
 
-Hàm verify phải dùng cấu hình và khóa được phép, kiểm tra tính toàn vẹn theo giao thức, và không cho request tự chọn một thuật toán yếu hơn. Nếu cần so giá trị xác thực, dùng cơ chế so sánh phù hợp của thư viện thay vì tự viết phép so dễ rò rỉ.
+The verify function must use authorized configuration and keys, verify integrity per protocol, and forbid the request from choosing a weaker algorithm. If authentication values must be compared, use an appropriate library comparison mechanism rather than writing a leaky custom loop.
 
-Transaction phải bảo vệ unique constraint, trạng thái inbox và outbox. Nếu hai request cùng sự kiện tới đồng thời, không được tạo hai công việc có cùng tác động. Chỉ một nhánh được tạo sự kiện tiếp nhận mới.
+The transaction must protect the unique constraint, inbox state, and outbox. If two requests for the same event arrive concurrently, two jobs producing the same effect must not be created. Only one branch may create a new intake event.
 
-### 5.3. Phản hồi HTTP phản ánh việc đã nhận
+### 5.3. HTTP responses reflect intake
 
-Một phản hồi chấp nhận thường nên được trả sau khi sự kiện và trách nhiệm xử lý đã được lưu bền vững. Không trả thành công chỉ vì đã đưa vào bộ nhớ của tiến trình.
+An acceptance response should generally be returned after the event and processing responsibility have been durably saved. Do not return success merely because data was placed in process memory.
 
-Việc nguồn nhận phản hồi thành công không có nghĩa đơn hàng đã thanh toán xong ở mọi hệ thống hoặc mọi hậu xử lý đã hoàn tất. Nó có thể chỉ có nghĩa bên nhận đã nhận trách nhiệm.
+The source receiving a success response does not mean the order is paid across all systems or all post-processing is finished. It may mean only that the receiver has accepted responsibility.
 
-Mã phản hồi và hành vi retry phải theo hợp đồng của nguồn. Không áp đặt cùng một mã lỗi hoặc quy tắc retry cho mọi nhà cung cấp.
+Response codes and retry behavior must follow the source's contract. Do not impose the same error codes or retry rules on every provider.
 
-Với request không qua freshness, không tự đưa vào luồng áp dụng như một event đã được chấp nhận. Nếu chính sách cho phép lưu để đối soát hoặc phản hồi chấp nhận việc cách ly nhằm tránh retry vô ích, trách nhiệm này phải được lưu bền vững và phân biệt rõ với xử lý nghiệp vụ thành công.
+For requests failing freshness, do not pass them into the application flow as an accepted event. If policy permits saving for reconciliation or acknowledging quarantine to avoid pointless retries, that responsibility must be durably persisted and clearly distinguished from successful business processing.
 
-### 5.4. Xác thực thất bại không được làm rò dữ liệu
+### 5.4. Verification failures must not leak data
 
-Không trả nội dung giao dịch hoặc trạng thái đơn chỉ vì một request nêu đúng event ID. Request bị thiếu hoặc sai xác thực không được dùng nhánh chống trùng để dò xem sự kiện nào đã tồn tại.
+Do not return transaction details or order status merely because a request mentions a valid event ID. Requests missing or failing authentication must not use the deduplication branch to probe which events already exist.
 
-Thông tin lỗi gửi ra ngoài nên đủ cho hợp đồng tích hợp. Chi tiết khóa, tenant và dữ liệu nhạy cảm phục vụ điều tra được giữ trong log được phân quyền.
+External error details should suffice for the integration contract. Key details, tenants, and sensitive data for investigation belong in role-restricted logs.
 
-## 6. Freshness, chống replay và idempotency bổ sung cho nhau
+## 6. Freshness, replay prevention, and idempotency complement each other
 
-### 6.1. Phân biệt event ID và delivery ID
+### 6.1. Distinguishing event ID and delivery ID
 
-Một sự kiện có thể được gửi nhiều lần:
+An event may be sent multiple times:
 
 ~~~text
 eventId = evt_capture_781
@@ -285,72 +285,72 @@ eventId = evt_capture_781
     delivery C: signedAt 10:30, attempt 3
 ~~~
 
-Nếu nguồn dùng cách ký mới cho mỗi lần giao, cả ba có thể hợp lệ về thời gian khi đến. Tuy nhiên, chúng vẫn đại diện cho cùng sự kiện.
+If the source re-signs each delivery, all three may be valid in time upon arrival. However, they still represent the same event.
 
-Khóa chống trùng có thể là:
+A deduplication key can be:
 
 ~~~text
 (consumerPurpose, providerId, providerAccountId, eventId)
 ~~~
 
-`consumerPurpose` được server xác định nếu nhiều consumer có nghĩa vụ xử lý khác nhau. Không lấy một giá trị tùy ý từ request để tạo không gian chống trùng mới.
+`consumerPurpose` is server-determined if multiple consumers have distinct processing obligations. Do not take an arbitrary value from the request to create a new deduplication namespace.
 
-Delivery ID hỗ trợ truy vết lần gửi và replay của cùng request. Nó không thay thế event ID hoặc khóa tác động.
+Delivery ID assists with tracing deliveries and replays of the same request. It does not replace the event ID or effect lock.
 
-### 6.2. Một fact có thể xuất hiện trong nhiều event
+### 6.2. One fact can appear in multiple events
 
-Nguồn có thể phát các sự kiện khác nhau cùng liên quan đến một khoản thu, hoặc công cụ phát lại có thể có cách định danh riêng. Chống trùng theo event không đủ để chứng minh chỉ có một bút toán.
+A source may emit different events relating to the same capture, or a replay tool may use its own identifiers. Event-level deduplication is insufficient to prove only one ledger posting occurs.
 
-Cần khóa nghiệp vụ cho tác động, ví dụ:
+A business lock for the effect is needed, for example:
 
 ~~~text
 UNIQUE(tenantId, providerAccountId, captureId, postingType)
 ~~~
 
-Nếu một khoản thanh toán có nhiều capture hợp lệ, khóa cần phân biệt đúng từng capture. Không dùng một khóa quá rộng làm mất các khoản thu hợp lệ.
+If a payment has multiple valid captures, the key must distinguish each capture properly. Do not use an overly broad key that drops legitimate captures.
 
-Bút toán, cập nhật trạng thái và effect record trong cùng cơ sở dữ liệu cần transaction tương ứng. Tác động ngoài cơ sở dữ liệu cần idempotency hoặc đối soát ở ranh giới đó.
+Ledger postings, status updates, and effect records in the same database require an appropriate transaction. Effects outside the database need idempotency or reconciliation at that boundary.
 
-### 6.3. Cùng event ID nhưng nội dung khác
+### 6.3. Same event ID with different content
 
-Cần kiểm tra tính nhất quán theo hợp đồng nguồn. Nếu cùng event ID bỗng đổi số tiền, tài khoản hoặc đối tượng giao dịch, không dùng “bản đến sau thắng” để ghi đè sự kiện cũ.
+Consistency must be checked per the source contract. If the same event ID suddenly changes amount, account, or target transaction, do not use "last writer wins" to overwrite the old event.
 
-Có thể cần cách ly và truy vấn nguồn có thẩm quyền để xác định đó là lỗi, thay đổi biểu diễn được hỗ trợ hay dấu hiệu can thiệp.
+Quarantine and querying the authoritative source may be needed to determine whether it is a bug, a supported representation change, or signs of tampering.
 
-Digest raw body phục vụ bằng chứng của từng request. Fingerprint nhận diện nội dung sự kiện có thể cần loại các metadata giao lặp theo hợp đồng và chuẩn hóa field nghiệp vụ. Không mặc định raw body phải giống hệt qua mọi retry, cũng không bỏ qua tùy ý những field làm thay đổi ý nghĩa.
+Raw body digests provide per-request evidence. An event content fingerprint may need to exclude contractually variable delivery metadata and normalize business fields. Do not assume raw bodies are identical across all retries, nor arbitrarily strip fields that alter meaning.
 
-### 6.4. Thời gian lưu chống trùng không bằng cửa sổ chữ ký
+### 6.4. Deduplication retention does not equal the signature window
 
-Cửa sổ chữ ký 5 phút không có nghĩa có thể xóa event ID sau 5 phút. Nguồn có thể retry sự kiện đó hôm sau với một lần giao mới hoặc người quản trị có thể yêu cầu phát lại.
+A 5-minute signature window does not mean event IDs can be deleted after 5 minutes. The source may retry that event the next day with a new delivery, or an administrator may request a replay.
 
-Thời gian lưu cần xem xét khả năng redelivery, lịch sử đối soát và vòng đời nghiệp vụ. Bằng chứng tác động tài chính thường có giá trị bảo vệ lâu hơn một lần giao HTTP.
+Retention duration must account for redelivery capability, reconciliation history, and business lifecycle. Financial effect evidence usually retains protective value longer than a single HTTP delivery.
 
-Nếu dọn inbox, phải giữ lớp bằng chứng khác đủ để chặn tác động trùng. Không dựa duy nhất vào cache có TTL ngắn.
+If the inbox is pruned, retain another layer of evidence sufficient to block duplicate effects. Do not rely solely on a short-TTL cache.
 
-## 7. Xử lý bất đồng bộ mà không làm sai freshness
+## 7. Asynchronous processing without breaking freshness
 
-### 7.1. Bằng chứng tiếp nhận được lưu cùng sự kiện
+### 7.1. Intake evidence stored with the event
 
-Bản ghi tiếp nhận nên giữ các thông tin phù hợp:
+The intake record should preserve appropriate information:
 
 ~~~text
-nguồn và tài khoản đã được xác minh
-định danh endpoint và mục đích consumer
-eventId, loại sự kiện, phiên bản schema
-occurredAt theo sự kiện
+verified source and account
+endpoint identifier and consumer purpose
+eventId, event type, schema version
+occurredAt per event
 receivedAt, signedAt, verifiedAt
-kết quả xác thực và chính sách thời gian đã áp dụng
-phiên bản khóa và digest của request
-payload cần thiết hoặc tham chiếu bền vững được bảo vệ
+verification outcome and applied time policy
+key version and request digest
+required payload or protected durable reference
 ~~~
 
-Không lưu secret ký hoặc token truy cập để chứng minh đã verify. Quyền sửa bằng chứng tiếp nhận phải được bảo vệ; nếu bất kỳ worker nào cũng có thể tự đặt `verified=true`, ranh giới ingress mất ý nghĩa.
+Do not store signing secrets or access tokens to prove verification occurred. Write access to intake evidence must be protected; if any worker can arbitrarily set `verified=true`, the ingress boundary loses meaning.
 
-Đường truyền nội bộ hoặc hàng đợi cần bảo vệ nguồn phát và tính toàn vẹn. Worker có thể đọc bản ghi đã lưu theo ID thay vì tin một cờ xác thực do message tùy ý mang tới.
+Internal channels or queues must protect origin and integrity. Workers can read the stored record by ID rather than trusting a verification flag carried by an arbitrary message.
 
-### 7.2. Trạng thái tiếp nhận khác trạng thái áp dụng
+### 7.2. Intake state differs from application state
 
-Một mô hình đơn giản:
+A simple model:
 
 ~~~text
 RECEIVED_VERIFIED → PENDING_PROCESSING → APPLIED
@@ -360,102 +360,102 @@ RECEIVED_VERIFIED → PENDING_PROCESSING → APPLIED
                            └── NEEDS_INTERVENTION
 ~~~
 
-`BUSINESS_REJECTED` ở đây có thể nghĩa webhook không được dùng để thực hiện một chuyển trạng thái yêu cầu, không phải phủ nhận sự thật tài chính ở nguồn. Cần lưu hoặc chuyển nghĩa vụ ghi nhận sự thật đó tới đúng quy trình.
+`BUSINESS_REJECTED` here may mean the webhook cannot be used to perform a requested state transition, not a denial of the financial fact at the source. The obligation to record that fact must be preserved or routed to the right workflow.
 
-Ví dụ đơn đã hủy thì không mở giao hàng, nhưng khoản tiền đã thu vẫn cần được ghi nhận để đối soát hoặc xử lý tiếp.
+For example, a cancelled order does not open fulfillment, yet the captured funds still need recording for reconciliation or follow-up.
 
-### 7.3. Worker kiểm tra điều kiện hiện tại
+### 7.3. Workers check current conditions
 
-Khi xử lý, worker cần đọc đối tượng trong đúng tenant và kiểm tra:
+When processing, the worker must read the object in the right tenant and verify:
 
-- Giao dịch nguồn có thuộc tài khoản đã cấu hình và đúng môi trường hay không.
-- Số tiền, tiền tệ và liên kết đơn có đáp ứng quy tắc không.
-- Fact đã được ghi nhận hoặc effect đã hoàn tất chưa.
-- Trạng thái hiện tại cho phép chuyển trạng thái nào.
-- Có sự kiện đảo, hủy hoặc điều chỉnh cần đối soát không.
-- Nếu tạo hành động mới, quyền và thời hạn của hành động đó còn hợp lệ không.
+- Whether the source transaction belongs to the configured account and right environment.
+- Whether amount, currency, and order link satisfy the rules.
+- Whether the fact is already recorded or the effect already completed.
+- Which transitions the current state permits.
+- Whether reversals, cancellations, or adjustments require reconciliation.
+- If creating a new action, whether that action's authorization and validity window still hold.
 
-Việc kiểm tra và cập nhật trong cùng cơ sở dữ liệu phải có ranh giới transaction hoặc điều kiện phiên bản để tránh race. Không kiểm tra đơn chưa hủy rồi gọi một thao tác riêng bỏ qua việc đơn vừa bị hủy.
+Checking and updating in the same database must have a transaction boundary or version condition to prevent races. Do not check that an order is uncancelled and then invoke a separate operation that ignores the order just getting cancelled.
 
-### 7.4. Timeout sau tiếp nhận không tạo ý định mới
+### 7.4. Post-intake timeouts do not create new intent
 
-Nếu worker chết sau khi ghi bút toán nhưng trước khi đánh dấu hoàn tất, retry phải dùng cùng khóa tác động. Nếu gọi hệ thống ngoài và chưa biết kết quả, tiếp tục đối soát hoặc retry an toàn theo hợp đồng, không tạo effect key mới.
+If a worker crashes after writing a ledger posting but before marking completion, retries must use the same effect key. If calling an external system with an unknown outcome, continue reconciliation or safe retry per contract—do not generate a new effect key.
 
-Một webhook còn mới không được trở thành lý do bỏ qua idempotency ở các bước hậu xử lý.
+A fresh webhook must not become an excuse to skip idempotency in post-processing steps.
 
-## 8. Sự kiện đến muộn và đường đối soát
+## 8. Late-arriving events and the reconciliation path
 
-### 8.1. Request ngoài cửa sổ không đồng nghĩa sự kiện giả
+### 8.1. Requests outside the window do not mean fake events
 
-Một request có chữ ký đúng nhưng ngoài cửa sổ có thể do replay, đồng hồ lệch hoặc cách retry giữ nguyên chữ ký. Không thể chỉ dựa vào độ cũ để kết luận sự thật trong event chưa từng xảy ra.
+A request with a valid signature outside the window can result from replay, clock skew, or a retry strategy that keeps the original signature. Age alone cannot prove the fact in the event never happened.
 
-Luồng nhận trực tiếp có thể từ chối áp dụng, đồng thời ghi bằng chứng phù hợp và tạo yêu cầu đối soát có giới hạn. Luồng này cần quyền, kiểm soát tài nguyên và khả năng theo dõi riêng.
+The direct intake flow may reject direct application while recording appropriate evidence and creating a bounded reconciliation request. This flow needs its own permissions, resource controls, and observability.
 
-### 8.2. Truy vấn qua cấu hình nguồn tin cậy
+### 8.2. Querying via trusted source configuration
 
-Khi cần đối soát, dùng endpoint API, tài khoản và credential đã được server cấu hình. Chỉ sử dụng định danh giao dịch sau khi đã kiểm tra phạm vi.
+When reconciling, use the server-configured API endpoint, account, and credentials. Use the transaction identifier only after checking scope.
 
-Không truy cập URL tùy ý trong webhook. Một trường có tên `resourceUrl` hoặc `verificationUrl` không tự chứng minh đích đó được phép, và có thể làm lộ dữ liệu hoặc tạo truy cập mạng ngoài ý định.
+Do not fetch arbitrary URLs inside the webhook. A field named `resourceUrl` or `verificationUrl` does not prove that destination is permitted, and can leak data or cause unintended network access.
 
-Cần giới hạn tần suất và gộp yêu cầu đối soát trùng. Request không xác thực không được kích hoạt vô hạn các cuộc gọi đặc quyền tới cổng thanh toán.
+Rate-limit and deduplicate duplicate reconciliation requests. Unauthenticated requests must not trigger unlimited privileged calls to the payment gateway.
 
-### 8.3. Đơn đã hủy nhưng thanh toán đã thu
+### 8.3. Cancelled order with captured payment
 
-Một kết quả xử lý đúng có thể là:
+A proper processing outcome may be:
 
-1. Xác minh khoản thu thực tế thuộc giao dịch và tài khoản mong đợi.
-2. Ghi fact tài chính bằng khóa chống trùng phù hợp.
-3. Giữ đơn ở trạng thái đã hủy nếu điều kiện mở lại không được thỏa mãn.
-4. Tạo nghĩa vụ xử lý tiền đã thu theo chính sách, chẳng hạn chờ nhân viên quyết định hoặc hoàn tiền có kiểm soát.
-5. Lưu bằng chứng về độ trễ, trạng thái hiện tại và quyết định.
+1. Verify the actual capture belongs to the expected transaction and account.
+2. Record the financial fact using the appropriate deduplication key.
+3. Keep the order in cancelled state if reopening conditions are not met.
+4. Create an obligation to handle captured funds per policy, such as awaiting staff decision or controlled refund.
+5. Store evidence of latency, current state, and decision.
 
-Không tự hoàn tiền chỉ vì webhook đến muộn nếu nghiệp vụ yêu cầu kiểm tra khác. Không tự giao hàng chỉ vì webhook báo thu tiền thành công.
+Do not auto-refund merely because the webhook arrived late if business rules require other checks. Do not auto-ship merely because the webhook reported successful capture.
 
-### 8.4. Không dùng thời gian sự kiện để bỏ sự thật bất lợi
+### 8.4. Do not use event timestamps to drop unfavorable facts
 
-Một event tranh chấp, đảo giao dịch hoặc điều chỉnh có thể đến sau một thời gian dài. Nếu tự đặt quy tắc “mọi event quá vài phút đều bỏ”, hệ thống có thể mất nghĩa vụ tài chính quan trọng.
+A dispute, chargeback, or adjustment event may arrive long afterward. Establishing a blanket rule "drop every event older than a few minutes" can cause the system to miss critical financial obligations.
 
-Phân loại theo loại sự kiện và ngữ nghĩa. Cửa sổ xác thực của lần giao, thời gian chấp nhận một lệnh và vòng đời của một fact lịch sử là ba chính sách riêng.
+Classify by event type and semantics. The delivery verification window, a command acceptance window, and a historical fact's lifecycle are three separate policies.
 
-## 9. Đồng hồ, khóa và giới hạn của giao thức
+## 9. Clocks, keys, and protocol limits
 
-### 9.1. Ghi nhận thời điểm nhận ở ranh giới rõ ràng
+### 9.1. Recording reception time at a clear boundary
 
-`receivedAt` nên biểu diễn lúc request đã được nhận đầy đủ tại ranh giới tin cậy mà hệ thống chọn. Không lấy thời điểm mở kết nối rồi cho phép người gửi giữ body chưa hoàn tất trong thời gian không giới hạn.
+`receivedAt` should represent when the request was completely received at the chosen trust boundary. Do not take connection-open time and let a sender trickle an incomplete body indefinitely.
 
-Cần timeout đọc request, giới hạn kích thước và bảo vệ tài nguyên ingress. Nếu timestamp được ghi ở gateway, phải biết gateway đóng dấu khi nào, dữ liệu nào đã nhận xong và đường truyền tới ứng dụng được bảo vệ ra sao.
+Enforce request read timeouts, size limits, and ingress resource protection. If a gateway stamps the timestamp, know when the gateway stamps it, what data has finished arriving, and how the internal link to the application is protected.
 
-Các timestamp từ header chuyển tiếp không được tin chỉ vì tên header nghe giống dữ liệu hệ thống. Giá trị do client tự chèn phải bị loại bỏ hoặc không được dùng làm bằng chứng.
+Timestamps from forwarding headers must not be trusted merely because the header name sounds like system data. Client-injected values must be stripped or never used as evidence.
 
-### 9.2. Khi đồng hồ không khỏe
+### 9.2. When clocks are unhealthy
 
-Đồng hồ bên nhận lệch có thể khiến request hợp lệ trông quá cũ hoặc ở tương lai. Cần giám sát chênh lệch thời gian và sức khỏe đồng bộ giờ trên các node tham gia quyết định.
+Receiver clock drift can make valid requests look too old or in the future. Monitor time offset and clock sync health on nodes participating in decisions.
 
-Khi một node không đủ tin cậy về thời gian, xử lý theo chính sách đã định: chuyển tiếp tới ingress khỏe, cách ly có lưu trách nhiệm hoặc hạn chế đường tiếp nhận trực tiếp. Không âm thầm bỏ kiểm tra freshness cho mọi request.
+When a node is unreliable on time, handle per defined policy: route to healthy ingress, quarantine while preserving responsibility, or restrict direct intake. Do not silently disable freshness checks for all requests.
 
-Đối với dữ liệu đã tiếp nhận hợp lệ, giữ nguyên bằng chứng. Một lần chỉnh đồng hồ sau đó không nên tự sửa lại các mốc cũ để làm chúng phù hợp với đồng hồ mới.
+For validly accepted data, preserve existing evidence. A subsequent clock adjustment should not rewrite old timestamps to make them fit the new clock.
 
-### 9.3. Xoay khóa có khoảng chuyển tiếp được kiểm soát
+### 9.3. Key rotation with a controlled overlap window
 
-Khóa xác thực phải được quản lý theo endpoint, nguồn và môi trường. Nếu hỗ trợ key ID, chỉ dùng nó để chọn trong tập khóa được server cho phép; không tải khóa từ một URL tùy ý do request đưa vào.
+Verification keys must be managed per endpoint, source, and environment. If key IDs are supported, use them only to select from the server-permitted key set; do not load keys from an arbitrary URL supplied by the request.
 
-Khi xoay khóa, cần chính sách rõ về khóa cũ, khoảng chồng lấn, thời điểm ngừng chấp nhận và cách xử lý retry. Không thử vô hạn mọi khóa của mọi tenant để tìm một chữ ký khớp.
+During rotation, define clear policy on old keys, overlap periods, cutoff times, and retry handling. Do not brute-force every key of every tenant to find a matching signature.
 
-Khóa bị lộ hoặc bị thu hồi vì sự cố cần được xử lý theo quy trình ứng cứu. Một timestamp còn mới không làm chữ ký từ khóa bị lộ trở nên đáng tin. Kẻ có khóa có thể tự tạo timestamp mới và payload mới.
+Compromised or incident-revoked keys require incident response workflows. A fresh timestamp does not make a signature from a compromised key trustworthy. Someone holding the key can forge both fresh timestamps and new payloads.
 
-Freshness giúp hạn chế replay request, không thay thế bảo vệ secret và quyền của bên ký.
+Freshness helps bound request replay; it does not replace secret protection and signer authorization.
 
-### 9.4. Nếu giao thức không có timestamp được ký
+### 9.4. If the protocol lacks a signed timestamp
 
-Không thể tự thêm một header timestamp không được ký rồi tuyên bố đã có freshness mật mã cho lần giao.
+You cannot tack on an unsigned timestamp header and claim cryptographic delivery freshness.
 
-Các biện pháp còn có thể dùng gồm xác thực nguồn theo cơ chế hỗ trợ, chống trùng theo event và business key, kiểm tra state machine, truy vấn nguồn có thẩm quyền và hạn chế tác động trực tiếp. Cần mô tả đúng giới hạn bảo đảm.
+Available measures include source authentication per supported mechanism, event and business-key deduplication, state machine checks, querying authoritative sources, and restricting direct effects. Describe the assurance boundaries accurately.
 
-Nếu bên gửi chỉ ký thời điểm sự kiện, việc giới hạn tuổi của field đó là chính sách tuổi sự kiện, không tự trở thành chính sách tuổi của lần gửi. Nó có thể loại retry lịch sử hợp lệ và cần đường khôi phục phù hợp.
+If the sender signs only the event occurrence time, bounding that field's age is an event-age policy, not automatically a delivery-age policy. It can reject legitimate historical retries and requires an appropriate recovery path.
 
-## 10. Nếu hệ thống của bạn là bên phát webhook
+## 10. If your system is the webhook publisher
 
-Khi tự thiết kế webhook, nên phân biệt event bất biến với envelope của từng lần giao:
+When designing webhooks yourself, separate the immutable event from each delivery's envelope:
 
 ~~~text
 Event:
@@ -465,133 +465,133 @@ Delivery:
     deliveryId, signedAt, endpoint binding, protocol version, signature
 ~~~
 
-Một retry có thể tạo delivery mới theo giao thức trong khi giữ nguyên event ID và thời điểm sự việc. Bên nhận nhờ đó kiểm tra được lần giao còn mới mà vẫn nhận ra cùng sự kiện.
+A retry can create a new delivery per protocol while keeping the event ID and occurrence time intact. This lets the receiver verify the delivery is fresh while still recognizing the same event.
 
-Các trường ảnh hưởng xác thực, thời gian và ngữ cảnh phải được bảo vệ theo thiết kế giao thức. Định nghĩa rõ bytes được ký, cách biểu diễn thời gian, phạm vi khóa, cách xoay khóa và hành vi khi cùng event được phát lại.
+Fields affecting authentication, timing, and context must be protected by protocol design. Clearly define the signed bytes, time representation, key scope, rotation process, and behavior when the same event is replayed.
 
-Không thay event ID ở mỗi retry chỉ để bên nhận không coi là trùng. Không đổi `occurredAt` thành thời gian gửi lại.
+Do not change the event ID on every retry just so the receiver won't treat it as a duplicate. Do not change `occurredAt` to the resend time.
 
-Nếu có nút redelivery quản trị, ghi ai yêu cầu, sự kiện gốc, lần giao mới và kết quả. Quyền phát lại không mặc nhiên là quyền tạo một giao dịch hoặc sự kiện nghiệp vụ mới.
+If there is an administrative redelivery button, record who requested it, the original event, the new delivery, and the result. Replay permission does not implicitly grant permission to create a new business transaction or event.
 
-Bên gửi cũng cần phân biệt “bên nhận đã tiếp nhận HTTP” với “nghiệp vụ của bên nhận đã hoàn thành”. Không dùng một phản hồi giao thành công làm bằng chứng thay cho quy trình xác nhận nghiệp vụ cần thiết.
+The sender must also distinguish "receiver acknowledged HTTP" from "receiver business work completed". Do not use a successful delivery response as evidence in place of required business confirmation workflows.
 
-## 11. Kiểm thử freshness và tình huống tấn công logic
+## 11. Testing freshness and logic abuse scenarios
 
-Kiểm thử cần điều khiển được thời gian bên nhận, timestamp chữ ký, tuổi sự kiện, thứ tự giao và thời điểm worker xử lý.
+Tests need control over receiver clock, signature timestamp, event age, delivery order, and worker processing time.
 
-| Tình huống | Cách kích hoạt | Kết quả cần chứng minh |
+| Scenario | How to trigger | Outcome to prove |
 | --- | --- | --- |
-| Sửa timestamp được ký | Giữ body, đổi thời gian trong phần được bảo vệ | Xác thực thất bại, không áp dụng |
-| Header thời gian không được ký | Thay một header do client tùy ý gửi | Không dùng nó làm bằng chứng freshness |
-| Quá cũ | Chữ ký đúng nhưng signedAt ngoài cửa sổ | Không vào luồng áp dụng mới; có xử lý phục hồi theo chính sách |
-| Quá xa tương lai | signedAt vượt future skew | Không kéo dài hiệu lực tùy ý |
-| Đúng ranh giới | Kiểm tra ngay tại và hai phía của max age, future skew | So sánh nhất quán theo đơn vị và quy tắc bao gồm biên |
-| Sai đơn vị hoặc tràn số | Gửi mili giây ở nơi yêu cầu giây, số rất lớn | Từ chối định dạng, không đoán để chấp nhận |
-| Replay trong cửa sổ | Gửi cùng request nhiều lần | Một sự kiện và một tác động nghiệp vụ |
-| Retry có chữ ký mới | Giữ event ID, đổi delivery và signedAt hợp lệ | Nhận diện cùng sự kiện, không tạo tác động lại |
-| Event mới cho cùng fact | Event ID khác nhưng cùng capture ID | Khóa nghiệp vụ ngăn bút toán trùng |
-| Sự kiện cũ, lần giao mới | occurredAt cũ nhưng signedAt mới hợp lệ theo giao thức | Phân loại đúng; không loại fact chỉ vì tuổi sự kiện |
-| Cùng event ID khác số tiền | Phát payload mâu thuẫn có nguồn hợp lệ | Không ghi đè im lặng, có đối soát hoặc cách ly |
-| Hàng đợi chậm | Nhận đúng hạn, worker xử lý lâu sau đó | Dùng bằng chứng tiếp nhận; kiểm tra nghiệp vụ hiện tại riêng |
-| Chết sau commit trước phản hồi | Sự kiện đã lưu nhưng nguồn chưa nhận HTTP response | Retry không tạo tiếp nhận hoặc effect mới |
-| Chết sau bút toán | Worker chưa ghi trạng thái hoàn tất | Transaction và effect key ngăn cộng tiền lại |
-| Body bị biến đổi | Parse rồi serialize hoặc đổi bytes trước verify | Kiểm tra theo đúng raw input mà giao thức yêu cầu |
-| Giữ kết nối đọc chậm | Mở request sớm nhưng gửi body kéo dài | Có timeout và mốc nhận đầy đủ, không giữ hiệu lực bằng kết nối |
-| Giả mốc từ gateway | Client chèn header timestamp nội bộ | Giá trị không được tin ngoài ranh giới cho phép |
-| Chéo tenant hoặc tài khoản | Payload hoặc cấu hình nhắm tài khoản khác | Binding ngăn áp dụng ngoài phạm vi |
-| Nhầm môi trường | Event thử nghiệm tới endpoint nghiệp vụ thật | Không tạo tác động thật nếu không đúng binding |
-| Đơn bị hủy trước xử lý | PaymentCaptured tới sau khi hủy | Ghi nhận hoặc đối soát tiền, không tự mở giao hàng |
-| Event điều chỉnh đến muộn | Giao tranh chấp hoặc đảo giao dịch lâu sau sự kiện gốc | Không bỏ nghĩa vụ bằng TTL của command |
-| Khóa cũ trong chuyển tiếp | Ký bằng khóa theo các mốc chính sách xoay | Chấp nhận hoặc từ chối đúng phạm vi, không thử khóa tùy tiện |
-| Khóa bị thu hồi | Timestamp mới nhưng khóa không còn được phép | Không tin chỉ nhờ độ mới |
-| Đồng hồ một node bị lệch | Cho node kiểm tra thời gian sai | Phát hiện và xử lý theo chính sách, không nới cửa sổ vô hạn |
-| Request lỗi kích hoạt đối soát | Gửi nhiều event ID hoặc URL giả | Không gọi đặc quyền vô hạn hoặc truy cập URL tùy ý |
-| Dọn inbox sớm | Retry sau khi cache hoặc inbox bị dọn | Lớp bằng chứng tác động vẫn ngăn trùng |
+| Tamper signed timestamp | Keep body, change time in protected part | Authentication fails, not applied |
+| Unsigned time header | Alter a client-supplied header | Not used as freshness evidence |
+| Too old | Valid signature but signedAt outside window | Does not enter new-application flow; handled for recovery per policy |
+| Too far in future | signedAt exceeds future skew | Cannot extend validity arbitrarily |
+| Exact boundary | Test right at and on both sides of max age and future skew | Consistent comparison per units and boundary inclusivity rule |
+| Wrong unit or overflow | Send milliseconds where seconds expected, huge numbers | Format rejected, not guessed to pass |
+| Replay within window | Send same request multiple times | One event and one business effect |
+| Retry with new signature | Keep event ID, change delivery and valid signedAt | Recognized as same event, no duplicate effect |
+| New event for same fact | Different event ID but same capture ID | Business lock prevents duplicate ledger posting |
+| Old event, new delivery | Old occurredAt with new protocol-valid signedAt | Classified accurately; fact not dropped merely due to event age |
+| Same event ID, different amount | Emit conflicting payload from valid source | No silent overwrite; reconciled or quarantined |
+| Slow queue | Received on time, worker processes long afterward | Uses intake evidence; checks current business rules separately |
+| Crash after commit before response | Event saved but source never gets HTTP response | Retry creates no new intake or effect |
+| Crash after ledger posting | Worker has not recorded completion state | Transaction and effect key prevent double-crediting |
+| Mutated body | Parse then re-serialize or alter bytes before verify | Verified against exact raw input required by protocol |
+| Slow body read | Open request early and trickle body slowly | Timeouts and full-receipt timestamp apply; connection does not hold validity |
+| Spoofed gateway timestamp | Client injects internal timestamp header | Value untrusted outside permitted boundary |
+| Cross-tenant or cross-account | Payload or config targets another account | Binding prevents out-of-scope application |
+| Environment mismatch | Test event hits production business endpoint | Creates no real effect if binding mismatches |
+| Order cancelled before processing | PaymentCaptured arrives after cancellation | Funds recorded or reconciled; fulfillment not auto-opened |
+| Late adjustment event | Dispute or reversal delivered long after original event | Obligation not dropped by a command TTL |
+| Old key during transition | Signed with keys across rotation policy milestones | Accepted or rejected within right scope; no arbitrary key scanning |
+| Revoked key | Fresh timestamp but key no longer permitted | Not trusted solely due to freshness |
+| Single node clock skew | Give one node wrong time check | Detected and handled per policy; window not widened indefinitely |
+| Failing requests trigger reconciliation | Send many fake event IDs or URLs | No unbounded privileged calls or arbitrary URL fetches |
+| Early inbox cleanup | Retry after cache or inbox pruned | Effect-level evidence still prevents duplication |
 
-Với cửa sổ thời gian, dùng clock có thể điều khiển trong kiểm thử, không chờ nhiều phút theo đồng hồ thực. Cần kiểm thử cả request hợp lệ bị trì hoãn và replay chủ động.
+For time windows, use a controllable clock in tests instead of waiting real minutes. Test both delayed valid requests and active replays.
 
-Với unique constraint, transaction và concurrency, dùng cơ sở dữ liệu thực tế của hệ thống. Với nguồn bên ngoài, môi trường kiểm thử hoặc bộ giả lập cần tái hiện được retry giữ chữ ký cũ, ký lại lần giao và timeout sau khi sự thật đã phát sinh.
+For unique constraints, transactions, and concurrency, use the system's real database. For external sources, test environments or simulators must reproduce retries retaining old signatures, re-signed deliveries, and timeouts after a fact has occurred.
 
-Kiểm tra số bút toán, effect record, trạng thái đơn và nghĩa vụ đối soát, không chỉ response HTTP. Một request bị từ chối đúng ở ingress vẫn có thể cần được theo dõi như một tín hiệu sự cố tích hợp.
+Verify ledger posting counts, effect records, order states, and reconciliation obligations—not just HTTP responses. A request properly rejected at ingress may still warrant monitoring as an integration incident signal.
 
-## 12. Quan sát ba loại độ trễ riêng biệt
+## 12. Observing three distinct latencies
 
-### 12.1. Tuổi lần giao
+### 12.1. Delivery age
 
 ~~~text
 deliveryAge = receivedAt - signedAt
 ~~~
 
-Chỉ số này dùng với timestamp có ngữ nghĩa phù hợp và đã được xác thực. Phân bố tăng bất thường có thể phản ánh độ trễ mạng, cách retry hoặc lệch đồng hồ.
+This metric applies only to timestamps with appropriate verified semantics. Abnormal increases may reflect network latency, retry behavior, or clock drift.
 
-### 12.2. Tuổi sự kiện khi tiếp nhận
+### 12.2. Event age at intake
 
 ~~~text
 eventAgeAtIntake = receivedAt - occurredAt
 ~~~
 
-Tuổi lớn có thể là backlog hoặc redelivery lịch sử hợp lệ. Không tự dùng cùng ngưỡng của delivery age để loại mọi event.
+High age may reflect backlog or legitimate historical redelivery. Do not automatically use the same threshold as delivery age to drop all events.
 
-Cũng cần lưu ý độ tin cậy và đồng bộ của các nguồn thời gian trước khi diễn giải giá trị như một phép đo chính xác.
+Also note the reliability and synchronization of time sources before interpreting the value as an exact measurement.
 
-### 12.3. Độ trễ xử lý nội bộ
+### 12.3. Internal processing lag
 
 ~~~text
 processingLag = processedAt - receivedAt
 ~~~
 
-Chỉ số này phản ánh khả năng xử lý sau tiếp nhận. Tăng worker hoặc sửa backlog có thể giảm nó; nới cửa sổ chữ ký không giải quyết được nút thắt đó.
+This metric reflects post-intake processing capacity. Adding workers or clearing backlogs can reduce it; widening the signature window will not solve that bottleneck.
 
-Theo dõi thêm:
+Also monitor:
 
-- Tỷ lệ lỗi chữ ký, quá cũ, quá tương lai và lỗi schema.
-- Số delivery trùng, event trùng và xung đột nội dung.
-- Số sự kiện chờ đối soát, tuổi chờ cũ nhất và kết quả khôi phục.
-- Số tác động bị chặn do trạng thái hiện tại hoặc version.
-- Lỗi ánh xạ tài khoản, môi trường và tenant.
-- Lịch sử xoay khóa và số request dùng khóa không được phép.
-- Chênh lệch giữa sổ cái, trạng thái đơn và dữ liệu nguồn.
+- Rates of signature, too-old, too-future, and schema errors.
+- Duplicate deliveries, duplicate events, and content conflicts.
+- Events awaiting reconciliation, oldest pending age, and recovery outcomes.
+- Effects blocked due to current state or version.
+- Account, environment, and tenant mapping errors.
+- Key rotation history and requests using disallowed keys.
+- Discrepancies between the ledger, order state, and source data.
 
-Log nên liên kết endpoint, nguồn, tài khoản, event ID, delivery ID nếu có và mã giao dịch. Không đưa secret ký, credential API hoặc toàn bộ thông tin thanh toán nhạy cảm vào log.
+Logs should link endpoint, source, account, event ID, delivery ID if present, and transaction ID. Do not put signing secrets, API credentials, or full sensitive payment details into logs.
 
-## 13. Phục hồi và ví dụ đầy đủ
+## 13. Recovery and complete example
 
-### 13.1. Khi nhiều webhook bị coi là cũ
+### 13.1. When many webhooks are treated as stale
 
-Một quy trình xử lý có thể là:
+A remediation workflow may be:
 
-1. Xác định endpoint, nguồn và loại lỗi: chữ ký, timestamp, đồng hồ hay độ trễ.
-2. Kiểm tra timestamp được ký có thực sự biểu diễn lần giao không.
-3. Đối chiếu receivedAt ở ranh giới tin cậy và sức khỏe đồng hồ các node.
-4. Xác định sự kiện nào đã được nhận, đã tạo effect hoặc đang chờ.
-5. Yêu cầu redelivery theo khả năng nguồn hoặc truy vấn đối soát qua cấu hình tin cậy.
-6. Giữ event ID, khóa nghiệp vụ và lịch sử nguồn; không tạo giao dịch mới để làm dữ liệu trông mới.
-7. Theo dõi đến khi các nghĩa vụ còn mở được giải quyết theo quyền.
+1. Identify endpoint, source, and error type: signature, timestamp, clock, or latency.
+2. Check whether the signed timestamp actually represents the delivery attempt.
+3. Cross-check `receivedAt` at the trust boundary and node clock health.
+4. Determine which events were received, created effects, or are pending.
+5. Request redelivery per source capabilities or query reconciliation via trusted configuration.
+6. Preserve event ID, business keys, and source history; do not create new transactions to make data appear fresh.
+7. Track until all open obligations are resolved according to authorization.
 
-Nếu phải sửa cấu hình cửa sổ, cần dựa trên nguyên nhân và phạm vi đã xác định. Không tắt kiểm tra chữ ký hoặc thời gian toàn hệ thống để “cho dữ liệu chạy qua”.
+If window configuration must be changed, base it on identified root cause and scope. Do not disable signature or time checks system-wide just to "let data through".
 
-### 13.2. Một sự kiện thu tiền tới sau khi đơn đã hủy
+### 13.2. A capture event arriving after order cancellation
 
-Giả sử nguồn hỗ trợ ký mới cho mỗi lần giao:
+Suppose the source supports re-signing per delivery:
 
 ~~~text
-10:00  PaymentCaptured xảy ra ở cổng thanh toán.
-10:10  Đơn bị hủy trong ứng dụng.
-10:30  Nguồn ký retry cho cùng event và gửi webhook.
-10:30  Ingress nhận đầy đủ, xác thực chữ ký và cửa sổ thời gian.
-10:31  Một bản sao của request được gửi lại.
-11:00  Worker mới xử lý do backlog.
+10:00  PaymentCaptured occurs at the payment gateway.
+10:10  Order is cancelled in the application.
+10:30  Source signs retry for the same event and sends webhook.
+10:30  Ingress completes intake, validates signature and time window.
+10:31  A copy of the request is replayed.
+11:00  Worker finally processes due to backlog.
 ~~~
 
-Kết quả đúng:
+Correct outcomes:
 
-- Lần giao 10:30 có thể hợp lệ về freshness, dù sự kiện đã 30 phút tuổi.
-- Request lặp 10:31 không tạo thêm sự kiện cần áp dụng hoặc bút toán mới.
-- Worker 11:00 dùng bằng chứng tiếp nhận 10:30, không giả vờ request vừa tới hoặc loại nó chỉ vì chữ ký gốc lúc này đã cũ.
-- Khoản thu được kiểm chứng và ghi nhận theo đúng giao dịch, tài khoản, tiền tệ và khóa tác động.
-- Đơn vẫn chịu state machine hiện tại; không tự mở lại giao hàng.
-- Nghĩa vụ xử lý tiền của đơn đã hủy được chuyển tới quy trình có quyền phù hợp.
+- The 10:30 delivery can be valid for freshness, even though the event is 30 minutes old.
+- The duplicate request at 10:31 creates no additional event to apply or new ledger entry.
+- The worker at 11:00 uses the 10:30 intake evidence, neither pretending the request just arrived nor dropping it just because the original signature is now old.
+- Captured funds are verified and recorded against the exact transaction, account, currency, and effect lock.
+- The order remains governed by the current state machine; fulfillment is not automatically reopened.
+- The obligation to handle funds on a cancelled order is routed to an appropriately authorized workflow.
 
-Một bản request bị phát lại quá cửa sổ không được tạo thêm tác động. Nếu cần khôi phục một fact chưa được ghi nhận, hệ thống đi qua đường đối soát có bằng chứng thay vì sửa timestamp.
+A replayed request outside the window must create no additional effect. If an unrecorded fact needs recovery, the system goes through an evidence-backed reconciliation path rather than altering timestamps.
 
-Freshness bảo vệ tính hợp lệ theo thời gian của một lần giao. Idempotency bảo vệ trước việc giao và xử lý lặp. State machine, quyền theo đối tượng và transaction quyết định một sự kiện được phép thay đổi điều gì ở nghiệp vụ hiện tại.
+Freshness protects the temporal validity of a delivery. Idempotency protects against repeated delivery and processing. The state machine, object-level permissions, and transactions determine what an event is allowed to change in the current business state.

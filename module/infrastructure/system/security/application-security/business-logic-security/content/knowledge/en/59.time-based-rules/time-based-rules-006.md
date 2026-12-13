@@ -1,255 +1,255 @@
-# Clock skew tolerance — Dung sai lệch đồng hồ
+# Clock skew tolerance
 
-## 1. Vì sao dung sai thời gian là một quy tắc bảo mật?
+## 1. Why is time tolerance a security rule?
 
-Trong chương **Time Based Rules**, nhiều quyết định nghiệp vụ phụ thuộc vào thời gian: báo giá còn hiệu lực hay không, lượt giữ chỗ đã hết hạn chưa, một phê duyệt có được dùng để thực hiện giao dịch hay không, hoặc một yêu cầu có đến trong cửa sổ cho phép không.
+In the **Time Based Rules** chapter, many business decisions depend on time: whether a price quote is still valid, whether a reservation has expired, whether an approval may be used to execute a transaction, or whether a request arrived within an allowed window.
 
-Các máy tham gia xử lý không nhất thiết hiển thị cùng một thời điểm. **Clock skew tolerance** là khoảng dung sai được chính sách cho phép khi so sánh mốc thời gian giữa những đồng hồ có thể lệch nhau. Dung sai giúp hạn chế việc từ chối sai ở gần ranh giới, nhưng đồng thời có thể cho phép hành động sớm hơn hoặc muộn hơn mốc ghi trên dữ liệu.
+Participating machines do not necessarily display the exact same instant. **Clock skew tolerance** is the margin permitted by policy when comparing timestamps between clocks that may diverge. Tolerance helps reduce false rejections near the boundary, while at the same time it can permit actions earlier or later than the timestamp recorded on the data.
 
-Trong bảo mật logic nghiệp vụ, câu hỏi không chỉ là “đồng hồ lệch bao nhiêu”, mà còn là “quyền lợi nào được mở rộng khi hệ thống chấp nhận độ lệch đó”. Một giây dung sai ở token đăng nhập và một giây dung sai ở thời hạn chốt giá có thể có tác động rất khác nhau.
+In business-logic security, the question is not only “how far apart are the clocks”, but also “what entitlements are extended when the system accepts that skew”. One second of tolerance on a login token and one second of tolerance on a price-lock deadline can have very different impacts.
 
-### Ví dụ xuyên suốt
+### Running example
 
-Người dùng giữ ba slot chạy tác vụ đến `10:05:00Z`. Họ đăng nhập bằng token do một service khác phát hành. Service xác thực token có dung sai thời gian riêng để xử lý chênh lệch đồng hồ.
+A user holds three task-execution slots until `10:05:00Z`. They authenticate using a token issued by another service. The token-verification service has its own time tolerance to handle clock differences.
 
-Nếu đội phát triển dùng luôn dung sai token để xác nhận giữ chỗ, người dùng có thể tiếp tục dùng reservation sau `10:05:00Z`, trong khi hệ thống đã bắt đầu thu hồi hoặc cấp slot cho người khác. Tương tự, nếu token có thời gian phát hành hợp lệ, điều đó không chứng minh báo giá hay phê duyệt bên trong quy trình vẫn còn hiệu lực.
+If the development team reuses the token tolerance to confirm the reservation, the user can keep using the reservation after `10:05:00Z`, while the system has already started reclaiming or allocating those slots to someone else. Similarly, a token having a valid issuance time does not prove that a quote or approval inside the workflow is still valid.
 
-Bài này tập trung vào cách xác định nguồn giờ, ranh giới chấp nhận, phạm vi dung sai và điểm ra quyết định sao cho không mở đường bỏ qua thời hạn nghiệp vụ, trạng thái, quyền theo đối tượng hoặc cơ chế chống yêu cầu lặp.
+This lesson focuses on how to determine the time source, acceptance boundaries, tolerance scope, and decision points so they do not open a path to bypassing business deadlines, states, object-level authorization, or anti-replay controls.
 
-## 2. Phân biệt các khái niệm dễ bị gộp nhầm
+## 2. Distinguishing concepts that are easily conflated
 
-| Khái niệm | Ý nghĩa | Hệ quả khi thiết kế |
+| Concept | Meaning | Design consequence |
 |---|---|---|
-| Clock offset | Độ lệch của một đồng hồ so với mốc tham chiếu đã chọn | Cần biết nguồn tham chiếu và mức tin cậy của phép đo |
-| Clock skew | Trong bài này, chênh lệch số đọc giữa các đồng hồ tại cùng một thời điểm | Quyết định liên service cần xét chênh lệch tương đối |
-| Clock drift | Độ lệch thay đổi theo thời gian do tốc độ chạy đồng hồ khác nhau | Số đo cũ không chứng minh đồng hồ hiện tại vẫn nằm trong giới hạn |
-| Network latency | Thời gian dữ liệu đi qua mạng | Không đồng nhất với chênh lệch đồng hồ |
-| Queueing delay | Thời gian chờ trong hàng đợi hoặc chờ tài nguyên xử lý | Không được tự đổi thành quyền gia hạn |
-| Timestamp precision | Độ chi tiết của cách biểu diễn thời gian | Giây, mili giây hoặc nano giây không tự bảo đảm độ chính xác thực tế |
-| Time zone | Quy tắc biểu diễn giờ địa phương | Hai chuỗi giờ địa phương khác nhau có thể chỉ cùng một instant |
-| Grace period | Khoảng gia hạn do nghiệp vụ chủ động cho phép | Phải là chính sách minh bạch, không ẩn dưới tên cấu hình kỹ thuật |
+| Clock offset | Difference of one clock relative to a chosen reference | Requires knowing the reference source and the measurement's trustworthiness |
+| Clock skew | In this lesson, difference in readings between clocks at the same instant | Cross-service decisions must account for relative difference |
+| Clock drift | Offset changing over time due to differing clock rates | An old measurement does not prove the clock currently remains within bounds |
+| Network latency | Time data spends traversing the network | Not identical to clock difference |
+| Queueing delay | Time spent waiting in a queue or waiting for processing resources | Must not automatically turn into a deadline extension |
+| Timestamp precision | Granularity of time representation | Seconds, milliseconds, or nanoseconds do not by themselves guarantee actual accuracy |
+| Time zone | Rule for representing local wall-clock time | Two different local time strings can refer to the same instant |
+| Grace period | Extension window proactively permitted by business policy | Must be an explicit policy, not hidden under a technical config name |
 
-Tài liệu khác có thể dùng thuật ngữ skew và drift theo cách hơi khác. Điều quan trọng là xác định đại lượng đang đo: chênh lệch số đọc hay chênh lệch tốc độ đồng hồ.
+Other literature may use the terms skew and drift slightly differently. What matters is identifying the quantity being measured: difference in readings versus difference in clock rate.
 
-Một request đến muộn do mạng vẫn đến muộn theo mốc tiếp nhận của server. Muốn chấp nhận theo một mốc sớm hơn, hệ thống phải có bằng chứng tiếp nhận đáng tin cậy và hợp đồng nghiệp vụ tương ứng. Trường `sentAt` do client tự khai báo không tạo ra bằng chứng đó.
+A request arriving late due to the network still arrives late relative to the server's receipt timestamp. To accept based on an earlier point, the system must have reliable proof of receipt and a matching business contract. A `sentAt` field self-reported by the client does not create that proof.
 
-### Thời điểm tuyệt đối và khoảng thời gian đã trôi qua
+### Absolute instants and elapsed durations
 
-- Dùng thời điểm tuyệt đối có ngữ nghĩa rõ để kiểm tra hạn như `expires_at` hoặc `approval_valid_until`.
-- Dùng nguồn đo khoảng thời gian phù hợp để đo timeout nội bộ hoặc ngân sách xử lý của một tiến trình.
-- Không so sánh trực tiếp hai giá trị chỉ vì cả hai đều là số nguyên: chúng có thể khác đơn vị, khác mốc gốc hoặc khác loại đồng hồ.
+- Use absolute instants with clear semantics to check deadlines like `expires_at` or `approval_valid_until`.
+- Use an appropriate duration source to measure internal timeouts or a single process's execution budget.
+- Do not compare two values directly just because both are integers: they may differ in units, origin epoch, or clock type.
 
-Chuẩn hóa thời điểm tuyệt đối thành `Instant` hoặc kiểu dữ liệu tương đương giúp giảm nhầm lẫn biểu diễn. Việc dùng UTC không tự đồng bộ đồng hồ giữa các máy.
+Normalizing absolute instants to `Instant` or an equivalent type reduces representation confusion. Using UTC does not automatically synchronize clocks across machines.
 
-## 3. Viết rõ khoảng hợp lệ và hai phía dung sai
+## 3. Writing out the valid interval and two-sided tolerances
 
-Giả sử một quyền có thời điểm bắt đầu `S` và thời điểm kết thúc `E`. Trong mô hình của bài này, khoảng hợp lệ gốc là nửa mở:
+Suppose an entitlement has a start time `S` and an end time `E`. In this lesson's model, the baseline valid interval is half-open:
 
 ```text
 S <= now < E
 ```
 
-Nghĩa là đúng tại `S` thì được bắt đầu; đúng tại `E` thì đã hết hạn. Quy tắc này cần thống nhất ở API, worker, cơ sở dữ liệu và kiểm thử.
+That means at exactly `S` it can start; at exactly `E` it has already expired. This rule must be consistent across the API, workers, database, and tests.
 
-Nếu chính sách cho phép:
+If policy permits:
 
-- `L_early`: lượng thời gian có thể chấp nhận trước mốc bắt đầu.
-- `L_late`: lượng thời gian có thể chấp nhận sau mốc kết thúc.
+- `L_early`: amount of time acceptable before the start point.
+- `L_late`: amount of time acceptable after the end point.
 
-thì điều kiện được mô hình hóa thành:
+then the condition is modeled as:
 
 ```text
 S - L_early <= now < E + L_late
 ```
 
-Hai dung sai không nhất thiết bằng nhau. Một chức năng có thể cho phép kết thúc muộn một ít nhưng tuyệt đối không được mở sớm. Đặt cùng một biến `clockSkew` cho mọi phép kiểm tra mà không xác định hai phía sẽ che giấu sự khác biệt này.
+The two tolerances need not be equal. A feature may allow ending slightly late while strictly forbidding opening early. Putting a single `clockSkew` variable on every check without distinguishing the two sides hides this difference.
 
-### Ví dụ ranh giới
+### Boundary example
 
-Giả sử `S = 10:00:00Z`, `E = 10:05:00Z`, `L_early = 2 giây` và `L_late = 2 giây`. Các con số chỉ để minh họa công thức, không phải giá trị nên áp dụng chung cho hệ thống thực tế.
+Suppose `S = 10:00:00Z`, `E = 10:05:00Z`, `L_early = 2 seconds`, and `L_late = 2 seconds`. These numbers only illustrate the formula, not values that should be applied universally to real systems.
 
-| Số đọc `now` tại bên kiểm tra | Kết quả theo mô hình |
+| `now` reading at verifier | Outcome per model |
 |---|---|
-| `09:59:57.999Z` | Từ chối vì sớm hơn cận dưới |
-| `09:59:58.000Z` | Chấp nhận ở cận dưới đã nới |
-| `10:00:00.000Z` | Chấp nhận |
-| `10:05:00.000Z` | Chấp nhận nhờ dung sai phía kết thúc |
-| `10:05:01.999Z` | Chấp nhận trong cửa sổ nới |
-| `10:05:02.000Z` | Từ chối ở cận trên đã nới |
+| `09:59:57.999Z` | Rejected because earlier than lower bound |
+| `09:59:58.000Z` | Accepted at the relaxed lower bound |
+| `10:00:00.000Z` | Accepted |
+| `10:05:00.000Z` | Accepted thanks to end-side tolerance |
+| `10:05:01.999Z` | Accepted inside the relaxed window |
+| `10:05:02.000Z` | Rejected at the relaxed upper bound |
 
-Chấp nhận ở `10:05:00Z` trong ví dụ là hệ quả có chủ đích của `L_late`, không phải thuộc tính mặc định của mọi thời hạn. Với một deadline nghiệp vụ không có gia hạn, điều kiện vẫn là `now < E`.
+Accepting at `10:05:00Z` in the example is an intentional consequence of `L_late`, not a default property of all deadlines. For a business deadline with no extension, the condition remains `now < E`.
 
-### Độ chính xác phải đi cùng quy tắc làm tròn
+### Precision must accompany rounding rules
 
-Nếu thời hạn được lưu theo giây nhưng một service so sánh theo mili giây, phải xác định cách chuyển đổi. Không tùy tiện làm tròn thời gian hiện tại xuống theo giây để “giảm lỗi”, vì việc đó có thể tạo thêm một cửa sổ chấp nhận.
+If a deadline is stored in seconds while a service compares in milliseconds, the conversion rule must be defined. Do not arbitrarily round the current time down to seconds to “reduce errors”, because doing so can create an extra acceptance window.
 
-Kiểm tra giây và mili giây ngay tại biên chuyển đổi. Timestamp sai đơn vị không được tự thử nhiều cách diễn giải đến khi tìm được một giá trị hợp lệ. Dữ liệu thời gian không phân tích được hoặc vượt miền hỗ trợ phải bị xử lý như dữ liệu không hợp lệ theo hợp đồng.
+Test both seconds and milliseconds right at conversion boundaries. A timestamp with the wrong unit must not be retried through multiple interpretations until one produces a valid value. Unparseable or out-of-range time data must be handled as invalid input per contract.
 
-## 4. Tính phần mở rộng thực tế, không chỉ nhìn giá trị cấu hình
+## 4. Calculate the effective expansion, not just the config value
 
-Để phân tích, gọi `t` là thời gian tham chiếu lý tưởng và số đọc của máy `i` là:
+For analysis, let `t` be ideal reference time and machine `i`'s reading be:
 
 ```text
 C_i(t) = t + delta_i(t)
 ```
 
-Trong một khoảng vận hành giả định, nếu:
+Within an assumed operating interval, if:
 
 ```text
 |delta_issuer| <= epsilon_issuer
 |delta_validator| <= epsilon_validator
 ```
 
-thì chênh lệch số đọc giữa hai máy có thể lên đến:
+then the difference in readings between the two machines can reach up to:
 
 ```text
 |C_issuer(t) - C_validator(t)|
   <= epsilon_issuer + epsilon_validator
 ```
 
-Hai máy đều “lệch không quá một giây” so với cùng tham chiếu không có nghĩa là chúng lệch nhau không quá một giây. Một máy nhanh một giây và máy kia chậm một giây có thể chênh nhau hai giây.
+Two machines both “within one second” of the same reference does not mean they are within one second of each other. One machine fast by one second and the other slow by one second can differ by two seconds.
 
-Các cận trên này là giả định để suy luận. Số đo trung bình hoặc percentile trong giám sát không tự biến thành bảo đảm tuyệt đối cho mọi thời điểm, đặc biệt khi mất đồng bộ hoặc sau một thay đổi lớn của đồng hồ.
+These upper bounds are assumptions for reasoning. Average or percentile measurements in monitoring do not automatically turn into absolute guarantees at every instant, especially during desynchronization or after a large clock step.
 
-### Trường hợp A: deadline là một instant đã được ấn định
+### Case A: the deadline is a fixed instant
 
-Giả sử `E` là deadline tuyệt đối của nghiệp vụ, độc lập với đồng hồ bên phát hành. Bên kiểm tra chấp nhận khi:
+Suppose `E` is an absolute business deadline, independent of the issuer's clock. The validator accepts when:
 
 ```text
 C_validator(t) < E + L_late
 ```
 
-Nếu đồng hồ kiểm tra có thể chậm tối đa `epsilon_validator`, thời điểm thực được chấp nhận muộn có thể tiến gần:
+If the validator's clock can run slow by at most `epsilon_validator`, the true instant accepted late can approach:
 
 ```text
 E + L_late + epsilon_validator
 ```
 
-Vì vậy `L_late = 0` không chứng minh hệ thống có độ chính xác tuyệt đối theo thời gian tham chiếu. Nó chỉ nói rằng chính sách không chủ động cộng thêm gia hạn vào số đọc đã chọn.
+Therefore `L_late = 0` does not prove the system has absolute accuracy relative to reference time. It only states that policy does not proactively add an extra buffer onto the chosen clock reading.
 
-### Trường hợp B: deadline được tạo từ đồng hồ bên phát hành
+### Case B: the deadline is generated from the issuer's clock
 
-Giả sử bên phát hành tạo hạn bằng số đọc của nó tại lúc phát hành `t0`:
+Suppose the issuer creates the deadline using its reading at issuance time `t0`:
 
 ```text
 E = C_issuer(t0) + TTL
 ```
 
-Bên kiểm tra chấp nhận nếu `C_validator(t) < E + L_late`. Thay vào mô hình:
+The validator accepts if `C_validator(t) < E + L_late`. Substituting into the model:
 
 ```text
 t < t0 + TTL + L_late + delta_issuer(t0) - delta_validator(t)
 ```
 
-Trong các giả định cận trên đã nêu, tuổi thực của quyền khi còn có thể được chấp nhận có thể tiến gần:
+Under the stated upper-bound assumptions, the true age of an entitlement while it can still be accepted can approach:
 
 ```text
 TTL + L_late + epsilon_issuer + epsilon_validator
 ```
 
-Ví dụ TTL ba mươi giây, dung sai phía kết thúc hai giây, bên phát hành nhanh một giây và bên kiểm tra chậm một giây: quyền có thể còn được chấp nhận gần tuổi thực ba mươi bốn giây. Đây là phép suy ra từ mô hình, không phải một bảo đảm về độ lệch của hạ tầng cụ thể.
+For example, with a thirty-second TTL, two-second end-side tolerance, an issuer fast by one second, and a validator slow by one second: the entitlement can still be accepted near a true age of thirty-four seconds. This is derived from the model, not a guarantee about a specific infrastructure's skew.
 
-Hai trường hợp có mốc gốc khác nhau nên không được cộng mọi thành phần một cách máy móc. Trước khi tính ngân sách bảo mật, cần biết deadline là instant cố định, được tạo bằng đồng hồ nào hay được suy ra từ một sự kiện nào.
+The two cases have different origins, so components must not be summed mechanically. Before computing a security budget, you must know whether the deadline is a fixed instant, generated by a specific clock, or derived from an event.
 
-Phía bắt đầu cũng cần phân tích tương tự: đồng hồ kiểm tra chạy nhanh và `L_early` cùng làm tăng khả năng chấp nhận trước mốc gốc. Nếu nghiệp vụ cấm thực hiện sớm, dung sai phía bắt đầu cần được xét riêng.
+The start side requires similar analysis: a fast validator clock and `L_early` together increase the chance of accepting before the origin point. If the business forbids early execution, start-side tolerance must be evaluated separately.
 
-## 5. Chọn phạm vi và ngân sách dung sai
+## 5. Choosing tolerance scope and budget
 
-Không có một giá trị dung sai phù hợp cho mọi module, mọi endpoint và mọi loại quyền lợi. Quyết định cần dựa trên cả mức sai lệch có thể kiểm soát được và tác động của cửa sổ được nới.
+No single tolerance value fits every module, every endpoint, and every kind of entitlement. The decision must consider both the controllable skew range and the impact of the widened window.
 
-Một quy trình thiết kế có thể gồm:
+A design process may include:
 
-1. Xác định các máy và nguồn giờ tham gia tạo, kiểm tra, thực thi điều kiện.
-2. Xác định cận sai lệch cần đáp ứng, cách đo, tuổi của số đo và hành vi khi không còn tin được cận đó.
-3. Xác định mức chấp nhận sớm hoặc muộn tối đa mà nghiệp vụ cho phép.
-4. Kiểm tra phần mở rộng thực tế theo mô hình mốc gốc và số lần chuyển quyền qua service.
-5. Cấu hình riêng theo loại điều kiện, có giới hạn, phiên bản và dấu vết thay đổi.
+1. Identify the machines and time sources involved in creating, checking, and enforcing the condition.
+2. Determine the skew bound to satisfy, how it is measured, measurement freshness, and behavior when that bound can no longer be trusted.
+3. Determine the maximum early or late acceptance the business permits.
+4. Check the effective expansion under the origin model and across service handoffs.
+5. Configure separately per condition type, with bounds, versions, and audit trails for changes.
 
-Nếu mức lệch hạ tầng vượt điều nghiệp vụ chấp nhận, tăng dung sai không tự giải quyết được mâu thuẫn. Có thể cần đồng bộ giờ tốt hơn, tập trung điểm ra quyết định, thay đổi quy trình tiếp nhận hoặc từ chối tạm thời thao tác phụ thuộc mốc đó.
+If infrastructure skew exceeds what the business accepts, increasing tolerance does not resolve the conflict. You may need better clock synchronization, centralized decision points, changed ingestion flows, or temporary rejection of operations depending on that timestamp.
 
-### Những loại chính sách cần tách
+### Policy types that must be separated
 
-| Loại điều kiện | Cách xem xét dung sai |
+| Condition type | How to reason about tolerance |
 |---|---|
-| Cửa sổ hiệu lực của token xác thực | Có thể có dung sai theo chính sách xác thực và ngữ nghĩa loại token |
-| Hạn xác nhận reservation | Dựa vào nguồn giờ và thời điểm quyết định của nghiệp vụ; không kế thừa cấu hình token |
-| Hạn báo giá | Nếu cho gia hạn thì phải xác định cả giá và điều kiện được giữ trong khoảng đó |
-| Thời gian bắt đầu chương trình | Nới phía bắt đầu có thể mở quyền lợi trước thời điểm công bố |
-| Thời gian hiệu lực phê duyệt | Không để dung sai bỏ qua phiên bản, đối tượng hoặc điều kiện thu hồi |
-| Cửa sổ chống replay của thông điệp | Phải kết hợp định danh dùng một lần hoặc cơ chế chống lặp; timestamp không đủ |
-| Timeout nội bộ | Dựa trên ngân sách xử lý và nguồn đo thời gian đã trôi qua phù hợp |
+| Authentication token validity window | May have tolerance per authentication policy and token type semantics |
+| Reservation confirmation deadline | Relies on business time source and decision point; does not inherit token config |
+| Price quote deadline | If extensions are allowed, must specify both price and conditions held during that window |
+| Promotion start time | Start-side relaxation may open benefits before the announced time |
+| Approval validity window | Must not let tolerance bypass version, object, or revocation conditions |
+| Message anti-replay window | Must combine with single-use identifiers or replay protection; timestamps alone are insufficient |
+| Internal timeout | Based on processing budget and an appropriate elapsed-time source |
 
-Các invariant chính sách nên gồm:
+Policy invariants should include:
 
-- Dung sai không âm và không vượt giới hạn cấu hình đã được phê chuẩn.
-- Client không được truyền một giá trị dung sai để server áp dụng trực tiếp.
-- Nếu có cấu hình theo tenant, quyền thay đổi và giới hạn tối đa vẫn do hệ thống kiểm soát.
-- Không tự tăng dung sai theo số lần retry hoặc theo độ trễ của request hiện tại.
-- Không sửa deadline gốc mỗi lần kiểm tra.
-- Cửa sổ thời gian hợp lệ không thay thế quyền theo đối tượng, trạng thái hoặc phê duyệt.
+- Tolerances are non-negative and do not exceed approved configuration caps.
+- Clients must not pass a tolerance value for the server to apply directly.
+- If per-tenant configuration exists, modification authority and maximum caps remain system-controlled.
+- Do not automatically increase tolerance with retry count or current request latency.
+- Do not mutate the original deadline on every check.
+- A valid time window does not replace object authorization, state, or approval checks.
 
-### Gia hạn nghiệp vụ phải có tên và điều kiện rõ
+### Business grace periods must have an explicit name and conditions
 
-Nếu khách hàng được thêm ba mươi giây để hoàn tất thanh toán sau một mốc, hãy mô hình hóa đây là grace period với điều kiện áp dụng cụ thể. Có thể lưu `original_deadline`, `grace_until`, `grace_policy_version` và quyết định áp dụng.
+If customers are given thirty extra seconds to complete payment after a cutoff, model this as a grace period with specific eligibility conditions. You can store `original_deadline`, `grace_until`, `grace_policy_version`, and the applied decision.
 
-Không nên giấu quyền gia hạn đó trong một cấu hình chung tên `clock_skew_seconds`. Người vận hành có thể tăng cấu hình để chữa lỗi đồng bộ mà vô tình thay đổi quyền lợi tài chính hoặc quyền giữ tài nguyên.
+Do not hide that extension privilege inside a generic setting named `clock_skew_seconds`. Operators might raise that setting to fix a sync issue and inadvertently alter financial entitlements or resource holds.
 
-## 6. Nguồn thời gian, xác thực và ranh giới tin cậy
+## 6. Time sources, authentication, and trust boundaries
 
-Server phải xác định nguồn giờ dùng để ra quyết định. Nguồn đó có thể là đồng hồ của service được giám sát, đồng hồ cơ sở dữ liệu hoặc một thành phần thời gian được thiết kế riêng. Không nguồn nào trở thành chính xác tuyệt đối chỉ vì được gọi từ phía server.
+The server must define the time source used for decisions. That source may be a monitored service clock, a database clock, or a dedicated time component. No source becomes infallible merely because it is called server-side.
 
-Client có thể gửi `clientTime`, múi giờ hoặc mốc đã hiển thị để hỗ trợ trải nghiệm và điều tra. Những trường đó không được quyết định việc một reservation còn hạn, một phê duyệt còn hiệu lực hoặc một giao dịch được chấp nhận trước deadline.
+A client may send `clientTime`, timezone, or displayed timestamps to support UX and investigation. Those fields must not decide whether a reservation is still valid, an approval is still active, or a transaction was accepted before the deadline.
 
-Tương tự, dữ liệu được ký chỉ chứng minh một nguồn giữ khóa đã tạo nội dung theo cơ chế xác minh tương ứng. Nó không tự chứng minh đồng hồ nguồn đúng, thời hạn phù hợp chính sách hoặc người gọi còn quyền trên đối tượng.
+Similarly, signed data only proves that a key holder produced the content under the corresponding verification mechanism. It does not by itself prove the source clock was accurate, the deadline matches policy, or the caller still holds permissions on the object.
 
-### Ví dụ với JWT
+### Example with JWT
 
-RFC 7519 quy định kiểm tra `exp` theo điều kiện thời gian hiện tại nằm trước hạn hết hiệu lực; `nbf` cho phép bắt đầu tại hoặc sau mốc chưa-được-dùng-trước. RFC cũng cho phép một khoảng dung sai nhỏ cho chênh lệch đồng hồ. Đây không phải yêu cầu mọi ứng dụng phải sử dụng một số giây cố định. [RFC 7519, mục 4.1.4–4.1.5](https://www.rfc-editor.org/rfc/rfc7519#section-4.1.4).
+RFC 7519 specifies checking `exp` by requiring current time to be before the expiration time; `nbf` permits starting at or after the not-before time. The RFC also allows a small leeway for clock skew. This is not a requirement that every application use a fixed number of seconds. [RFC 7519, sections 4.1.4–4.1.5](https://www.rfc-editor.org/rfc/rfc7519#section-4.1.4).
 
-Trong ứng dụng, xác thực token và quyết định nghiệp vụ là hai bước có chính sách riêng. Token vượt qua kiểm tra thời gian không cho phép bỏ qua hạn báo giá, trạng thái đã hủy hoặc kiểm tra chủ sở hữu reservation.
+In an application, token verification and business decisions are two steps with separate policies. A token passing its time check does not allow bypassing a quote deadline, a cancelled state, or reservation ownership checks.
 
-Nếu dùng `iat` để giới hạn tuổi tối đa của token hoặc thông điệp, phải định nghĩa thêm điều kiện chấp nhận thời điểm phát hành trong tương lai và tuổi tối đa. Chỉ kiểm tra `exp` có thể không đáp ứng chính sách tuổi tối đa mà ứng dụng mong muốn. Không được tin `iat` hoặc `exp` từ một payload chưa qua các bước xác minh token bắt buộc.
+If `iat` is used to bound the maximum age of a token or message, you must additionally define acceptance conditions for future-dated issuance times and maximum age. Checking `exp` alone may not enforce the maximum-age policy the application intends. Never trust `iat` or `exp` from a payload that has not passed mandatory token verification steps.
 
-### Tránh cộng dồn qua các tầng
+### Avoiding compounding across layers
 
-Giả sử gateway chấp nhận `E + 2 giây`. Nếu nó tạo quyền nội bộ mới bằng cách lấy hạn đã nới rồi cộng tiếp hai giây, service phía sau có thể lại tiếp tục cộng. Quyền truy cập bị kéo dài qua mỗi bước dù không ai chủ đích cho gia hạn dài như vậy.
+Suppose a gateway accepts `E + 2 seconds`. If it creates a new internal credential by taking the relaxed deadline and adding another two seconds, a downstream service may add more again. Access gets stretched at every hop even though nobody intended such a long extension.
 
-Giữ deadline gốc và chính sách của từng điều kiện. Nếu cần cấp một quyền mới cho tác vụ nội bộ, đó phải là quyết định cấp quyền có thời hạn riêng, đúng mục đích, đúng đối tượng và có khả năng truy nguyên; không phải kết quả tự động của việc token cũ vừa được chấp nhận nhờ dung sai.
+Preserve the original deadline and each condition's own policy. If a new credential must be issued for an internal task, it must be an explicit authorization decision with its own expiration, scoped purpose, scoped object, and traceability—not an automatic consequence of an old token having just been accepted via tolerance.
 
-Các service độc lập kiểm tra cùng deadline gốc với cùng dung sai không tự tạo phép cộng dồn số học. Rủi ro cộng dồn xuất hiện khi một tầng sửa hạn, tái cấp quyền hoặc coi kết quả kiểm tra trước là quyền bỏ qua điều kiện ở bước sau.
+Independent services checking the same original deadline with the same tolerance do not create arithmetic compounding. Compounding risk arises when a layer alters the deadline, re-issues credentials, or treats an upstream check result as permission to skip downstream conditions.
 
-## 7. Đặt phép kiểm tra thời gian tại điểm quyết định nghiệp vụ
+## 7. Placing time checks at the business decision point
 
-Một điều kiện đúng lúc request đi vào API chưa chắc còn đúng khi tài nguyên được thay đổi. Request có thể chờ khóa, chờ hàng đợi hoặc chạy nhiều bước kiểm tra khác.
+A condition that was true when a request entered the API may no longer hold when the resource is modified. The request may wait for locks, wait in queues, or run other checks.
 
-Luồng dễ sai:
+Error-prone flow:
 
 ```text
-10:04:59.800  API đọc giờ và kết luận reservation còn hạn.
-10:04:59.900  API bắt đầu chờ khóa allocation.
-10:05:00.000  Reservation hết hạn theo chính sách.
-10:05:01.000  API lấy được khóa và xác nhận bằng kết quả kiểm tra cũ.
+10:04:59.800  API reads time and concludes the reservation is still valid.
+10:04:59.900  API starts waiting for the allocation lock.
+10:05:00.000  Reservation expires per policy.
+10:05:01.000  API acquires lock and confirms using the stale check result.
 ```
 
-Nếu hợp đồng yêu cầu reservation còn hạn tại lúc ra quyết định trên trạng thái đã khóa, kết quả cuối cùng phải bị từ chối. Dung sai đồng hồ không phải lý do để tái sử dụng vô thời hạn một lần kiểm tra trước đó.
+If the contract requires the reservation to be valid at decision time on the locked state, the final outcome must be rejection. Clock tolerance is no reason to reuse an earlier check result indefinitely.
 
-### Xác định thời điểm nào là thời điểm có ý nghĩa
+### Define which instant is the meaningful instant
 
-Nhóm phát triển phải chọn và công bố ngữ nghĩa, chẳng hạn:
+The development team must choose and publish the semantics, for example:
 
-- Request được **tiếp nhận bền vững trước hạn** thì được đưa vào xử lý, dù hoàn tất sau đó.
-- Quyết định xác nhận trên **trạng thái hiện hành đã được bảo vệ** phải diễn ra trước hạn.
-- Tài nguyên hoặc hành động bên ngoài phải **thực sự hoàn tất trước hạn**.
+- Requests **durably accepted before the deadline** are admitted for processing, even if completed afterward.
+- Confirmation decisions on **protected current state** must occur before the deadline.
+- The external resource or action must **actually complete before the deadline**.
 
-Ba hợp đồng này khác nhau. Một timestamp ở controller không chứng minh tiếp nhận bền vững; một phép kiểm tra trong transaction không tự chứng minh commit hoặc hành động bên ngoài hoàn tất trước một instant tuyệt đối.
+These three contracts differ. A controller timestamp does not prove durable admission; an in-transaction check does not by itself prove commit or external completion before an absolute instant.
 
-Trong ví dụ reservation, chọn hợp đồng thứ hai: thời gian quyết định được lấy sau khi đã giành quyền xử lý trạng thái cần thiết, và reservation phải còn ở trạng thái được phép xác nhận.
+In the reservation example, choose the second contract: decision time is fetched after acquiring exclusive control over the required state, and the reservation must still be in a confirmable state.
 
-### Ví dụ giao dịch với PostgreSQL
+### Transaction example with PostgreSQL
 
-PostgreSQL phân biệt thời gian bắt đầu transaction, bắt đầu statement và thời gian tại lúc gọi hàm. `CURRENT_TIMESTAMP` cùng `now()` gắn với lúc bắt đầu transaction; `statement_timestamp()` gắn với lúc bắt đầu statement; `clock_timestamp()` lấy thời gian tại lần gọi. Một transaction đã chờ lâu cần chọn đúng ngữ nghĩa thay vì giả định mọi hàm đều trả thời gian sau lúc lấy khóa. [PostgreSQL, Current Date/Time](https://www.postgresql.org/docs/current/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT).
+PostgreSQL distinguishes transaction start time, statement start time, and time at function invocation. `CURRENT_TIMESTAMP` and `now()` are tied to transaction start; `statement_timestamp()` is tied to statement start; `clock_timestamp()` reads time when called. A transaction that waited a long time must choose the right semantics instead of assuming every function returns post-lock time. [PostgreSQL, Current Date/Time](https://www.postgresql.org/docs/current/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT).
 
-Phác thảo dưới đây không áp dụng gia hạn nghiệp vụ:
+The outline below applies no business grace period:
 
 ```sql
 BEGIN;
@@ -260,12 +260,12 @@ WHERE tenant_id = :verified_tenant_id
   AND id = :reservation_id
 FOR UPDATE;
 
--- Ứng dụng kiểm tra quyền theo đối tượng và các guard trên hàng đã khóa.
--- Sau khi có các khóa nghiệp vụ cần thiết, lấy mốc quyết định mới:
+-- Application checks object authorization and guards on the locked row.
+-- After acquiring required business locks, fetch a fresh decision time:
 SELECT clock_timestamp() AS decision_at;
 
--- :decision_at được bind từ kết quả server vừa lấy,
--- tuyệt đối không lấy từ body hoặc header do client cung cấp.
+-- :decision_at is bound from the server result just fetched,
+-- never taken from client-supplied body or headers.
 UPDATE reservation
 SET state = 'CONFIRMED',
     confirmed_at = :decision_at,
@@ -276,22 +276,22 @@ WHERE tenant_id = :verified_tenant_id
   AND version = :locked_version
   AND expires_at > :decision_at;
 
--- Bắt buộc kiểm tra affected_rows = 1 trước bước ghi hiệu ứng tiếp theo.
--- Ghi kết quả idempotency, audit và outbox trong cùng transaction nếu có.
+-- Must check affected_rows = 1 before writing subsequent side effects.
+-- Write idempotency, audit, and outbox results in the same transaction if present.
 COMMIT;
 ```
 
-Đây là khung giao dịch có nhánh điều khiển ở ứng dụng. Không chạy tiếp như đã xác nhận nếu không có hàng hoặc số hàng cập nhật khác một. Mọi lỗi làm thất bại thay đổi phải rollback các ghi liên quan theo cấu hình transaction.
+This is a transaction skeleton with application control flow. Do not proceed as confirmed if no row exists or affected rows differs from one. Any error failing the mutation must roll back related writes per transaction configuration.
 
-Việc lấy thời gian mới sau khóa giải quyết lỗi dùng mốc cũ trong ví dụ, nhưng không sửa được đồng hồ cơ sở dữ liệu đang lệch ngoài giới hạn tin cậy. Nếu thao tác còn cần lấy khóa khác sau khi đo giờ, cần đặt lại điểm đo hoặc thay đổi thiết kế để đáp ứng hợp đồng đã chọn.
+Fetching a fresh time after locking solves the stale-reading bug in the example, but cannot fix a database clock skewed outside trusted bounds. If the operation must acquire further locks after measuring time, re-measure or redesign to satisfy the chosen contract.
 
-Giới hạn thời gian transaction và số bước sau quyết định giúp giảm khoảng cách giữa quyết định với commit. Nếu yêu cầu thực sự là commit hoặc hoàn tất hành động bên ngoài trước hạn, cần thiết kế cơ chế đáp ứng yêu cầu đó; không đổi tên `decision_at` thành `completed_at` để giả lập bằng chứng.
+Limiting transaction duration and post-decision steps helps minimize the gap between decision and commit. If the requirement truly is committing or completing an external action before the deadline, design a mechanism meeting that requirement; do not rename `decision_at` to `completed_at` to simulate evidence.
 
-## 8. Biểu diễn cửa sổ thời gian trong Java
+## 8. Representing time windows in Java
 
-Tách logic cửa sổ thành một thành phần có đầu vào và ranh giới rõ giúp tránh các phép cộng trừ rải rác khắp service. Dung sai phải đến từ policy phía server, không phải request.
+Extracting window logic into a component with explicit inputs and boundaries avoids arithmetic scattered across services. Tolerance must come from server-side policy, never from the request.
 
-Ví dụ sau mô hình hóa khoảng nửa mở đã nêu. Các kiểu `record` cần phiên bản Java hỗ trợ record:
+The following example models the half-open interval described above. `record` types require a Java version supporting records:
 
 ```java
 import java.time.DateTimeException;
@@ -352,15 +352,15 @@ final class TimeWindows {
 }
 ```
 
-Trong triển khai thực, đường nạp cấu hình phải sử dụng kiểm tra giới hạn như `bounded`, đồng thời giới hạn các mốc thời gian và TTL theo loại dữ liệu. Constructor chỉ kiểm tra không âm không đủ để biến mọi giá trị dung sai thành hợp lệ. Nếu cần giới hạn riêng phía sớm và muộn, thể hiện hai mức tối đa trong policy.
+In a real implementation, configuration loading must use a bound check like `bounded`, and also bound timestamps and TTLs per data type. A constructor checking only non-negativity is insufficient to make every tolerance value valid. If separate limits are needed for early and late sides, express two maxima in the policy.
 
-Hàm `contains` chỉ trả lời một câu hỏi về cửa sổ thời gian. Nó không xác minh chữ ký token, không kiểm tra tenant, không lấy khóa và không xác định một thao tác còn được phép trong state machine hay không.
+The `contains` method only answers a single question about a time window. It does not verify token signatures, check tenants, acquire locks, or determine whether an operation is still permitted by the state machine.
 
-### Sử dụng đồng hồ có thể thay thế trong kiểm thử
+### Using a substitutable clock in tests
 
-Inject `Clock` hoặc một giao diện thời gian tương đương thay vì gọi giờ hệ thống rải rác. Tại điểm quyết định, lấy một `Instant` và dùng nhất quán cho các điều kiện cần cùng một mốc.
+Inject `Clock` or an equivalent time interface instead of calling system time arbitrarily. At the decision point, capture one `Instant` and use it consistently for conditions requiring the same instant.
 
-Ví dụ phác thảo service chọn đồng hồ của ứng dụng làm nguồn thời gian có thẩm quyền theo hợp đồng:
+Illustrative service sketch choosing the application clock as the authoritative time source per contract:
 
 ```java
 @Transactional
@@ -373,7 +373,7 @@ public Confirmation confirm(Actor actor, UUID reservationId) {
     policy.requireCurrentApprovalIfNeeded(reservation);
     timeHealth.requireWithinAcceptedBounds();
 
-    // Lấy sau các bước có thể chờ và sau khi đã có khóa cần thiết.
+    // Fetch after potentially blocking steps and after acquiring required locks.
     Instant decisionAt = clock.instant();
 
     if (reservation.state() != RESERVED) {
@@ -389,198 +389,198 @@ public Confirmation confirm(Actor actor, UUID reservationId) {
 }
 ```
 
-Các repository và policy là giao diện minh họa. Chúng phải bảo đảm kiểm tra phiên bản, rollback và tính nhất quán của phê duyệt cùng các guard cần thiết. `Clock` là một phụ thuộc phần mềm; việc inject nó không tự chứng minh nguồn giờ đang đồng bộ. `timeHealth` biểu diễn cơ chế kiểm soát sức khỏe nguồn giờ cần được thiết kế thực sự.
+The repositories and policy are illustrative interfaces. They must ensure version checks, rollback, and consistency of approvals and required guards. `Clock` is a software dependency; injecting it does not by itself prove the time source is synchronized. `timeHealth` represents a clock-health control mechanism that must genuinely be designed.
 
-Nếu hợp đồng chọn đồng hồ cơ sở dữ liệu, `decisionAt` phải đến từ nguồn đó theo quy trình tương ứng, thay vì trộn một kiểm tra bằng giờ ứng dụng với một cập nhật bằng giờ cơ sở dữ liệu mà không phân tích sai lệch giữa chúng.
+If the contract chooses the database clock, `decisionAt` must come from that source under the corresponding flow, rather than mixing an application-clock check with a database-clock update without analyzing skew between them.
 
-Ví dụ không cộng `L_late` vào reservation vì chính sách đã chọn không có gia hạn. Dung sai riêng của token xác thực không xuất hiện trong phép kiểm tra deadline này.
+The example does not add `L_late` to the reservation because the chosen policy has no grace extension. The authentication token's separate tolerance does not appear in this deadline check.
 
-## 9. Đồng hồ đo thời lượng không thay thế deadline tuyệt đối
+## 9. Elapsed-time clocks do not replace absolute deadlines
 
-Đối với timeout nội bộ trong một JVM, có thể đo chênh lệch bằng `System.nanoTime()`. Theo Java API, giá trị này dùng để đo thời gian đã trôi qua, có mốc gốc tùy ý trong JVM và không phải timestamp lịch. [Java SE 21, System.nanoTime()](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#nanoTime()).
+For internal timeouts within a single JVM, elapsed differences can be measured using `System.nanoTime()`. Per the Java API, this value measures elapsed time, has an arbitrary origin within the JVM, and is not a calendar timestamp. [Java SE 21, System.nanoTime()](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#nanoTime()).
 
 ```java
 long started = System.nanoTime();
 long timeoutNanos = Duration.ofSeconds(2).toNanos();
 
-// ... xử lý một bước nội bộ ...
+// ... execute an internal step ...
 
 if (System.nanoTime() - started >= timeoutNanos) {
     throw new ProcessingTimeoutException();
 }
 ```
 
-Không lưu `nanoTime()` làm `expires_at`, không gửi nó sang JVM khác để so sánh và không dùng nó như giờ UTC. Giá trị thời lượng phải có giới hạn hợp lý và được kiểm tra trước khi chuyển đổi đơn vị.
+Do not store `nanoTime()` as `expires_at`, do not send it to another JVM for comparison, and do not treat it as UTC time. Durations must have sensible bounds and be checked before unit conversion.
 
-Hai loại phép đo phục vụ hai yêu cầu khác nhau:
+The two types of measurement serve two different requirements:
 
-| Câu hỏi | Nguồn dữ liệu phù hợp |
+| Question | Appropriate data source |
 |---|---|
-| Bước xử lý cục bộ đã chạy quá hai giây chưa? | Chênh lệch từ nguồn đo thời lượng cục bộ |
-| Reservation còn hạn tại mốc quyết định không? | Deadline tuyệt đối và nguồn giờ có thẩm quyền của nghiệp vụ |
-| Request đã được tiếp nhận bền vững trước deadline chưa? | Bản ghi tiếp nhận đáng tin cậy cùng chính sách về mốc đó |
-| Tác vụ bên ngoài đã dừng chưa? | Bằng chứng trạng thái runtime, không chỉ một timeout đã trôi qua |
+| Has a local processing step run longer than two seconds? | Elapsed difference from a local duration source |
+| Is the reservation still valid at the decision point? | Absolute deadline and the business's authoritative time source |
+| Was the request durably accepted before the deadline? | Reliable admission record and the policy for that instant |
+| Has an external task stopped? | Runtime state evidence, not merely an elapsed timeout |
 
-Nếu chuyển một deadline tuyệt đối thành thời lượng chờ cục bộ để tối ưu lập lịch, vẫn phải giữ deadline gốc và kiểm tra theo hợp đồng lúc hành động. Phép chuyển đổi không được biến một quyền đã hết hạn hoặc bị thu hồi thành quyền vẫn còn dùng được.
+If converting an absolute deadline into a local wait duration to optimize scheduling, still retain the original deadline and check per contract when acting. The conversion must not turn an expired or revoked entitlement into one that can still be used.
 
-Không giả định mọi môi trường xử lý việc tạm dừng máy hoặc JVM giống nhau. Những tình huống suspend, khôi phục máy ảo và mất nguồn giờ cần được đưa vào giả định vận hành cùng các kiểm thử liên quan của hệ thống thực tế.
+Do not assume all environments handle machine or JVM pauses identically. Host suspend, VM restoration, and time-source loss scenarios must be included in operational assumptions and relevant real-system tests.
 
-## 10. Retry, hàng đợi và state machine ở gần thời hạn
+## 10. Retries, queues, and state machines near the deadline
 
-### Timestamp hợp lệ không ngăn replay
+### A valid timestamp does not prevent replay
 
-Một thông điệp có timestamp nằm trong cửa sổ cho phép có thể bị gửi lại nhiều lần ngay trong cửa sổ đó. Cần thêm định danh thao tác, nonce dùng một lần, ràng buộc duy nhất hoặc cơ chế idempotency phù hợp.
+A message with a timestamp inside the allowed window can be sent multiple times within that same window. You also need an operation identifier, single-use nonce, uniqueness constraint, or appropriate idempotency mechanism.
 
-Với idempotency, cần phân biệt:
+With idempotency, distinguish:
 
-- Nếu ý định đã commit thành công, retry có thể lấy lại kết quả theo chính sách truy cập hiện tại mà không thực hiện hiệu ứng mới.
-- Nếu ý định chưa được chấp nhận hoặc chưa được thực hiện, việc xử lý sau hạn phụ thuộc hợp đồng tiếp nhận, không tự được miễn kiểm tra thời gian.
-- Một idempotency key mới không làm reservation hết hạn trở lại hợp lệ.
-- Cùng key nhưng khác đối tượng hoặc khác nội dung phải bị xử lý như xung đột ý định.
+- If the intent has already committed successfully, a retry may retrieve the result per current access policy without performing new side effects.
+- If the intent was not yet accepted or executed, processing after the deadline depends on the ingestion contract and is not automatically exempt from time checks.
+- A new idempotency key does not make an expired reservation valid again.
+- Same key with a different object or different contents must be handled as an intent conflict.
 
-Không gia hạn `expires_at` mỗi lần nhận retry. Nếu cần gia hạn thật, đó phải là hành động riêng có quyền, điều kiện, giới hạn số lần và dấu vết kiểm toán.
+Do not extend `expires_at` every time a retry arrives. If a genuine extension is needed, it must be a separate action with authorization, conditions, count limits, and an audit trail.
 
-### Hàng đợi có hai hợp đồng thường gặp
+### Queues have two common contracts
 
-**Xử lý theo thời điểm thực thi:** worker lấy trạng thái hiện hành, quyền cần thiết và nguồn giờ có thẩm quyền rồi kiểm tra trước khi ra quyết định. Thông điệp nằm trong hàng đợi lâu có thể bị từ chối khi xử lý.
+**Execution-time processing:** the worker fetches current state, required permissions, and the authoritative time source, then checks before deciding. Messages sitting in the queue for a long time may be rejected when processed.
 
-**Xử lý theo thời điểm tiếp nhận:** server ghi bền vững một quyết định tiếp nhận trước hạn, gắn đúng actor, nội dung và operation ID. Worker được phép hoàn tất sau đó trong phạm vi cam kết đã được chấp nhận.
+**Admission-time processing:** the server durably records an admission decision before the deadline, bound to the right actor, contents, and operation ID. The worker is allowed to finish afterward within the accepted commitment scope.
 
-Hợp đồng thứ hai còn cần xác định điều gì xảy ra nếu người dùng hủy, quyền bị thu hồi hoặc tài nguyên thay đổi sau khi tiếp nhận. Không phải mọi guard đều có thể “đóng băng” tại thời điểm tiếp nhận. Những quyền nào được cam kết và những điều kiện nào phải kiểm tra lại cần được quy định rõ.
+The second contract must also define what happens if the user cancels, permissions are revoked, or the resource changes after admission. Not every guard can be “frozen” at admission time. Which entitlements are committed and which conditions must be re-checked need explicit specification.
 
-Không dùng `submittedAt` do client gửi hoặc timestamp của message broker một cách mặc định để chứng minh ứng dụng đã chấp nhận nghiệp vụ trước hạn.
+Do not use client-sent `submittedAt` or a message broker timestamp by default to prove the application accepted the business operation before the deadline.
 
-### Job hết hạn chỉ là bộ xử lý chuyển trạng thái
+### Expiration jobs are only state-transition processors
 
-Một reservation có thể vẫn mang trạng thái `RESERVED` sau `expires_at` vì job dọn chưa chạy. Endpoint xác nhận phải tự kiểm tra thời hạn; trạng thái chưa được dọn không chứng minh quyền vẫn hợp lệ.
+A reservation may still carry the `RESERVED` state after `expires_at` because the cleanup job has not run yet. The confirmation endpoint must check the deadline itself; an uncleaned state does not prove the entitlement is still valid.
 
-Ngược lại, khi reservation đã chuyển sang `EXPIRED`, một lần đồng hồ chạy lùi không được làm nó tự hồi sinh. Luôn kiểm tra cả trạng thái và thời hạn.
+Conversely, once a reservation has transitioned to `EXPIRED`, a backward clock jump must not revive it automatically. Always check both state and deadline.
 
-Khi job hết hạn cạnh tranh với xác nhận, chúng phải dùng cùng định nghĩa ranh giới và cơ chế bảo vệ chuyển trạng thái. Chỉ một kết quả được commit theo policy; không vừa xác nhận sử dụng vừa trả tài nguyên về pool.
+When an expiration job races against confirmation, they must use the same boundary definition and state-transition protection mechanism. Only one outcome commits per policy; never both confirm usage and return capacity to the pool.
 
-### Lease hết hạn không chứng minh bên sử dụng đã ngừng
+### An expired lease does not prove the holder has stopped
 
-Với tài nguyên phân tán, tiến trình cũ có thể tiếp tục hoạt động sau khi hệ thống coi lease đã hết hạn. Dung sai đồng hồ càng không phải bằng chứng rằng có thể cấp lại an toàn.
+With distributed resources, an old process may keep operating after the system considers its lease expired. Clock skew tolerance is even less proof that safe reassignment is possible.
 
-Nếu cần chống bên sử dụng cũ, phải có cơ chế như thu hồi quyền truy cập có hiệu lực hoặc fencing/generation được thành phần thực sự kiểm soát tài nguyên kiểm tra. Việc tăng hoặc giảm dung sai chỉ thay đổi đánh giá thời gian, không tự ngăn một tiến trình cũ ghi tiếp vào tài nguyên.
+If you must guard against stale holders, you need mechanisms such as effective access revocation or fencing/generation tokens checked by the component actually controlling the resource. Increasing or decreasing tolerance only alters time evaluation; it does not prevent an old process from continuing to write to the resource.
 
-## 11. Đồng hồ bất thường, quan sát và chính sách khi mất độ tin cậy
+## 11. Clock anomalies, observability, and loss-of-trust policies
 
-Nguồn giờ có thể bị điều chỉnh tiến, điều chỉnh lùi hoặc mất thông tin đồng bộ. Một số đo offset tốt ở thời điểm khởi động không đủ bảo đảm cho toàn bộ vòng đời service.
+Time sources may step forward, step backward, or lose synchronization information. A good offset reading at startup does not guarantee the entire service lifecycle.
 
-Các tín hiệu nên theo dõi gồm:
+Signals to monitor include:
 
-- Ước lượng độ lệch, sai số của phép đo và thời điểm đồng bộ gần nhất.
-- Trạng thái nguồn tham chiếu và các sự kiện thay đổi đồng hồ đáng kể.
-- Chênh lệch giữa các nguồn tham gia cùng một quyết định.
-- Số quyết định được chấp nhận chỉ nhờ dung sai, tách phía bắt đầu và kết thúc.
-- Tỷ lệ từ chối gần ranh giới, độ trễ hàng đợi và retry để phân biệt nguyên nhân.
-- Phiên bản chính sách, giá trị dung sai và thay đổi cấu hình đang áp dụng trên từng nhóm instance.
+- Estimated offset, measurement error margin, and time of last synchronization.
+- Reference-source status and significant clock-step events.
+- Divergence between sources participating in the same decision.
+- Count of decisions accepted only thanks to tolerance, split by start and end sides.
+- Near-boundary rejection rates, queue latency, and retries to separate root causes.
+- Policy versions, tolerance values, and configuration changes active on each instance group.
 
-Không suy ra offset đáng tin cậy bằng cách lấy `serverTime - clientTime` của request bất kỳ. Client có thể khai sai và thời gian mạng hai chiều không nhất thiết đối xứng. Số liệu đó chỉ nên là một tín hiệu phụ trong phạm vi đã xác định.
+Do not infer a reliable offset by taking `serverTime - clientTime` from arbitrary requests. Clients can misreport and round-trip network times are not necessarily symmetric. Such data should only be a secondary signal within a defined scope.
 
-### Khi biết một khoảng bất định của thời gian
+### When a time uncertainty interval is known
 
-Nếu hệ thống thực sự có cơ sở bảo đảm thời gian tham chiếu nằm trong khoảng:
+If the system genuinely has a basis guaranteeing reference time lies within:
 
 ```text
 [clock_reading - uncertainty, clock_reading + uncertainty]
 ```
 
-và yêu cầu an toàn là không hành động sớm hơn `S` hay tại/sau `E`, điều kiện bảo thủ có thể là:
+and the safety requirement is never to act earlier than `S` or at/after `E`, the conservative conditions can be:
 
 ```text
 clock_reading - uncertainty >= S
 clock_reading + uncertainty < E
 ```
 
-Cách này thu hẹp vùng chấp nhận để tránh vùng chưa chắc chắn. Nó phục vụ mục tiêu khác với leeway vốn nới vùng chấp nhận nhằm giảm từ chối sai. Cả hai đều cần một mô hình và nguồn dữ liệu có độ tin cậy phù hợp; gán một số nhỏ cho `uncertainty` không tạo ra bảo đảm thực tế.
+This narrows the acceptance region to avoid the uncertain zone. It serves the opposite goal of leeway, which widens the acceptance region to reduce false rejections. Both require an appropriate model and reliable data sources; assigning a small number to `uncertainty` does not create real guarantees.
 
-Nếu hợp đồng nghiệp vụ quy định sử dụng số đọc của một nguồn cụ thể thay vì thời gian tham chiếu lý tưởng, phải nói rõ điều đó. Hệ thống không nên hứa hẹn độ chính xác tuyệt đối mà hạ tầng chưa chứng minh được.
+If the business contract specifies using a specific source's reading rather than ideal reference time, state that explicitly. The system should not promise absolute precision that infrastructure has not proven.
 
-### Hành vi khi mất độ tin cậy phải được định nghĩa trước
+### Behavior on loss of trust must be predefined
 
-| Tình trạng | Cách xử lý cần cân nhắc theo chính sách |
+| Condition | Handling to consider per policy |
 |---|---|
-| Sai lệch trong giới hạn được chấp nhận, số đo còn mới | Dùng nguồn giờ và dung sai đã cấu hình |
-| Độ lệch vượt giới hạn hoặc không còn biết cận sai số | Chặn hoặc chuyển tuyến các quyết định phụ thuộc deadline quan trọng |
-| Nguồn giờ của một instance bất thường | Loại instance khỏi luồng quyết định liên quan và điều tra |
-| Hàng đợi chậm nhưng nguồn giờ vẫn tốt | Áp dụng hợp đồng tiếp nhận/thực thi; không tăng dung sai đồng hồ để che độ trễ |
-| Nhiều phiên bản dung sai cùng hoạt động | Kiểm soát triển khai, xác định policy của quyết định và tránh cho client chọn node có cửa sổ rộng hơn |
+| Skew within accepted bounds, measurement fresh | Use configured time source and tolerance |
+| Skew exceeds limit or error bound unknown | Block or reroute decisions depending on critical deadlines |
+| One instance's time source is anomalous | Remove instance from relevant decision paths and investigate |
+| Queue slow while time source remains healthy | Apply the admission/execution contract; do not increase clock tolerance to mask latency |
+| Multiple tolerance versions active simultaneously | Control rollouts, identify decision policy, and prevent clients from picking wider-window nodes |
 
-Mức độ dừng hoặc tiếp tục cần phù hợp tác động nghiệp vụ. Đối với thao tác chỉ đọc có thể có hành vi khác thao tác xác nhận giá hoặc cấp phát tài nguyên. Không tự chuyển deadline sang dùng giờ client khi nguồn giờ server gặp lỗi.
+The degree of halting or continuing must fit the business impact. Read-only operations may behave differently from price-confirmation or resource-allocation operations. Never fall back to client time for deadlines when server time sources fail.
 
-### Dữ liệu audit cho quyết định thời gian
+### Audit data for time-based decisions
 
-Ghi nhận operation ID, đối tượng và tenant, trạng thái/phiên bản liên quan, nguồn giờ, `decision_at`, deadline gốc, dung sai từng phía, phiên bản policy và mã quyết định. Nếu áp dụng gia hạn nghiệp vụ, ghi riêng lý do và thời hạn gia hạn.
+Record operation ID, object and tenant, relevant state/version, time source, `decision_at`, original deadline, per-side tolerances, policy version, and decision code. If a business grace period applies, separately record the reason and grace expiration.
 
-Giữ dữ liệu đủ giải thích việc chấp nhận gần ranh giới mà không ghi token hoặc thông tin xác thực bí mật. Timestamp trong audit hỗ trợ truy nguyên; tự nó không chứng minh đồng hồ đã đúng ở thời điểm đó.
+Retain enough data to explain near-boundary acceptances without logging tokens or secret credentials. Audit timestamps aid traceability; by themselves they do not prove the clock was accurate at that moment.
 
-## 12. Kiểm thử các ranh giới và tình huống lạm dụng
+## 12. Testing boundaries and abuse scenarios
 
-Kiểm thử bằng thời gian điều khiển được, không chờ bằng `sleep` để cố rơi vào một mili giây cụ thể. Tách kiểm thử công thức cửa sổ khỏi kiểm thử transaction, quyền, state machine và phục hồi.
+Test with controllable time rather than sleeping to try to land on a specific millisecond. Separate window-formula tests from transaction, authorization, state-machine, and recovery tests.
 
-### Bảng ranh giới cho cửa sổ nửa mở
+### Boundary table for the half-open window
 
-Gọi `lower = S - L_early`, `upper = E + L_late`. Chọn `tick` là độ phân giải kiểm thử phù hợp với dữ liệu được lưu.
+Let `lower = S - L_early`, `upper = E + L_late`. Choose `tick` as a test resolution matching the stored data.
 
-| Thời điểm kiểm tra | Kết quả |
+| Test timestamp | Result |
 |---|---|
-| `lower - tick` | Từ chối |
-| `lower` | Chấp nhận |
-| Một điểm nằm giữa hai cận | Chấp nhận |
-| `upper - tick` | Chấp nhận nếu điểm đó vẫn nằm trong cửa sổ |
-| `upper` | Từ chối |
-| `upper + tick` | Từ chối |
+| `lower - tick` | Rejected |
+| `lower` | Accepted |
+| A point between the two bounds | Accepted |
+| `upper - tick` | Accepted if that point still lies inside the window |
+| `upper` | Rejected |
+| `upper + tick` | Rejected |
 
-Kiểm thử riêng trường hợp hai dung sai bằng không, chỉ nới một phía và cửa sổ ngắn hơn các khoảng bất định cần xét. Với Java có thể dùng `Clock.fixed` cho từng mốc hoặc một clock kiểm thử được điều khiển; việc thay đồng hồ của test không được làm thay đổi cấu hình thời gian của máy dùng chung.
+Separately test zero tolerances on both sides, single-sided relaxation, and windows shorter than the uncertainty intervals under consideration. In Java you can use `Clock.fixed` per timestamp or a controllable test clock; changing a test clock must not alter the time configuration of a shared host.
 
-### Ma trận lỗi logic và cạnh tranh
+### Logic-flaw and contention matrix
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Outcome to prove |
 |---|---|
-| Client gửi thời gian chậm hơn để giữ reservation còn hạn | Không ảnh hưởng nguồn giờ quyết định của server |
-| Client gửi dung sai lớn, số âm hoặc khác đơn vị | Không được dùng làm policy; dữ liệu sai bị từ chối theo hợp đồng |
-| Token còn được chấp nhận nhờ dung sai nhưng báo giá đã hết hạn | Không thực hiện giao dịch theo giá cũ ngoài chính sách |
-| Thay đổi tenant hoặc allocation trong request có thời gian hợp lệ | Vẫn kiểm tra quyền theo đối tượng |
-| Thiếu phê duyệt hoặc phê duyệt bị thu hồi trong cửa sổ thời gian | Không được bỏ qua guard nghiệp vụ |
-| Request kiểm tra trước hạn nhưng chờ khóa đến sau hạn | Quyết định dùng mốc đúng theo hợp đồng, không dùng kết quả cũ |
-| Transaction bắt đầu trước hạn nhưng lấy khóa sau hạn | Không nhầm giờ bắt đầu transaction với giờ quyết định mới |
-| Job hết hạn chưa chạy | Endpoint vẫn chặn xác nhận quá hạn |
-| Job hết hạn và xác nhận chạy đồng thời | Chỉ một chuyển trạng thái hợp lệ được commit; sức chứa không bị sử dụng trùng |
-| Đồng hồ nhảy lùi sau khi trạng thái đã `EXPIRED` | Reservation không hồi sinh |
-| Đồng hồ mất đồng bộ ngoài cận chấp nhận | Thực hiện đúng chính sách nguồn giờ không đáng tin, không tự mở rộng cửa sổ |
-| Retry một ý định đã thành công sau deadline | Không tạo hiệu ứng mới; trả kết quả chỉ khi quyền truy cập hiện tại cho phép |
-| Ý định chưa được chấp nhận được gửi lại sau deadline | Không được miễn kiểm tra chỉ vì dùng lại key |
-| Cùng thông điệp hợp lệ được gửi nhiều lần trong cửa sổ | Cơ chế chống replay/idempotency ngăn lặp hiệu ứng |
-| Gateway rồi worker lần lượt xử lý cùng deadline | Không tự cộng dung sai vào deadline qua từng tầng |
-| Một instance có cấu hình dung sai lớn hơn | Phát hiện sai cấu hình; không để routing trở thành cách chọn chính sách yếu hơn |
-| Timestamp cực lớn, sai đơn vị hoặc phép cộng bị tràn | Không biến lỗi thành kết quả cho phép |
-| Hai chuỗi có offset múi giờ khác nhau biểu diễn cùng instant | Cho cùng kết quả sau chuẩn hóa |
-| Worker xử lý chậm theo hợp đồng tiếp nhận trước hạn | Chỉ thực hiện quyền đã được tiếp nhận bền vững, vẫn tôn trọng các guard phải kiểm tra lại |
-| Lease hết hạn nhưng tiến trình cũ còn hoạt động | Không coi kiểm tra thời gian là bằng chứng đủ để cấp lại tài nguyên |
+| Client sends a slower time to keep the reservation valid | Does not affect server decision time source |
+| Client sends large tolerance, negative numbers, or wrong units | Not used as policy; invalid input rejected per contract |
+| Token still accepted due to tolerance while quote has expired | Transaction not executed at stale price outside policy |
+| Changing tenant or allocation in a request with valid time | Still enforces object-level authorization |
+| Missing approval or approval revoked inside the time window | Business guards must not be bypassed |
+| Request checks before deadline then waits for lock until after | Decision uses contract-mandated timestamp, not stale result |
+| Transaction starts before deadline but acquires lock after | Does not confuse transaction start time with fresh decision time |
+| Expiration job has not run yet | Endpoint still blocks overdue confirmations |
+| Expiration job and confirmation run concurrently | Only one valid transition commits; capacity is not double-spent |
+| Clock jumps backward after state is already `EXPIRED` | Reservation does not revive |
+| Clock desynchronizes beyond accepted bounds | Executes untrusted-clock policy properly, does not silently widen window |
+| Retrying an already succeeded intent after deadline | Creates no new side effects; returns result only if current access allows |
+| Previously unaccepted intent resent after deadline | Not exempted from time checks merely by reusing a key |
+| Same valid message sent multiple times inside window | Anti-replay/idempotency controls prevent repeated side effects |
+| Gateway then worker sequentially process the same deadline | Does not cumulatively add tolerance across layers |
+| One instance has a larger tolerance config | Misconfiguration detected; routing cannot become a way to pick a weaker policy |
+| Huge timestamp, wrong unit, or overflowing addition | Error does not turn into an allow decision |
+| Two strings with different timezone offsets representing the same instant | Yield the same result after normalization |
+| Worker processes slowly under pre-deadline admission contract | Executes only durably admitted entitlements while still respecting re-checked guards |
+| Lease expired while old process remains active | Time check alone is not treated as proof to reassign resources safely |
 
-### Kiểm thử mô hình hai đồng hồ
+### Testing the two-clock model
 
-Tạo clock phát hành và clock kiểm tra với offset độc lập. Kiểm tra ít nhất các tổ hợp: cả hai đúng tham chiếu, bên phát hành nhanh/bên kiểm tra chậm, bên phát hành chậm/bên kiểm tra nhanh và cả hai cùng lệch một phía.
+Create an issuer clock and a validator clock with independent offsets. Test at least the combinations: both accurate to reference, issuer fast / validator slow, issuer slow / validator fast, and both skewed in the same direction.
 
-Đo kết quả theo mốc tham chiếu của test, không chỉ theo số đọc một máy. Với ví dụ TTL ba mươi giây, `L_late = 2 giây`, issuer nhanh một giây và validator chậm một giây, phải thấy cận chấp nhận muộn tương ứng mô hình gần ba mươi bốn giây, với cận trên loại trừ như đã định nghĩa.
+Measure results against the test's reference timeline, not solely one machine's reading. With the example of a thirty-second TTL, `L_late = 2 seconds`, issuer fast by one second, and validator slow by one second, you should observe the late-acceptance upper bound matching the model near thirty-four seconds, with an exclusive upper bound as defined.
 
-Kiểm thử này chứng minh công thức và triển khai dưới các giả định đã tạo. Nó không chứng minh đồng hồ sản xuất luôn có offset trong cùng giới hạn; điều đó còn phụ thuộc giám sát và chính sách vận hành.
+This testing proves the formula and implementation under the constructed assumptions. It does not prove production clocks always stay within those same offset bounds; that also depends on monitoring and operational policy.
 
-## 13. Câu hỏi tự kiểm tra thiết kế
+## 13. Design self-check questions
 
-Trước khi áp dụng clock skew tolerance, nhóm phát triển cần trả lời được:
+Before applying clock skew tolerance, the development team should be able to answer:
 
-1. Mốc bắt đầu và kết thúc đến từ đâu; nguồn nào có thẩm quyền và deadline có bị client tác động không?
-2. Khoảng hợp lệ đóng hay mở ở từng phía; phép làm tròn và đơn vị có thống nhất không?
-3. Vì sao cần dung sai phía bắt đầu, phía kết thúc hoặc cả hai, và quyền lợi nào được nới?
-4. Cận sai lệch giữa các nguồn được biết bằng cách nào; khi mất độ tin cậy thì thao tác nào bị chặn?
-5. Hạn token, hạn phê duyệt, hạn báo giá và hạn reservation có chính sách độc lập không?
-6. Quyết định dựa vào lúc tiếp nhận bền vững, lúc xử lý trên trạng thái hiện hành hay lúc hoàn tất hành động?
-7. Phép kiểm tra có diễn ra sau các bước chờ quan trọng và gắn với chuyển trạng thái nguyên tử không?
-8. Retry, message giao lặp, job hết hạn chạy chậm và đồng hồ chạy lùi có thể làm quyền cũ sống lại không?
-9. Dung sai có bị cộng dồn qua gateway, service, worker hoặc quá trình tái cấp quyền không?
-10. Kiểm thử và audit có đủ để giải thích một quyết định sát ranh giới mà không dựa vào giờ do client khai báo không?
+1. Where do start and end timestamps come from; which source is authoritative, and can clients influence deadlines?
+2. Is the valid interval closed or open on each side; are rounding and units consistent?
+3. Why is start-side, end-side, or two-sided tolerance needed, and which entitlements are relaxed?
+4. How are skew bounds between sources known; when trust is lost, which operations are blocked?
+5. Do token expiration, approval expiration, quote expiration, and reservation expiration have independent policies?
+6. Does the decision rely on durable admission time, execution time on current state, or action completion time?
+7. Does the check occur after significant blocking steps and bind to an atomic state transition?
+8. Can retries, duplicate message delivery, lagging expiration jobs, and backward clock steps revive old entitlements?
+9. Is tolerance compounded across gateways, services, workers, or credential re-issuance?
+10. Are tests and audits sufficient to explain a near-boundary decision without relying on client-reported time?
 
-Clock skew tolerance được kiểm soát khi khoảng chấp nhận được định nghĩa rõ, nguồn giờ có giả định tin cậy cụ thể, phần mở rộng quyền lợi nằm trong ngân sách cho phép và mọi quyết định vẫn tuân thủ quyền theo đối tượng, state machine, transaction cùng cơ chế chống xử lý lặp.
+Clock skew tolerance is under control when the acceptance interval is explicitly defined, time sources have concrete trust assumptions, entitlement expansion stays within the allowed budget, and every decision still obeys object authorization, the state machine, transactions, and duplicate-processing controls.

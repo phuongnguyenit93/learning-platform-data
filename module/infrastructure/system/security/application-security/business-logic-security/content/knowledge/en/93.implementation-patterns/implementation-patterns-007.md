@@ -1,74 +1,74 @@
-# Explicit rule composition — Ghép quy tắc nghiệp vụ tường minh
+# Explicit Rule Composition — Composing Business Rules Explicitly
 
-Bài học thuộc chương **Implementation Patterns** của module bảo mật logic nghiệp vụ (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`). Nội dung tập trung vào cách ghép các quy tắc thành một quyết định có cấu trúc rõ ràng để chống bỏ qua phê duyệt, thao tác sai quyền, sửa dữ liệu quan trọng và gửi lệnh trùng.
+This lesson belongs to the **Implementation Patterns** chapter of the business logic security module (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`). It focuses on how to compose rules into a clearly structured decision to prevent approval bypasses, unauthorized actions, tampering with critical data, and duplicate commands.
 
-Từng rule có thể đúng khi đứng riêng nhưng policy tổng vẫn sai. Ví dụ, hệ thống đã có kiểm tra tenant và trạng thái, rồi bổ sung ngoại lệ supervisor bằng một nhánh `OR` ở ngoài cùng. Ngoại lệ đó có thể vô tình miễn cả tenant, trạng thái và quy tắc người tạo không tự duyệt.
+Individual rules can each be valid on their own while the overall policy remains insecure. For example, a system already enforces tenant and state checks, then adds a supervisor exception via an outer `OR` branch. That exception can accidentally waive tenant isolation, state checks, and the rule forbidding creators from approving their own requests.
 
-**Explicit rule composition** là cách định nghĩa tường minh các rule tham gia, toán tử kết hợp, phạm vi của ngoại lệ, cách xử lý kết quả chưa xác định và vị trí cưỡng chế quyết định. Nó không đòi hỏi một thư viện hay rule engine cụ thể. Có thể bắt đầu bằng các hàm Java có tên và một cấu trúc ghép đủ nhỏ để review được.
+**Explicit rule composition** is the practice of explicitly defining participating rules, combining operators, exception boundaries, handling of indeterminate outcomes, and decision enforcement points. It does not require a specific library or rule engine. You can start with named Java functions and a composition structure small enough to review clearly.
 
-Mục tiêu của bài là thiết kế **policy tổng**, không chỉ trừu tượng hóa một điều kiện thành predicate. Ví dụ dùng Java 21; transaction và repository ở phần use case là hợp đồng minh họa cần hiện thực trong ứng dụng.
+The goal of this lesson is designing the **overall policy**, not merely abstracting a single condition into a predicate. Examples use Java 21; transactions and repositories in the use-case section are illustrative contracts to implement in the application.
 
-Sau bài học, bạn cần có thể:
+After this lesson, you should be able to:
 
-- Viết policy thành cây có nhóm bắt buộc và nhóm lựa chọn rõ ràng.
-- Phân biệt điều kiện đạt, không đạt và chưa có đủ dữ kiện để kết luận.
-- Giới hạn ngoại lệ vào đúng rule được thay thế.
-- Giữ việc đánh giá thuần, tách khỏi mutation và tác động ngoài.
-- Bảo vệ quyết định trước cạnh tranh dữ liệu, retry và đường gọi nội bộ.
-- Kiểm thử cả cấu trúc ghép rule lẫn kết quả bền vững của use case.
+- Express a policy as a tree with explicit mandatory groups and alternative groups.
+- Distinguish passing, failing, and indeterminate conditions lacking sufficient facts.
+- Confine exceptions strictly to the exact rule they replace.
+- Keep evaluation pure, separated from mutations and external side effects.
+- Protect decisions against data races, retries, and internal call paths.
+- Test both rule composition structure and durable use-case outcomes.
 
-## 1. Quy tắc riêng lẻ chưa đủ tạo thành một policy an toàn
+## 1. Individual Rules Alone Do Not Make a Safe Policy
 
-Giả sử một hệ thống duyệt yêu cầu hoàn tiền. Checker thông thường được xử lý request trong chi nhánh được phân công. Supervisor được xử lý mọi chi nhánh trong tenant của mình. Cả hai vẫn cần có quyền duyệt, không được là maker, không vượt hạn mức và chỉ duyệt nội dung đang chờ.
+Suppose a refund approval system allows regular checkers to handle requests in their assigned branch. Supervisors may handle any branch within their own tenant. Both still require approval permission, must not be the maker, must stay within limits, and may only approve pending content.
 
-Một biểu thức dễ viết nhưng sai:
-
-~~~text
-(đúng tenant AND được phân công AND đang chờ duyệt) OR là supervisor
-~~~
-
-Biểu thức này cho supervisor đi thẳng tới kết quả cho phép. Chỉ thêm rule `đúng tenant` vào danh sách code chưa chứng minh rule đó bắt buộc trên mọi đường cho phép.
-
-Một cấu trúc phù hợp hơn:
+An easy-to-write but flawed expression:
 
 ~~~text
-đúng tenant
-AND membership đang hoạt động
-AND có quyền refund.approve
-AND checker khác maker
-AND kiểm tra rủi ro không chặn
-AND (được phân công chi nhánh OR supervisor trong scope)
-AND số tiền nằm trong thẩm quyền
-AND request đang chờ duyệt
-AND version và nội dung khớp lần xem xét
-AND còn thời hạn duyệt
+(same tenant AND assigned AND pending approval) OR is supervisor
 ~~~
 
-Ngoại lệ supervisor chỉ thay thế điều kiện phân công chi nhánh. Nó không thay thế các điều kiện còn lại.
+This expression lets a supervisor jump straight to an allow outcome. Merely seeing a `same tenant` rule somewhere in the codebase does not prove that rule is mandatory on every permissive path.
 
-OWASP khuyến nghị mặc định từ chối khi chưa có quyền cho phép rõ ràng và kiểm tra quyền trên từng request. Cách ghép policy phải giữ được hai tính chất đó cả khi bổ sung đường vào hoặc nhánh ngoại lệ. [OWASP: Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#deny-by-default).
+A sounder structure:
 
-### 1.1. Hợp đồng của một lần đánh giá
+~~~text
+same tenant
+AND active membership
+AND has refund.approve permission
+AND checker differs from maker
+AND risk check does not block
+AND (assigned to branch OR supervisor within scope)
+AND amount within authority limit
+AND request is pending approval
+AND version and content match reviewed snapshot
+AND within approval deadline
+~~~
 
-Trước khi viết composer, cần mô tả được:
+The supervisor exception replaces only the branch-assignment condition. It does not replace any of the remaining conditions.
 
-| Thành phần | Câu hỏi cần trả lời |
+OWASP recommends denying by default whenever explicit permission is absent and checking authorization on every request. Policy composition must preserve both properties even as new entry points or exception branches are added. [OWASP: Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#deny-by-default).
+
+### 1.1. Contract of an Evaluation
+
+Before writing a composer, specify:
+
+| Component | Question to Answer |
 |---|---|
-| Subject | Actor nào được xác minh, đang hành động trong tenant nào? |
-| Action | Đang duyệt, sửa, hủy hay thực thi hoàn tiền? |
-| Resource | Request nào, revision nào và dữ liệu trọng yếu nào? |
-| Context | Thời điểm, membership, scope và policy version nào? |
-| Combination | Rule nào bắt buộc, nhánh nào là lựa chọn, điều gì phủ quyết? |
-| Enforcement | Kết quả được dùng ở đâu trước mutation, với cơ chế đồng thời nào? |
-| Failure | Thiếu rule, lỗi facts, kết quả unknown hoặc cấu hình rỗng dẫn đến đâu? |
+| Subject | Which verified actor is acting, and in which tenant? |
+| Action | Are we approving, editing, cancelling, or executing a refund? |
+| Resource | Which request, which revision, and which critical fields? |
+| Context | Which timestamp, membership, scope, and policy version? |
+| Combination | Which rules are mandatory, which branches are alternatives, what vetoes? |
+| Enforcement | Where is the outcome enforced before mutation, and under what concurrency mechanism? |
+| Failure | What happens on missing rules, fact errors, unknown outcomes, or empty configs? |
 
-Không dùng chung một policy mơ hồ tên `canProcess` cho mọi action. Người được đọc hoặc hủy request không mặc nhiên được duyệt hay đánh dấu chuyển tiền thành công.
+Never share one vague policy named `canProcess` across all actions. Someone allowed to read or cancel a request is not implicitly allowed to approve it or mark a payout succeeded.
 
-## 2. Viết cây quyết định và bất biến trước khi viết vòng lặp
+## 2. Write the Decision Tree and Invariants Before Writing Loops
 
-### 2.1. Tách các nhóm có ý nghĩa
+### 2.1. Separating Meaningful Groups
 
-Một cây minh họa cho action `refund.approve`:
+An illustrative tree for action `refund.approve`:
 
 ~~~text
 refund.approve.v1 : ALL
@@ -89,40 +89,40 @@ refund.approve.v1 : ALL
     └── beforeApprovalDeadline
 ~~~
 
-`ALL` nghĩa là mọi điều kiện con phải đạt. `ANY` nghĩa là ít nhất một nhánh con đủ để đạt nhóm đó. Những quy tắc phủ quyết như "request bị chặn rủi ro" phải nằm trong nhóm bắt buộc, không nằm như một lựa chọn có thể bị nhánh allow khác bỏ qua.
+`ALL` means every child condition must pass. `ANY` means at least one child branch suffices for that group. Vetoing rules such as "request is risk-blocked" must sit inside a mandatory group rather than acting as an alternative that another allow branch can override.
 
-Cây này cũng giúp xác định rule nào cần facts nào. Rule hạn mức cần tiền/currency phía server và grant của actor; rule checker độc lập cần person identity đáng tin; rule version cần dữ liệu server và version client đã xem.
+This tree also clarifies which facts each rule requires. The limit rule needs server-side amount/currency and actor grants; the independent-checker rule needs trustworthy person identity; version rules need server data and client-viewed versions.
 
-### 2.2. Những điều nên trở thành bất biến có thể kiểm thử
+### 2.2. Statements That Should Become Testable Invariants
 
 ~~~text
-Nếu tenant không khớp thì không có đường nào cho phép duyệt.
-Nếu checker là maker thì supervisor cũng không tự duyệt được.
-Nếu rủi ro bắt buộc chưa được xác định thì không tạo approval.
-Nếu content version thay đổi thì quyết định cũ không dùng cho nội dung mới.
-Nếu policy không tồn tại hoặc cấu hình không hợp lệ thì không tạo tác động.
-Chỉ một quyết định đạt toàn bộ policy mới đi tới transition được bảo vệ.
+If tenant does not match, no path permits approval.
+If checker is the maker, even a supervisor cannot self-approve.
+If mandatory risk status is unknown, no approval is created.
+If content version changed, an older decision cannot apply to the new content.
+If policy is missing or config is invalid, no effect is created.
+Only a decision passing the entire policy proceeds to the protected transition.
 ~~~
 
-Một bất biến không chỉ là dòng trong tài liệu. Nó phải được giữ bởi cây policy, đường gọi use case và cơ chế ghi dữ liệu tương ứng.
+An invariant is not just a sentence in documentation. It must be upheld by the policy tree, the use-case call path, and the persistence write mechanism.
 
-### 2.3. Tránh phụ thuộc vào thứ tự tình cờ
+### 2.3. Avoid Accidental Dependence on Ordering
 
-Một vòng lặp trả về `true` khi gặp rule allow đầu tiên có thể bỏ qua rule cấm phía sau. Một vòng lặp khác chỉ trả về `false` khi gặp deny sẽ có ngữ nghĩa khác. Thứ tự đăng ký bean, thứ tự `HashMap` hoặc filter loại bỏ một rule không được âm thầm quyết định quyền.
+A loop returning `true` upon seeing the first allow rule can skip a deny rule placed later. Another loop returning `false` only on deny carries different semantics. Bean registration order, `HashMap` iteration order, or filters dropping rules must never silently determine authorization.
 
-Nếu dùng chiến lược "rule đầu tiên khớp quyết định kết quả", phải định nghĩa priority, cách khớp, fallback và cách phát hiện rule bị che. Trong ví dụ của bài, các nhóm được định nghĩa bằng ALL/ANY rõ ràng; không dùng first-match để quyết định giữa scope bắt buộc với ngoại lệ supervisor.
+If using a "first-matching rule decides" strategy, define priorities, matching criteria, fallbacks, and shadowed-rule detection. In this lesson's example, groups use explicit ALL/ANY combinators; never use first-match to decide between mandatory scope and a supervisor exception.
 
-## 3. Định nghĩa ngữ nghĩa cho PASS, FAIL và UNKNOWN
+## 3. Defining Semantics for PASS, FAIL, and UNKNOWN
 
-Một rule điều kiện trả về:
+A condition rule returns:
 
-- `PASS`: đã có dữ kiện hợp lệ chứng minh điều kiện thỏa.
-- `FAIL`: đã có dữ kiện hợp lệ chứng minh điều kiện không thỏa.
-- `UNKNOWN`: chưa thể kết luận theo hợp đồng, chẳng hạn kết quả đánh giá rủi ro cần thiết chưa sẵn sàng.
+- `PASS`: valid facts prove the condition holds.
+- `FAIL`: valid facts prove the condition does not hold.
+- `UNKNOWN`: inconclusive per contract, e.g., a required risk assessment result is not yet ready.
 
-Đây là kết quả của **điều kiện**, chưa phải quyền được tạo tác động. Chỉ `PASS` ở root của policy action hợp lệ mới cho phép use case đi tiếp. `FAIL` và `UNKNOWN` đều dừng trước mutation, dù có thể được ánh xạ thành các lỗi vận hành khác nhau.
+This is the verdict of a **condition**, not yet authorization to mutate state. Only `PASS` at the root of a valid action policy allows the use case to proceed. Both `FAIL` and `UNKNOWN` stop before mutation, even if mapped to distinct operational errors.
 
-### 3.1. Bảng ghép cho hai rule
+### 3.1. Combining Table for Two Rules
 
 | A | B | ALL(A, B) | ANY(A, B) |
 |---|---|---|---|
@@ -142,27 +142,27 @@ Một rule điều kiện trả về:
 | FAIL | PASS |
 | UNKNOWN | UNKNOWN |
 
-Trong nhóm ANY của những phương án **đủ và thay thế được cho nhau**, một nhánh PASS đủ để nhóm PASS dù nhánh khác UNKNOWN. Vì vậy, đặt kiểm tra rủi ro bắt buộc vào cùng ANY với supervisor là sai mô hình: supervisor PASS sẽ che UNKNOWN của rủi ro. Chuyển kiểm tra đó thành điều kiện ALL ở ngoài nhóm lựa chọn.
+Inside an ANY group of **sufficient and interchangeable alternatives**, one PASS branch makes the group PASS even if another branch is UNKNOWN. Consequently, putting a mandatory risk check inside ANY alongside supervisor is a modeling flaw: supervisor PASS would mask risk UNKNOWN. Move that check into ALL outside the alternative group.
 
-Fail closed không có nghĩa là bất kỳ UNKNOWN ở mọi nhánh không liên quan đều phải làm hỏng mọi quyết định. Nó đòi hỏi không tạo tác động khi chưa chứng minh đủ những điều kiện mà policy thật sự yêu cầu. Chính cấu trúc cây xác định điều gì là bắt buộc.
+Fail-closed does not mean an UNKNOWN in an unrelated alternative branch must break every decision. It requires producing no effect until every condition truly required by the policy is proven. The tree structure itself defines what is mandatory.
 
-### 3.2. Danh sách rỗng và rule không áp dụng
+### 3.2. Empty Lists and Non-Applicable Rules
 
-Trong đại số boolean, phép AND trên tập rỗng có thể được định nghĩa là true. Với composer bảo mật của bài, **ALL rỗng và ANY rỗng đều là lỗi cấu hình**. Một lỗi load rule không được biến policy thành nhóm rỗng rồi trả PASS.
+In boolean algebra, AND over an empty set is often defined as true. In this lesson's security composer, **empty ALL and empty ANY are configuration errors**. A rule-loading failure must never turn a policy into an empty group returning PASS.
 
-Không có policy cho action cũng dẫn tới từ chối trước tác động. Không mặc định `null`, rule không nhận diện hoặc rule bị bỏ qua thành PASS. Nếu cần trạng thái "không áp dụng", hãy định nghĩa riêng phạm vi và cách kết hợp; không dùng nó lẫn với FAIL hoặc UNKNOWN.
+Missing a policy for an action also denies before any effect. Never default `null`, unrecognized rules, or skipped rules to PASS. If a "not applicable" state is needed, define its scope and combining semantics separately rather than conflating it with FAIL or UNKNOWN.
 
-Trong thiết kế nhỏ, thường dễ review hơn nếu chọn đúng policy theo action trước rồi đánh giá một cây không rỗng, thay vì để từng rule tự biến mất trong lúc chạy.
+In small designs, it is usually easier to review when you select the policy by action first and evaluate a non-empty tree, rather than letting individual rules vanish dynamically at runtime.
 
-### 3.3. Lỗi lập trình khác dữ kiện chưa xác định
+### 3.3. Programming Errors Differ From Indeterminate Facts
 
-Một adapter có thể ánh xạ trạng thái nghiệp vụ "chưa có kết quả rủi ro" thành UNKNOWN. Null bất ngờ, exception do bug hoặc cấu hình không hợp lệ không nên được bắt hàng loạt rồi đổi thành PASS. Chúng phải làm use case thất bại an toàn trước mutation và được ghi nhận đúng loại lỗi.
+An adapter can map the business state "risk check pending" to UNKNOWN. Unexpected nulls, bugs, or invalid configurations must never be caught wholesale and converted into PASS. They must fail the use case safely before mutation and be recorded as the right error type.
 
-Đặc biệt, không bắt lỗi `isBlocked()` thành `false` rồi phủ định thành "không bị chặn". NOT phải giữ UNKNOWN là UNKNOWN; lỗi chưa được mô hình hóa phải thoát tới ranh giới xử lý lỗi thay vì cấp quyền.
+In particular, never catch errors in `isBlocked()` into `false` and then negate it into "not blocked". NOT must preserve UNKNOWN as UNKNOWN; unmodeled errors must propagate to the error-handling boundary instead of granting permission.
 
-## 4. Composer Java nhỏ với cây kết quả rõ ràng
+## 4. A Small Java Composer With an Explicit Result Tree
 
-Mã sau là tiện ích do ứng dụng định nghĩa, không phải API tiêu chuẩn của một rule engine. Nó hiện thực đúng bảng trên, giữ kết quả theo cấu trúc cây và đánh giá đầy đủ các nhánh con trên facts đã có trong bộ nhớ.
+The code below is an application-defined utility, not a standard rule-engine API. It implements the table above, preserves the tree structure in results, and evaluates all child branches against in-memory facts.
 
 ~~~java
 import java.util.List;
@@ -265,29 +265,29 @@ public final class Rules {
 }
 ~~~
 
-`List.copyOf` tạo danh sách không sửa được và không chấp nhận phần tử null. Nó không tự làm các object mutable bên trong trở nên immutable; leaf vẫn phải giữ hợp đồng không sửa context và không bắt dữ liệu request vào trạng thái dùng chung. [Java SE 21: List](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html#unmodifiable).
+`List.copyOf` produces an unmodifiable list that rejects null elements. It does not make mutable objects stored inside immutable; leaves must uphold the contract not to mutate context or capture request data in shared state. [Java SE 21: List](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html#unmodifiable).
 
-Java `Predicate.and/or` có short-circuit. Composer trong bài chủ động đánh giá đầy đủ để giữ cây kết quả nội bộ, nên không thể thay trực tiếp bằng các predicate boolean rồi giả định có cùng trace. [Java SE 21: Predicate](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/function/Predicate.html).
+Java's `Predicate.and/or` short-circuits. The composer here intentionally evaluates fully to preserve the internal result tree, so it cannot be swapped directly for boolean predicates assuming identical traces. [Java SE 21: Predicate](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/function/Predicate.html).
 
-Mỗi leaf phải thuần: không gọi HTTP, không truy vấn database, không ghi audit bắt buộc và không tạo tác động nghiệp vụ. Nếu rule cần dữ liệu ngoài, resolver tải dữ liệu trước theo quyền và hợp đồng nhất quán đã thiết kế. Nếu một leaf ném exception, composer không trả kết quả cho phép; caller phải dừng an toàn trước mutation.
+Every leaf must be pure: no HTTP calls, no database queries, no mandatory audit writes, and no business mutations. When rules need external data, a resolver loads facts upfront under designed authorization and consistency contracts. If a leaf throws an exception, the composer never returns a permit; the caller must stop safely before mutation.
 
-Đây là skeleton để minh họa ngữ nghĩa. Nó chưa có loader cấu hình, kiểm tra ID trùng, giới hạn độ sâu, timeout resolver hay hệ thống quản trị policy. Những năng lực đó cần thêm khi có yêu cầu thực tế.
+This is a skeleton illustrating semantics. It lacks configuration loading, duplicate-ID detection, depth bounds, resolver timeouts, and policy governance. Add those capabilities when real requirements demand them.
 
-## 5. Xây facts cho đúng actor, đối tượng và lần quyết định
+## 5. Building Facts for the Right Actor, Object, and Decision
 
-Một cây tường minh vẫn có thể trả kết quả sai nếu dùng facts do client giả mạo. Context phải được resolver phía server xây từ danh tính đã xác minh, request đúng scope, grant và dữ liệu liên quan có thẩm quyền.
+Even an explicit tree returns wrong results if fed client-forged facts. Context must be constructed by a server-side resolver from verified identity, scoped request, grants, and authoritative related data.
 
-| Nhóm dữ liệu | Nguồn và ràng buộc |
+| Fact Group | Source and Constraints |
 |---|---|
-| Actor/person/tenant | Principal đã xác minh kết hợp mapping danh tính và membership; tenant được chọn phải được phép |
-| Grant, supervisor và hạn mức | Grant/policy store hoặc claim được chấp nhận theo hợp đồng hiệu lực; không lấy role/hạn mức từ body |
-| Phân công chi nhánh | Quan hệ của actor với chi nhánh của chính request đang xét, trong tenant tương ứng |
-| Số tiền, currency, maker, state, version | Request được tải phía server; không lấy số tiền client gửi làm sự thật để duyệt |
-| Expected version | Command chưa đáng tin, chỉ dùng đối chiếu với dữ liệu server |
-| Rủi ro | Kết quả từ nguồn có thẩm quyền, gắn request/revision và thời hạn hiệu lực phù hợp |
-| Thời điểm đánh giá | Clock phía server, lấy nhất quán cho một quyết định |
+| Actor/person/tenant | Verified principal combined with identity mapping and membership; selected tenant must be permitted |
+| Grants, supervisor, and limit | Grant/policy store or claims accepted per validity contract; never read roles/limits from body |
+| Branch assignment | Actor's relationship to the specific request's branch within the corresponding tenant |
+| Amount, currency, maker, state, version | Server-loaded request; never use client-supplied amount as approval truth |
+| Expected version | Untrusted command input, used solely to compare against server data |
+| Risk | Result from authoritative source, bound to request/revision and suitable validity window |
+| Evaluation timestamp | Server clock, captured consistently for one decision |
 
-Một mô hình facts tối thiểu, đặt cùng package với các lớp ví dụ:
+A minimal facts model, placed in the same package as the sample classes:
 
 ~~~java
 import java.time.Instant;
@@ -357,15 +357,15 @@ public record ApprovalFacts(
 }
 ~~~
 
-`ActorScope` là snapshot cho **request đang xét**. `assignedToBranch` không phải cờ tái sử dụng cho mọi request của actor. Resolver phải ràng buộc nó với đúng request/branch/tenant, đồng thời xác minh `supervisorInTenant` trong scope đó.
+`ActorScope` is a snapshot for **the request under evaluation**. `assignedToBranch` is not a reusable flag across all of an actor's requests. The resolver must bind it to the exact request/branch/tenant while also verifying `supervisorInTenant` within that scope.
 
-Các boolean trong mẫu biểu diễn kết quả đã được giải quyết. Nếu không tải được membership hoặc grant thì resolver phải dừng hoặc trả lỗi rõ ràng; không điền giá trị mặc định tùy tiện. Riêng trạng thái rủi ro chưa xác định được mô hình hóa bằng enum để minh họa UNKNOWN. Record không tự xác minh dữ liệu và không nên được bind trực tiếp từ HTTP body.
+Booleans in this sample represent resolved results. If loading memberships or grants fails, the resolver must stop or return an explicit error rather than filling arbitrary defaults. Risk uncertainty is modeled explicitly with an enum to illustrate UNKNOWN. Records do not verify data on their own and must never be bound directly from HTTP bodies.
 
-Tiền là số nguyên đơn vị nhỏ nhất theo hợp đồng currency của ứng dụng. So sánh chỉ hợp lệ khi currency khớp. Mẫu không thực hiện quy đổi và không mặc định mọi tiền tệ có hai chữ số thập phân.
+Amounts are integer minor units per the application's currency contract. Comparisons are valid only when currencies match. The sample performs no conversion and does not assume every currency has two decimal places.
 
-## 6. Viết policy tổng theo đúng cây đã thiết kế
+## 6. Writing the Composite Policy Matching the Designed Tree
 
-Lớp sau dùng `Rules` và `ApprovalFacts` ở trên. Các ID ngắn là mã nội bộ cho cây quyết định, không phải nội dung được gửi nguyên vẹn tới client.
+The class below uses `Rules` and `ApprovalFacts` from above. Short IDs are internal codes for the decision tree, not content to send verbatim to clients.
 
 ~~~java
 import java.util.List;
@@ -423,27 +423,27 @@ public final class RefundApprovalPolicy {
 }
 ~~~
 
-### 6.1. Những điều cấu trúc này làm rõ
+### 6.1. What This Structure Makes Clear
 
-Supervisor chỉ nằm trong nhóm `assignment`. Root vẫn yêu cầu tenant, membership, grant, checker độc lập, rủi ro, hạn mức và transition. Nếu supervisor là maker, `checkerDifferentFromMaker` FAIL khiến root FAIL dù assignment PASS.
+Supervisor sits strictly inside the `assignment` group. Root still enforces tenant, membership, grant, independent checker, risk, limit, and transition. If a supervisor is the maker, `checkerDifferentFromMaker` FAIL causes root to FAIL even though assignment PASSes.
 
-Nếu rủi ro UNKNOWN và các nhóm khác đều PASS, root UNKNOWN. Caller không được diễn giải UNKNOWN là "không phát hiện vấn đề". Nếu một điều kiện bắt buộc khác đã FAIL thì root FAIL theo bảng, nhưng cây kết quả vẫn giữ trạng thái UNKNOWN của nhánh rủi ro cho chẩn đoán nội bộ.
+If risk is UNKNOWN and all other groups PASS, root is UNKNOWN. Callers must not interpret UNKNOWN as "no problem found". If another mandatory condition already FAILed, root is FAIL per the combining table, while the result tree retains the risk branch's UNKNOWN status for internal diagnostics.
 
-Deadline là biên loại trừ: tại đúng `approvalDeadline`, rule không đạt. State không nhận diện không thỏa `PENDING_APPROVAL`. Version đúng chỉ chứng minh điều kiện đối chiếu dữ liệu, không cấp quyền cho caller.
+Deadline is an exclusive boundary: at exactly `approvalDeadline`, the rule fails. Unrecognized states do not satisfy `PENDING_APPROVAL`. Matching versions only verify data alignment; they do not grant caller permissions.
 
-### 6.2. Nơi nào được thay đổi policy?
+### 6.2. Where May Policy Be Modified?
 
-Trong mẫu, root được ghép ở một nơi và không nhận thêm nhánh từ payload. Muốn thêm ngoại lệ phải thay đúng cây, giữ các điều kiện bắt buộc và cập nhật version/tests thích hợp.
+In the sample, the root tree is assembled in one place and accepts no branches from payloads. Adding an exception requires changing that exact tree, preserving mandatory conditions, and updating versions/tests appropriately.
 
-Nếu có luồng khẩn cấp thực sự cần vượt một quy tắc, hãy mô hình hóa action/transition đó với quyền, thời hạn, lý do và bằng chứng riêng. Một `or(isAdmin)` ở cuối policy bình thường không mô tả đủ phạm vi ngoại lệ.
+If a genuine emergency workflow needs to override a rule, model it as a dedicated action/transition with its own permissions, expiration, reason, and evidence. Appending `or(isAdmin)` at the end of a regular policy does not adequately express exception boundaries.
 
-Một nhánh được thêm bằng OR có xu hướng mở rộng tập trường hợp cho phép; một điều kiện bắt buộc thêm bằng AND có xu hướng thu hẹp tập đó. Khi review thay đổi, cần xác định rõ những trường hợp nào mới được phép hoặc mới bị từ chối, thay vì chỉ xem rule mới có chạy hay không.
+Adding a branch under OR tends to expand the permitted set; adding a mandatory condition under ALL tends to narrow it. When reviewing changes, identify exactly which cases become newly allowed or newly denied rather than merely checking whether the new rule runs.
 
-## 7. Cưỡng chế quyết định trước mutation và giữ tính nhất quán
+## 7. Enforcing Decisions Before Mutation and Maintaining Consistency
 
-### 7.1. Đường gọi use case
+### 7.1. Use-Case Call Path
 
-Pseudocode sau biểu diễn một lần duyệt mới. `transactions.required`, resolver, aggregate, repository và exception là các hợp đồng ứng dụng tự hiện thực, không phải một ứng dụng Spring hoàn chỉnh:
+The pseudocode below illustrates a new approval attempt. `transactions.required`, resolver, aggregate, repository, and exceptions are application-implemented contracts, not a complete Spring application:
 
 ~~~java
 public ApprovalReceipt approve(ApproveCommand command) {
@@ -476,87 +476,87 @@ public ApprovalReceipt approve(ApproveCommand command) {
 }
 ~~~
 
-Hợp đồng của resolver phải bảo đảm actor trong facts đúng caller, resource đúng aggregate đang ghi, expected version đúng command và dữ liệu quyền được xác minh. Không lấy một `ApprovalFacts` do client gửi rồi dùng trực tiếp. `request.approve` tiếp tục bảo vệ transition và bất biến miền mà aggregate sở hữu; không cung cấp setter trạng thái công khai để mọi đường khác bỏ qua điều kiện.
+The resolver's contract must guarantee the actor in facts matches the caller, the resource matches the aggregate being updated, expected versions match the command, and permission data is verified. Never accept an `ApprovalFacts` submitted by the client and use it directly. `request.approve` continues protecting transitions and domain invariants owned by the aggregate; never expose public state setters letting other paths bypass conditions.
 
-`transactions.required` phải chạy phần thân trong transaction với rollback khi lỗi theo thiết kế. Request, approval và evidence thành công của mẫu dùng cùng tài nguyên giao dịch. Nếu evidence là HTTP call tới nơi khác, transaction database không tự làm hai nơi commit nguyên tử.
+`transactions.required` must execute its body inside a transaction that rolls back on error as designed. Request, approval, and success evidence in this sample share the same transactional resource. If evidence is an HTTP call elsewhere, a local database transaction cannot make both commit atomically.
 
-Controller, batch và consumer phải đi qua use case này hoặc ranh giới tương đương có cùng guard. Việc UI vô hiệu hóa nút chỉ hỗ trợ trải nghiệm; caller có thể tự gửi command. Quyền route tổng quát cũng chưa thay thế quyền trên đúng request.
+Controllers, batches, and consumers must go through this use case or an equivalent boundary enforcing the same guards. Disabling UI buttons only helps UX; callers can craft commands directly. Coarse route permissions also do not replace permissions on the exact request.
 
-OWASP mô tả việc bảo vệ thứ tự các bước, dữ liệu giao dịch và kiểm tra gắn với lúc thực thi để tránh bỏ bước hoặc thay dữ liệu sau khi chấp thuận. Trong ví dụ, approval phải gắn với revision được duyệt và mọi bước thực thi sau đó phải kiểm tra bằng chứng thích hợp. [OWASP: Transaction Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html#25-application-should-control-which-transaction-state-transitions-are-allowed).
+OWASP emphasizes protecting step ordering, transaction data, and execution-time checks to prevent step skipping or post-approval data tampering. In this example, approval must bind to the approved revision, and all subsequent execution steps must verify appropriate evidence. [OWASP: Transaction Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html#25-application-should-control-which-transaction-state-transitions-are-allowed).
 
-### 7.2. Quyết định đúng với snapshot cũ vẫn có thể gây cập nhật sai
+### 7.2. Decisions Valid for Stale Snapshots Can Still Cause Wrong Updates
 
 ~~~text
-T1 đọc request 100 và nhận PASS.
-T2 sửa số tiền thành 1.000 hoặc đổi người nhận, rồi commit.
-T1 dùng PASS cũ để duyệt request hiện tại mà không ràng buộc version.
+T1 reads request 100 and gets PASS.
+T2 modifies amount to 1,000 or changes beneficiary, then commits.
+T1 uses old PASS to approve current request without version binding.
 ~~~
 
-Cây rule không tự ngăn được khoảng hở này. Cần khóa/version/conditional write phù hợp để ràng buộc quyết định với chính dữ liệu được ghi.
+The rule tree cannot close this gap alone. Appropriate locking, versioning, or conditional writes are required to bind the decision to the exact written data.
 
-Với PostgreSQL, row lock `FOR UPDATE` ngăn các thao tác ghi/khóa xung đột trên hàng đó cho đến hết transaction. Cần xử lý các lỗi cạnh tranh theo isolation thật; khóa một hàng không tự khóa mọi dữ liệu tham chiếu. [PostgreSQL 18: Row-Level Locks](https://www.postgresql.org/docs/18/explicit-locking.html#LOCKING-ROWS).
+In PostgreSQL, a `FOR UPDATE` row lock blocks conflicting writes/locks on that row until transaction end. Handle concurrency errors per actual isolation configuration; locking one row does not automatically lock all referenced data. [PostgreSQL 18: Row-Level Locks](https://www.postgresql.org/docs/18/explicit-locking.html#LOCKING-ROWS).
 
-Nếu dùng optimistic locking hoặc conditional write, phải kiểm tra version/state ở write và kiểm tra kết quả cập nhật. Nếu write không còn khớp, không commit approval thành công; cần rollback phần ghi liên quan và quyết định lại trên facts mới theo hợp đồng retry.
+When using optimistic locking or conditional writes, check version/state at write time and verify the update count. If the write no longer matches, do not commit approval; roll back related writes and re-decide on fresh facts per retry contract.
 
-Mọi sửa đổi trọng yếu như số tiền, currency, người nhận phải tăng content version hoặc tạo revision mới. Approval lưu đúng request/tenant/content version và snapshot tương ứng. Chỉ tăng version cho một số đường sửa sẽ để lại đường bypass dù rule `reviewedContentMatches` nhìn đúng.
+All material edits—amount, currency, beneficiary—must increment the content version or create a new revision. Approvals persist the exact request/tenant/content version and matching snapshot. Incrementing version on only some edit paths leaves a bypass even when `reviewedContentMatches` looks right.
 
-### 7.3. Những dữ liệu khác cũng có thể thay đổi
+### 7.3. Other Facts Can Change Too
 
-| Dữ liệu | Điều cần bảo vệ ngoài cây rule |
+| Fact | What Must Be Protected Beyond the Rule Tree |
 |---|---|
-| Membership/grant/phân công | Xác định thời điểm quyền có hiệu lực và phối hợp thu hồi với quyết định/cập nhật khi cần |
-| Hạn mức tổng dùng chung | Reservation, cập nhật có điều kiện hoặc cơ chế đồng thời cho tài nguyên tổng; không chỉ khóa từng request |
-| Kết quả rủi ro | Ràng buộc request/revision, nguồn và thời hạn hiệu lực; kết quả cũ không được dùng tùy ý |
-| Deadline | Quyết định thời hạn xét tại đánh giá, commit hay thực thi; một `evaluatedAt` không tự bảo đảm mọi mốc đều còn hạn |
-| Policy/config version | Chọn snapshot policy nhất quán cho quyết định và ghi bằng chứng version đã dùng |
+| Membership / grants / assignments | Define effective timing of permissions and coordinate revocations with decisions/updates when needed |
+| Shared aggregate budget | Reservation, conditional updates, or concurrency control on the aggregate resource; not just locking each request |
+| Risk outcome | Bind to request/revision, source, and validity window; stale results must not be reused arbitrarily |
+| Deadline | Decide whether expiration is checked at evaluation, commit, or execution; one `evaluatedAt` does not guarantee all later points remain valid |
+| Policy/config version | Select a consistent policy snapshot for the decision and record evidence of the version used |
 
-Nếu cần dữ liệu từ dịch vụ ngoài, tránh để các leaf tự gọi remote khi đang giữ lock. Có thể tải trước kết quả gắn revision rồi kiểm tra lại binding/version/expiry trong transaction, hoặc chọn thiết kế khác có hợp đồng nhất quán rõ ràng. Đưa một kết quả cũ vào record không làm nó tự trở thành dữ liệu hiện thời.
+When facts come from external services, avoid having leaves make remote calls while holding locks. You can pre-load revision-bound results and re-check binding/version/expiry inside the transaction, or choose another design with explicit consistency guarantees. Placing a stale result into a record does not make it current data.
 
-Duyệt và thực thi hoàn tiền là các action khác nhau. Một event `RefundApproved` không tự cho phép consumer bỏ mọi guard của bước thực thi hoặc đổi người nhận. Nếu cần outbox, ghi ý định cùng transaction; tác động provider vẫn cần cơ chế thực thi, chống trùng và đối soát riêng.
+Approving and executing a refund are distinct actions. A `RefundApproved` event does not authorize a consumer to skip execution guards or change the beneficiary. If using an outbox, write the intent in the same transaction; provider actions still need dedicated execution, deduplication, and reconciliation protocols.
 
-## 8. Tách kết quả policy, nghĩa vụ thực hiện và giải thích
+## 8. Separating Policy Outcomes, Execution Obligations, and Explanations
 
-### 8.1. Trace không phải response public
+### 8.1. Traces Are Not Public Responses
 
-Một cây kết quả có thể giúp người vận hành thấy root FAIL vì `checkerDifferentFromMaker`, trong khi assignment PASS nhờ supervisor. Nó cũng giúp phân biệt root UNKNOWN do rủi ro chưa có kết quả với một lần từ chối vì thiếu quyền.
+A result tree lets operators see that root FAILed due to `checkerDifferentFromMaker`, while assignment PASSed via supervisor. It also distinguishes root UNKNOWN due to unavailable risk scores from a denial due to missing permissions.
 
-Không trả cây này nguyên vẹn cho caller. Ngay cả khi trace chỉ có ID và verdict, nó vẫn có thể tiết lộ policy hoặc trạng thái của một request ngoài scope. Chọn thông điệp public theo quyền được biết của caller, còn thông tin chi tiết nằm trong kênh nội bộ có phân quyền.
+Never return this tree verbatim to callers. Even if the trace contains only IDs and verdicts, it can still leak policy structure or state of an out-of-scope request. Select public messages based on what the caller is allowed to know, while keeping detailed diagnostics in an access-controlled internal channel.
 
-Không gom mọi leaf FAIL thành danh sách "lý do từ chối" mà bỏ cấu trúc. Trong `ANY(assignedToBranch, supervisorInTenant)`, nhánh phân công FAIL không phải lỗi tổng nếu supervisor PASS. Ngược lại, một leaf bắt buộc UNKNOWN cần được giữ nguyên ý nghĩa dù các leaf khác đã PASS.
+Do not flatten all FAIL leaves into a list of "denial reasons" while discarding structure. In `ANY(assignedToBranch, supervisorInTenant)`, a failing branch assignment is not an overall error if supervisor PASSed. Conversely, a mandatory UNKNOWN leaf must retain its significance even when other leaves PASSed.
 
-Với composer đánh giá đầy đủ, mọi leaf được gọi trên facts đã có, trừ khi một lỗi khiến evaluation dừng. Nếu chuyển sang short-circuit để tối ưu, trace phải phân biệt node chưa đánh giá với node đã FAIL/UNKNOWN. Không ghi giả rằng một kiểm tra đã chạy.
+With full evaluation in this composer, every leaf runs against the provided facts unless an exception aborts evaluation. If optimizing with short-circuiting, traces must distinguish unevaluated nodes from FAIL/UNKNOWN nodes. Never falsely log that a check ran when it did not.
 
-### 8.2. Nghĩa vụ bắt buộc cần được cưỡng chế
+### 8.2. Mandatory Obligations Must Be Enforced
 
-Một policy có thể yêu cầu phê duyệt thứ hai, xác nhận gần đây hoặc lưu bằng chứng trước khi hoàn tất. Không coi việc trả PASS kèm chuỗi "cần thêm approval" là đã bảo vệ tác động nếu caller vẫn tiếp tục ghi trạng thái thành công.
+A policy may require secondary approval, recent re-authentication, or persisted evidence before completion. Never treat returning PASS alongside a string `"needs additional approval"` as protecting the effect if the caller still proceeds to write a succeeded state.
 
-Có thể mô hình hóa bằng điều kiện bắt buộc trên bằng chứng đã xác minh, hoặc một bước workflow riêng có guard. Nếu obligation là lưu evidence thành công trong cùng transaction, khi ghi evidence thất bại phải xử lý theo hợp đồng rollback của luồng đó.
+Model those as mandatory conditions over verified evidence or separate guarded workflow steps. If the obligation is writing success evidence in the same transaction, failing to write that evidence must trigger the flow's rollback contract.
 
-Một điều kiện thuần không nên tự tạo reservation, gửi notification hay ghi approval. Khi rule B phụ thuộc việc rule A vừa tạo dữ liệu, đó đã là orchestration có tác động và cần workflow/transaction riêng. Đừng giấu thứ tự các tác động đó trong ALL hoặc ANY.
+A pure condition must not create reservations, send notifications, or write approvals. When rule B depends on data mutated by rule A, that is side-effecting orchestration requiring a workflow or transaction. Never hide effect ordering inside ALL or ANY.
 
-### 8.3. Audit đúng với kết quả cuối
+### 8.3. Audits Must Match the Final Outcome
 
-Evidence thành công nên gắn action, actor thực, tenant, request/revision, thời điểm, policy version và những version nguồn quan trọng cần truy vết. Trace bổ sung cách policy đã được đánh giá; nó không thay thế snapshot hoặc binding của approval với nội dung trọng yếu.
+Success evidence should bind action, real actor, tenant, request/revision, timestamp, policy version, and key source versions needed for traceability. Traces supplement how the policy evaluated; they do not replace snapshots or binding approvals to material content.
 
-Sự kiện từ chối cần cơ chế giữ lại sau rollback nếu hệ thống yêu cầu điều tra. Không trông chờ bản ghi cùng transaction bị rollback vẫn còn tồn tại. Không log token, secret hoặc toàn bộ payload nhạy cảm chỉ để giải thích quyết định.
+Denial events need a mechanism surviving rollbacks if investigations require them. Never expect rows written inside a rolled-back transaction to persist. Never log tokens, secrets, or entire sensitive payloads just to explain a decision.
 
-Hợp đồng lỗi cần phân biệt thiếu quyền, state/version conflict, dữ kiện chưa sẵn sàng và lỗi hạ tầng ở mức phù hợp. Không đổi tất cả thành HTTP 200, cũng không che mọi lỗi bằng một mã 403 duy nhất. Một lần bị từ chối có thể tạo security event theo thiết kế nhưng không được tạo approval thành công hoặc tác động provider ngoài ý muốn.
+Error contracts should distinguish missing permissions, state/version conflicts, unavailable facts, and infrastructure failures appropriately. Never collapse everything into HTTP 200, nor mask every failure behind a single 403 code. A rejected call may emit a security event as designed, yet it must never produce a committed approval or unintended provider effect.
 
-## 9. Retry, policy động và thay đổi phiên bản
+## 9. Retries, Dynamic Policies, and Version Changes
 
-### 9.1. Không tái sử dụng PASS như một quyền vĩnh viễn
+### 9.1. Never Reuse PASS as Permanent Permission
 
-Không cache quyết định chỉ theo request ID. Caller khác, tenant khác, revision mới, grant mới hoặc deadline đã qua có thể có kết quả khác. Nếu cần cache, xác định đầy đủ binding và giới hạn độ cũ được chấp nhận; vẫn bảo vệ các guard nhạy cảm tại cập nhật.
+Never cache decisions solely by request ID. Different callers, different tenants, new revisions, new grants, or elapsed deadlines can change the verdict. If caching is needed, specify full bindings and bounded staleness; sensitive guards must still be enforced at mutation time.
 
-Với một command đã hoàn tất, retry có thể muốn trả receipt cũ. Policy cho **tạo lần duyệt mới** yêu cầu trạng thái chờ, nên không nên dùng nguyên nó để quyết định **đọc lại receipt của lệnh đã hoàn tất**. Nhánh replay có kiểm tra authentication, tenant, action/key scope, fingerprint và quyền truy cập kết quả riêng.
+For an already-completed command, retries may want to return the prior receipt. The policy for **creating a new approval** requires pending status, so it should not be applied unchanged to **re-reading a completed command's receipt**. The replay path has its own authentication, tenant, action/key scope, fingerprint, and result-access checks.
 
-Một rule `notProcessedYet` không claim idempotency key. Hai request đồng thời đều có thể đọc thấy chưa xử lý. Ledger cần unique constraint/cơ chế claim và transaction phù hợp để ràng buộc key, fingerprint, mutation và kết quả. Cùng key nhưng đổi command phải bị xử lý theo hợp đồng xung đột; key từ actor khác không được mở quyền đọc receipt.
+A `notProcessedYet` rule does not claim an idempotency key. Two concurrent requests can both read it as unprocessed. The ledger requires unique constraints or claiming mechanisms and transactions binding key, fingerprint, mutation, and outcome. Same key with altered command must trigger conflict handling; another actor's key must never open receipt access.
 
-Nếu retry sau conflict thực hiện lại quyết định, phải tải facts/version cần thiết và áp dụng hợp đồng policy đã chọn. Nếu hệ thống cho phép tiếp tục theo một quyết định đã chấp nhận trước đó, bằng chứng và giới hạn hiệu lực của quyết định đó phải rõ ràng. Không để retry tự chọn một chính sách khác lần chạy đầu mà không có thiết kế.
+If retrying after a conflict re-evaluates the decision, reload required facts/versions and apply the chosen policy contract. If a system permits continuing under a previously accepted decision, its evidence and validity limits must be explicit. Never let retries silently pick a different policy from the initial run without explicit design.
 
-### 9.2. Cấu hình động không được xóa ranh giới bắt buộc
+### 9.2. Dynamic Configuration Must Not Erase Mandatory Boundaries
 
-Một bộ cấu hình chỉ cho đổi ngưỡng tiền hoặc chi nhánh không đồng nghĩa cho quyền sửa toàn bộ root. Có thể tách:
+Allowing a configuration screen to adjust monetary thresholds or branch assignments does not grant permission to edit the entire root. You can separate them:
 
 ~~~text
 root = ALL(
@@ -566,32 +566,32 @@ root = ALL(
 )
 ~~~
 
-Loader cần từ chối rule/toán tử không nhận diện, nhóm rỗng, tham chiếu vòng, ID trùng gây mơ hồ và cấu hình thiếu thành phần bắt buộc. Giới hạn độ sâu, số node và chi phí resolve facts. Client không được gửi biểu thức tùy ý để thực thi như mã đặc quyền.
+The loader must reject unrecognized rules/operators, empty groups, circular references, ambiguous duplicate IDs, and configurations missing mandatory parts. Enforce limits on depth, node count, and fact-resolution cost. Clients must never submit arbitrary expressions to execute as privileged code.
 
-Skeleton `Rules` trong bài không tự kiểm tra tất cả các điều kiện cấu hình đó. Nếu dùng cấu hình ngoài, cần parser/compiler có hợp đồng và validation riêng trước khi kích hoạt cây.
+The `Rules` skeleton in this lesson does not validate all those configuration invariants on its own. When loading external configs, build a dedicated parser/compiler with validation before activating a tree.
 
-Một policy đang dùng nên được chọn theo snapshot version nhất quán. Không ghép nửa cây từ version cũ với nửa cây từ version mới trong cùng quyết định. Kiểm soát ai có thể phát hành policy và ghi nhận thay đổi có thể mở quyền; việc rollback policy cũng là một thay đổi quyền cần đánh giá.
+An active policy should be selected as a consistent version snapshot. Never mix half a tree from an old version with half from a new version within one decision. Control who can publish policies and audit permission-expanding changes; policy rollbacks are also permission changes requiring review.
 
-### 9.3. Review theo tập trường hợp được phép
+### 9.3. Review Changes by the Permitted Set
 
-Khi thêm nhánh hoặc đổi toán tử, hãy mô tả tác động cụ thể:
+When adding a branch or changing an operator, state the concrete impact:
 
-| Thay đổi | Điều cần xem xét |
+| Change | What to Examine |
 |---|---|
-| Thêm một nhánh vào ANY | Nhóm có thêm cách đạt; nhánh mới có được thay thế mọi nhánh cũ không? |
-| Xóa một điều kiện khỏi ALL | Có bỏ mất bất biến bắt buộc trên mọi đường cho phép không? |
-| Di chuyển một rule từ root vào nhánh supervisor | Có khiến checker hoặc supervisor đi vòng kiểm tra đó không? |
-| Đổi UNKNOWN thành FAIL ở leaf | Có bị NOT biến thành PASS hoặc làm sai chẩn đoán không? |
-| Tối ưu thứ tự đánh giá | Chỉ được giữ nguyên quyết định khi facts và rule thuần; trace/chi phí có thay đổi gì? |
-| Đổi policy version nhưng dùng lại receipt/cache cũ | Binding của quyết định cũ có còn được chấp nhận theo workflow không? |
+| Add a branch to ANY | Group gains a new way to pass; should the new branch replace all existing branches? |
+| Remove a condition from ALL | Does it drop a mandatory invariant across every permissive path? |
+| Move a rule from root into a supervisor branch | Can checkers or supervisors bypass that check? |
+| Change UNKNOWN to FAIL at a leaf | Could NOT turn it into PASS or distort diagnostics? |
+| Optimize evaluation order | Preserves verdicts only when facts and rules are pure; does trace or cost change? |
+| Change policy version while reusing old receipts/caches | Is the old decision's binding still acceptable under the workflow? |
 
-Với điều kiện thuần và cùng facts, thứ tự các con của ALL/ANY không đổi verdict theo bảng đã định nghĩa. Điều đó không tự đúng với vòng lặp first-match hoặc rule có side effect.
+With pure conditions and identical facts, reordering children inside ALL/ANY does not change the verdict under the defined table. That does not hold automatically for first-match loops or side-effecting rules.
 
-## 10. Kiểm thử cả phép ghép và ranh giới nghiệp vụ
+## 10. Testing Both Composition and Business Boundaries
 
-### 10.1. Kiểm tra ngữ nghĩa composer
+### 10.1. Testing Composer Semantics
 
-Ví dụ JUnit Jupiter sau cần cả hỗ trợ test thông thường và parameterized tests. Các lớp đặt cùng package với `Rules`. Mục tiêu là kiểm tra bảng kết hợp, UNKNOWN qua NOT và cấu hình rỗng, không phụ thuộc database.
+The JUnit Jupiter example below requires both standard test and parameterized test support. Place classes in the same package as `Rules`. It tests the combining table, UNKNOWN through NOT, and empty configurations without needing a database.
 
 ~~~java
 import java.util.List;
@@ -647,9 +647,9 @@ class RulesCompositionTest {
 }
 ~~~
 
-### 10.2. Kiểm tra cấu trúc policy bằng ca nghiệp vụ
+### 10.2. Testing Policy Structure With Business Cases
 
-Một composer đúng vẫn có thể nhận một cây sai. Bộ test sau dùng các kiểu ở phần 5–6, kiểm tra ngoại lệ supervisor trong chính policy tổng. UUID cố định là dữ liệu fixture.
+A sound composer can still receive a flawed tree. The suite below uses types from Sections 5–6 to verify the supervisor exception inside the composite policy itself. Fixed UUIDs serve as fixture data.
 
 ~~~java
 import java.time.Instant;
@@ -706,40 +706,40 @@ class RefundApprovalPolicyTest {
 }
 ~~~
 
-### 10.3. Ma trận bổ sung trước khi dùng trong ứng dụng
+### 10.3. Additional Matrix Before Production Use
 
-| Tình huống | Điều cần chứng minh |
+| Scenario | What Must Be Proven |
 |---|---|
-| Caller có role nhưng membership/grant không còn hiệu lực | Không đi vòng bằng supervisor hoặc dữ liệu client |
-| Hai account thuộc cùng person identity | Không vượt checker độc lập |
-| Số tiền bằng hạn mức và vượt một đơn vị nhỏ nhất | Biên so sánh đúng; khác currency không được coi như cùng đơn vị |
-| Đúng deadline hoặc sau deadline | Không đạt rule thời gian của mẫu |
-| Version state hoặc content cũ | Không duyệt dữ liệu mới bằng quyết định cũ |
-| Đổi số tiền/người nhận qua endpoint khác | Content version/binding thay đổi theo hợp đồng, approval cũ không tự còn hiệu lực |
-| Không có policy, cấu hình rỗng, leaf lỗi hoặc trả null | Không có approval/tác động ngoài được tạo |
-| Đổi thứ tự các leaf thuần | Verdict giữ nguyên; trace ghi đúng thứ tự thật |
-| Hai transaction duyệt cùng revision | Số approval và transition không vượt bất biến đã thiết kế |
-| Hai request tiêu phần hạn mức tổng cuối | Hạn mức tổng không bị vượt vì race |
-| Retry cùng key nhưng đổi fingerprint | Không tạo tác động mới trái hợp đồng |
-| Replay receipt từ actor/tenant khác | Không lộ kết quả riêng tư |
-| Gọi bằng batch/consumer hoặc API quản trị | Đi qua ranh giới cưỡng chế tương ứng |
-| Save/evidence thất bại | Không commit approval hoặc trạng thái thành công một phần trong mẫu cùng database |
+| Caller holds role but membership/grant is inactive | Cannot bypass via supervisor or client-supplied data |
+| Two accounts share the same person identity | Cannot bypass independent checker rule |
+| Amount equals limit and one minor unit over | Comparison boundary is exact; mismatched currency never treated as same unit |
+| At deadline or past deadline | Fails the sample's time rule |
+| Stale state or content version | Cannot approve newer data with an older decision |
+| Amount/beneficiary edited via another endpoint | Content version/binding changes per contract; old approval does not stay valid |
+| Missing policy, empty config, throwing or null-returning leaf | No approval or external effect is created |
+| Reordering pure leaves | Verdict stays unchanged; trace reflects actual order |
+| Two transactions approve the same revision | Approval and transition counts never exceed designed invariants |
+| Two requests consume final remaining aggregate budget | Aggregate limit is never breached due to races |
+| Retry with same key but changed fingerprint | Creates no unauthorized new effect |
+| Replay receipt from another actor/tenant | Never leaks private results |
+| Invoked via batch/consumer or admin API | Passes through corresponding enforcement boundaries |
+| Save/evidence fails | Never commits partial approval or success state in the same-DB pattern |
 
-Khi kiểm tra concurrency, cần tạo hai transaction có lịch xen kẽ được điều phối. Hai lần gọi tuần tự không chứng minh race đã được chặn. Khi kiểm tra rollback/commit, đọc lại bằng transaction hoặc connection mới phù hợp, tránh kết luận từ entity còn trong persistence context của test.
+When testing concurrency, coordinate two transactions with interleaved schedules. Two sequential calls do not prove races are blocked. When testing rollback/commit, re-read using an appropriate fresh transaction or connection rather than inferring from entities remaining in the test's persistence context.
 
-Mỗi ca từ chối nên quan sát state/version, approval, outbox và provider liên quan. Việc nhận exception đúng loại chưa chứng minh hệ thống không tạo tác động trước đó.
+Each rejection test should inspect state/version, approval, outbox, and relevant provider calls. Receiving the expected exception type does not by itself prove the system produced no prior side effect.
 
-Các đoạn Java trong bài là ví dụ phục vụ học tập; chúng chưa được biên dịch hoặc chạy trong một dự án ứng dụng cụ thể ở bước biên soạn này.
+The Java snippets in this lesson are educational examples; they have not been compiled or executed inside a concrete application project during authoring.
 
-## 11. Bài thực hành: bổ sung phê duyệt thứ hai mà không mở đường bypass
+## 11. Practice Exercise: Adding a Second Approval Without Opening Bypass Paths
 
-Yêu cầu mới: request vượt một ngưỡng nghiệp vụ cần hai checker độc lập. Supervisor vẫn chỉ thay thế điều kiện phân công chi nhánh, không được miễn tenant, rủi ro, thẩm quyền hay yêu cầu hai người.
+New requirement: requests above a business threshold require two independent checkers. Supervisors still replace only the branch-assignment condition and may never waive tenant, risk, authority, or the two-person requirement.
 
-1. Vẽ cây policy cho action thêm một approval và policy cho action thực thi hoàn tiền. Nêu rõ tại bước nào phải đủ số approval, tránh yêu cầu đủ hai approval trước khi được tạo approval đầu tiên.
-2. Xác định dữ liệu có thẩm quyền: revision, danh tính từng checker, phân công, hạn mức và ngưỡng cần hai người. Nêu cách vô hiệu hóa bằng chứng khi dữ liệu trọng yếu đổi.
-3. Viết các nhánh bắt buộc và ngoại lệ. Giải thích vì sao thêm `ANY(supervisor, secondApprovalExists)` ở root là sai yêu cầu.
-4. Chọn cơ chế đồng thời để hai request trùng không tạo hai approval từ cùng người hoặc làm bước thực thi diễn ra hai lần.
-5. Bổ sung ca maker có role supervisor, hai account cùng person identity, sửa người nhận giữa hai lần duyệt, rủi ro UNKNOWN và retry sau khi đã ghi approval.
-6. Thiết kế trace/evidence nội bộ, response public và quyền đọc receipt khi replay. Chỉ ra những dữ liệu không nên đưa vào log.
+1. Draw the policy tree for adding an approval and the policy for executing the refund. Specify at which step both approvals are required so the system does not demand two approvals before creating the first one.
+2. Identify authoritative facts: revision, each checker's identity, assignment, limits, and the dual-approval threshold. Specify how evidence is invalidated when material fields change.
+3. Write mandatory and exception branches. Explain why adding `ANY(supervisor, secondApprovalExists)` at root violates the requirement.
+4. Choose a concurrency mechanism so two duplicate requests cannot record two approvals from the same person or execute the payout twice.
+5. Add test cases for a maker with a supervisor role, two accounts sharing one person identity, altering the beneficiary between the two approvals, UNKNOWN risk, and retrying after recording an approval.
+6. Design internal traces/evidence, public responses, and receipt read permissions on replay. Indicate which data must never be logged.
 
-Một thiết kế hoàn chỉnh cần mô tả được cây rule, nguồn facts, ngữ nghĩa lỗi, thời điểm quyết định có hiệu lực và nơi giữ bất biến khi ghi. Khi mỗi nhánh cho phép đều chứng minh đủ các điều kiện bắt buộc, việc thêm ngoại lệ hoặc thay đổi workflow mới có cơ sở để review và kiểm thử.
+A complete design must articulate the rule tree, fact sources, failure semantics, decision validity timing, and where invariants are enforced at write time. When every permissive branch satisfies all mandatory conditions, adding exceptions or evolving workflows has a solid foundation for review and testing.

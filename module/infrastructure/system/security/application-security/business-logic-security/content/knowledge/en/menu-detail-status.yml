@@ -3208,7 +3208,7 @@ menu:
     summary: ''
   - slug: fulfillment-rules-005
     title: Fulfillment cancellation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3217,7 +3217,7 @@ menu:
     summary: ''
   - slug: fulfillment-rules-006
     title: Delivery confirmation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3226,7 +3226,7 @@ menu:
     summary: ''
   - slug: fulfillment-rules-007
     title: Fulfillment audit trail
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3406,7 +3406,7 @@ menu:
     summary: ''
   - slug: chargeback-rules-005
     title: Chargeback response authority
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3415,7 +3415,7 @@ menu:
     summary: ''
   - slug: chargeback-rules-006
     title: Chargeback notification
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3424,7 +3424,7 @@ menu:
     summary: ''
   - slug: chargeback-rules-007
     title: Chargeback audit history
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3538,7 +3538,7 @@ menu:
     summary: ''
   - slug: subscription-rules-005
     title: Pause and resume policy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3547,7 +3547,7 @@ menu:
     summary: ''
   - slug: subscription-rules-006
     title: Cancellation timing
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3556,7 +3556,7 @@ menu:
     summary: ''
   - slug: subscription-rules-007
     title: Subscription audit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3802,7 +3802,7 @@ menu:
     summary: ''
   - slug: resource-allocation-005
     title: Allocation release
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3811,7 +3811,7 @@ menu:
     summary: ''
   - slug: resource-allocation-006
     title: Allocation transfer
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3820,7 +3820,7 @@ menu:
     summary: ''
   - slug: resource-allocation-007
     title: Allocation audit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3868,7 +3868,7 @@ menu:
     summary: ''
   - slug: time-based-rules-005
     title: Expiration boundary
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3877,7 +3877,7 @@ menu:
     summary: ''
   - slug: time-based-rules-006
     title: Clock skew tolerance
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3886,7 +3886,7 @@ menu:
     summary: ''
   - slug: time-based-rules-007
     title: Time rule testing
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4066,7 +4066,7 @@ menu:
     summary: ''
   - slug: impersonation-005
     title: Impersonation banner
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4075,7 +4075,7 @@ menu:
     summary: ''
   - slug: impersonation-006
     title: Impersonation expiration
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4084,7 +4084,7 @@ menu:
     summary: ''
   - slug: impersonation-007
     title: Impersonation audit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4360,7 +4360,7 @@ menu:
   childs:
   - slug: webhooks-001
     title: Webhook endpoint ownership
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4369,7 +4369,7 @@ menu:
     summary: ''
   - slug: webhooks-002
     title: Webhook signature validation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4378,7 +4378,7 @@ menu:
     summary: ''
   - slug: webhooks-003
     title: Webhook event freshness
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4387,7 +4387,7 @@ menu:
     summary: ''
   - slug: webhooks-004
     title: Webhook delivery retries
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4396,7 +4396,7 @@ menu:
     summary: ''
   - slug: webhooks-005
     title: Webhook duplicate delivery
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4405,7 +4405,7 @@ menu:
     summary: ''
   - slug: webhooks-006
     title: Webhook response handling
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4414,7 +4414,7 @@ menu:
     summary: ''
   - slug: webhooks-007
     title: Webhook subscription audit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4426,7 +4426,7 @@ menu:
   childs:
   - slug: partner-integrations-001
     title: Partner identity
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4435,7 +4435,7 @@ menu:
     summary: ''
   - slug: partner-integrations-002
     title: Partner capability scope
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4444,7 +4444,7 @@ menu:
     summary: ''
   - slug: partner-integrations-003
     title: Partner data ownership
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4453,7 +4453,7 @@ menu:
     summary: ''
   - slug: partner-integrations-004
     title: Partner request validation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4462,7 +4462,7 @@ menu:
     summary: ''
   - slug: partner-integrations-005
     title: Partner failure isolation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4471,7 +4471,7 @@ menu:
     summary: ''
   - slug: partner-integrations-006
     title: Partner contract changes
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4480,7 +4480,7 @@ menu:
     summary: ''
   - slug: partner-integrations-007
     title: Partner action audit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4690,7 +4690,7 @@ menu:
   childs:
   - slug: support-operations-001
     title: Support case ownership
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4699,7 +4699,7 @@ menu:
     summary: ''
   - slug: support-operations-002
     title: Support action permissions
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4708,7 +4708,7 @@ menu:
     summary: ''
   - slug: support-operations-003
     title: Support evidence requirements
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4717,7 +4717,7 @@ menu:
     summary: ''
   - slug: support-operations-004
     title: Support customer disclosure
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4726,7 +4726,7 @@ menu:
     summary: ''
   - slug: support-operations-005
     title: Support escalation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4735,7 +4735,7 @@ menu:
     summary: ''
   - slug: support-operations-006
     title: Support override duration
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4744,7 +4744,7 @@ menu:
     summary: ''
   - slug: support-operations-007
     title: Support operation audit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4756,7 +4756,7 @@ menu:
   childs:
   - slug: administrative-controls-001
     title: Administrator action scope
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4765,7 +4765,7 @@ menu:
     summary: ''
   - slug: administrative-controls-002
     title: Administrative approval
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4774,7 +4774,7 @@ menu:
     summary: ''
   - slug: administrative-controls-003
     title: Administrative dual control
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4783,7 +4783,7 @@ menu:
     summary: ''
   - slug: administrative-controls-004
     title: Administrative emergency path
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4792,7 +4792,7 @@ menu:
     summary: ''
   - slug: administrative-controls-005
     title: Administrative session limits
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4801,7 +4801,7 @@ menu:
     summary: ''
   - slug: administrative-controls-006
     title: Administrative change review
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4810,7 +4810,7 @@ menu:
     summary: ''
   - slug: administrative-controls-007
     title: Administrative audit export
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5056,7 +5056,7 @@ menu:
     summary: ''
   - slug: rate-limit-abuse-005
     title: Export request velocity
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5065,7 +5065,7 @@ menu:
     summary: ''
   - slug: rate-limit-abuse-006
     title: Support request velocity
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5074,7 +5074,7 @@ menu:
     summary: ''
   - slug: rate-limit-abuse-007
     title: Velocity signal correlation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5218,7 +5218,7 @@ menu:
   childs:
   - slug: auditability-001
     title: Critical action taxonomy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5227,7 +5227,7 @@ menu:
     summary: ''
   - slug: auditability-002
     title: Business reason recording
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5236,7 +5236,7 @@ menu:
     summary: ''
   - slug: auditability-003
     title: Actor context recording
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5245,7 +5245,7 @@ menu:
     summary: ''
   - slug: auditability-004
     title: Before and after values
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5254,7 +5254,7 @@ menu:
     summary: ''
   - slug: auditability-005
     title: Audit event integrity
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5263,7 +5263,7 @@ menu:
     summary: ''
   - slug: auditability-006
     title: Audit access control
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5272,7 +5272,7 @@ menu:
     summary: ''
   - slug: auditability-007
     title: Audit retention
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5518,7 +5518,7 @@ menu:
     summary: ''
   - slug: testing-strategy-005
     title: Financial calculation tests
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5527,7 +5527,7 @@ menu:
     summary: ''
   - slug: testing-strategy-006
     title: Abuse scenario tests
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5536,7 +5536,7 @@ menu:
     summary: ''
   - slug: testing-strategy-007
     title: Production parity test data
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5878,7 +5878,7 @@ menu:
   childs:
   - slug: compliance-001
     title: Control objective mapping
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5887,7 +5887,7 @@ menu:
     summary: ''
   - slug: compliance-002
     title: Financial control evidence
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5896,7 +5896,7 @@ menu:
     summary: ''
   - slug: compliance-003
     title: Segregation control evidence
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5905,7 +5905,7 @@ menu:
     summary: ''
   - slug: compliance-004
     title: Privacy control evidence
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5914,7 +5914,7 @@ menu:
     summary: ''
   - slug: compliance-005
     title: Retention obligation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5923,7 +5923,7 @@ menu:
     summary: ''
   - slug: compliance-006
     title: Regional rule variation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5932,7 +5932,7 @@ menu:
     summary: ''
   - slug: compliance-007
     title: Compliance exception approval
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5944,7 +5944,7 @@ menu:
   childs:
   - slug: documentation-001
     title: Business rule catalog
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5953,7 +5953,7 @@ menu:
     summary: ''
   - slug: documentation-002
     title: State transition documentation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5962,7 +5962,7 @@ menu:
     summary: ''
   - slug: documentation-003
     title: Authorization matrix documentation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5971,7 +5971,7 @@ menu:
     summary: ''
   - slug: documentation-004
     title: Approval policy documentation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5980,7 +5980,7 @@ menu:
     summary: ''
   - slug: documentation-005
     title: Exception documentation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5989,7 +5989,7 @@ menu:
     summary: ''
   - slug: documentation-006
     title: Operational runbook
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5998,7 +5998,7 @@ menu:
     summary: ''
   - slug: documentation-007
     title: Rule change history
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -6046,7 +6046,7 @@ menu:
     summary: ''
   - slug: spring-security-integration-005
     title: Transaction authorization checks
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -6055,7 +6055,7 @@ menu:
     summary: ''
   - slug: spring-security-integration-006
     title: Spring Security test support
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -6064,7 +6064,7 @@ menu:
     summary: ''
   - slug: spring-security-integration-007
     title: Application service enforcement
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -6076,7 +6076,7 @@ menu:
   childs:
   - slug: implementation-patterns-001
     title: Policy object pattern
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -6085,7 +6085,7 @@ menu:
     summary: ''
   - slug: implementation-patterns-002
     title: Specification pattern
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -6094,7 +6094,7 @@ menu:
     summary: ''
   - slug: implementation-patterns-003
     title: Command handler pattern
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -6103,7 +6103,7 @@ menu:
     summary: ''
   - slug: implementation-patterns-004
     title: State machine pattern
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -6112,7 +6112,7 @@ menu:
     summary: ''
   - slug: implementation-patterns-005
     title: Domain service pattern
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -6121,7 +6121,7 @@ menu:
     summary: ''
   - slug: implementation-patterns-006
     title: Authorization decision object
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -6130,7 +6130,7 @@ menu:
     summary: ''
   - slug: implementation-patterns-007
     title: Explicit rule composition
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''

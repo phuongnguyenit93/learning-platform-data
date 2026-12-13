@@ -1,76 +1,76 @@
-# Expiration boundary: bảo vệ ranh giới hết hạn của quy tắc nghiệp vụ
+# Expiration boundary: protecting business rule expiration boundaries
 
-## 1. Hết hạn là một điều kiện cấp quyền
+## 1. Expiration is an authorization condition
 
-Trong chương **Time Based Rules**, expiration boundary là ranh giới phân biệt một thao tác còn được phép với một thao tác đã mất hiệu lực do thời gian. Đó có thể là thời điểm cuối để chấp nhận báo giá, dùng ưu đãi, xác nhận phê duyệt, hoàn tất lượt giữ hoặc sử dụng một quyền tạm thời.
+In the **Time Based Rules** chapter, the expiration boundary is the boundary distinguishing an operation that is still permitted from an operation that has lost validity due to time. This can be the deadline to accept a price quote, redeem a promotion, confirm an approval, finalize a hold, or use a temporary permission.
 
-Sai sót thường chỉ xuất hiện trong một khoảng rất ngắn:
+Flaws often appear only within a very narrow window:
 
-- Dùng dấu so sánh không thống nhất khiến đúng thời điểm hết hạn vẫn được chấp nhận.
-- Kiểm tra trước khi chờ khóa, rồi thực hiện sau khi quyền đã hết hạn.
-- Tin thời gian do client gửi hoặc đồng hồ của một máy ứng dụng bị lệch.
-- Worker chưa chuyển trạng thái sang EXPIRED nên API tiếp tục cho sử dụng.
-- Làm tròn timestamp theo cách kéo dài hiệu lực ngoài chính sách.
-- Gia hạn và thu hồi chạy đồng thời, làm sống lại quyền đã kết thúc.
-- Phát lại phản hồi thành công rồi vô tình thực hiện tác động nghiệp vụ lần nữa.
+- Using inconsistent comparison operators so that the request is still accepted at the exact expiration timestamp.
+- Checking before waiting for a lock, then executing after the entitlement has already expired.
+- Trusting client-supplied time or having a skewed clock on one application host.
+- A worker has not yet transitioned the state to EXPIRED, so the API continues allowing usage.
+- Rounding timestamps in a way that extends validity beyond policy.
+- Renewal and expiration revocation running concurrently, reviving a terminated entitlement.
+- Replaying a successful response and inadvertently performing the business side effect a second time.
 
-Các request này có thể có token đăng nhập hợp lệ và dữ liệu đúng định dạng. Vấn đề nằm ở việc bảo vệ invariant về thời gian tại đúng điểm quyết định nghiệp vụ.
+These requests may have valid login tokens and well-formed payloads. The issue lies in enforcing the time invariant right at the business decision point.
 
-Ví dụ xuyên suốt: một **báo giá ưu đãi** cho khách hàng có hiệu lực từ 10:00 đến 10:05. Khách được dùng giá đó để tạo một đơn hàng trong khoảng cho phép. Máy chủ quản lý giá, nội dung báo giá, chủ thể được dùng và thời hạn. Mỗi báo giá chỉ được chấp nhận một lần.
+Running example: a **promotional price quote** for a customer is valid from 10:00 to 10:05. The customer may use that price to create one order within the allowed interval. The server manages the price, quote contents, authorized subject, and expiration time. Each quote may only be accepted once.
 
-Mục tiêu bài học là thiết kế một quy tắc mà mọi đường xử lý đều đồng ý về câu hỏi: **tại thời điểm quyết định, quyền này còn hiệu lực hay không?**
+The goal of this lesson is to design a rule where every execution path agrees on the question: **at the decision time, is this entitlement still valid?**
 
-## 2. Chốt hợp đồng thời gian trước khi viết code
+## 2. Lock down the time contract before writing code
 
-Một phát biểu như “hết hạn sau 5 phút” chưa đủ để triển khai an toàn. Cần ghi rõ ít nhất các điểm sau:
+A statement such as “expires after 5 minutes” is not sufficient for a safe implementation. At least the following points must be specified explicitly:
 
-| Câu hỏi | Quyết định cho ví dụ |
+| Question | Decision for the example |
 | --- | --- |
-| Hiệu lực bắt đầu khi nào? | Tại valid_from |
-| Điểm cuối có được tính không? | Không; expires_at là điểm đầu tiên không còn hiệu lực |
-| Ai cấp thời hạn? | Máy chủ, theo chính sách của báo giá |
-| Thời gian lấy từ đâu? | Nguồn thời gian chuẩn của cơ sở dữ liệu quyết định |
-| Kiểm tra tại lúc nào? | Sau khi có các khóa cần thiết, ngay trước quyết định chấp nhận |
-| Độ chính xác là bao nhiêu? | Một độ chính xác chuẩn được chọn và dùng xuyên suốt |
-| Có gia hạn hoặc ân hạn không? | Chỉ khi chính sách quy định rõ, không ngầm cộng thêm |
-| Request đến trước hạn nhưng xử lý sau hạn? | Bị từ chối nếu thời điểm quyết định đã hết hạn |
-| Đã chấp nhận trước hạn, commit sau hạn? | Vẫn hợp lệ trong chính sách dựa trên thời điểm quyết định của ví dụ |
-| Retry sau hạn có làm lại thao tác không? | Không; chỉ phát lại kết quả của lần đã commit nếu đúng idempotency |
+| When does validity begin? | At valid_from |
+| Is the end boundary included? | No; expires_at is the first instant that is no longer valid |
+| Who issues the deadline? | The server, according to the quote policy |
+| Where is time obtained from? | The authoritative time source of the deciding database |
+| When is the check evaluated? | After acquiring the necessary locks, immediately before the acceptance decision |
+| What is the precision? | One canonical precision chosen and used consistently throughout |
+| Is there renewal or a grace period? | Only when explicitly specified by policy, never added implicitly |
+| Request arrives before the deadline but is processed after? | Rejected if the decision time has already expired |
+| Accepted before the deadline, committed after the deadline? | Still valid under the example's decision-time policy |
+| Does a retry after the deadline re-execute the operation? | No; only replay the committed result if idempotency matches |
 
-Chính sách có thể chọn thời điểm khác, chẳng hạn thời điểm nhận yêu cầu tại một cổng tin cậy. Khi đó phải xây dựng bằng chứng thời điểm nhận, kiểm soát hàng đợi, chống phát lại và giới hạn khoảng xử lý. Không thể triển khai chính sách đó bằng cách tin trường sentAt từ client.
+A policy may choose a different point in time, such as the request arrival time at a trusted gateway. In that case, you must build proof of receipt time, queue controls, replay protection, and bounded processing windows. You cannot implement that policy by trusting a `sentAt` field from the client.
 
-Bài này dùng chính sách theo **thời điểm quyết định trong transaction**. Việc chọn chính sách khác phải được thể hiện trong yêu cầu nghiệp vụ và mọi thành phần thực thi.
+This lesson uses a policy based on **decision time inside the transaction**. Choosing a different policy must be reflected in the business requirements and every enforcing component.
 
-## 3. Khoảng hiệu lực nửa kín
+## 3. Half-open validity interval
 
-Quy ước:
+Convention:
 
 ~~~text
 valid_from <= decision_time < expires_at
 ~~~
 
-Đây là khoảng [valid_from, expires_at): bao gồm điểm đầu và loại trừ điểm cuối.
+This is the interval [valid_from, expires_at): inclusive of the start point and exclusive of the end point.
 
-Giả sử:
+Suppose:
 
 ~~~text
 valid_from = 2026-11-22T03:00:00.000Z
 expires_at = 2026-11-22T03:05:00.000Z
 ~~~
 
-Các mốc này tương ứng 10:00 và 10:05 tại múi giờ UTC+07:00 trong ví dụ.
+These instants correspond to 10:00 and 10:05 in the UTC+07:00 timezone in the example.
 
-| decision_time | Kết quả về thời gian |
+| decision_time | Time evaluation result |
 | --- | --- |
-| 02:59:59.999Z | Chưa có hiệu lực |
-| 03:00:00.000Z | Có hiệu lực |
-| 03:04:59.999Z | Có hiệu lực |
-| 03:05:00.000Z | Đã hết hạn |
-| 03:05:00.001Z | Đã hết hạn |
+| 02:59:59.999Z | Not yet valid |
+| 03:00:00.000Z | Valid |
+| 03:04:59.999Z | Valid |
+| 03:05:00.000Z | Expired |
+| 03:05:00.001Z | Expired |
 
-Các giá trị trong bảng được minh họa với độ chính xác mili giây. Hệ thống dùng độ chính xác khác phải kiểm thử những điểm lân cận tương ứng.
+The values in the table are illustrated with millisecond precision. Systems using a different precision must test the corresponding adjacent points.
 
-Một hàm thuần theo phong cách Java:
+A pure function in Java style:
 
 ~~~java
 static boolean withinWindow(
@@ -83,149 +83,149 @@ static boolean withinWindow(
 }
 ~~~
 
-Trước khi sử dụng, dữ liệu phải thỏa valid_from < expires_at. Không coi khoảng bằng nhau hoặc thời hạn đảo ngược là một ưu đãi hợp lệ.
+Before use, the data must satisfy valid_from < expires_at. Do not treat an empty interval or an inverted range as a valid promotion.
 
-Hai lỗi đối xứng thường gặp:
-
-~~~text
-Sai: decision_time <= expires_at
-     -> chấp nhận ngay tại điểm hết hạn.
-
-Sai: chỉ coi là hết hạn khi decision_time > expires_at
-     -> bỏ lọt trường hợp decision_time = expires_at.
-~~~
-
-Cặp điều kiện nhất quán là:
+Two common symmetric bugs:
 
 ~~~text
-còn hiệu lực: decision_time < expires_at
-đã hết hạn:   decision_time >= expires_at
+Wrong: decision_time <= expires_at
+       -> accepts right at the expiration point.
+
+Wrong: treating as expired only when decision_time > expires_at
+       -> misses the case where decision_time = expires_at.
 ~~~
 
-Khoảng nửa kín cũng giúp ghép các phiên hiệu lực liên tiếp. Nếu phiên A kết thúc đúng lúc phiên B bắt đầu, không có một thời điểm thuộc cả hai phiên chỉ vì cả hai đều tính điểm cuối.
+The consistent pair of conditions is:
 
-## 4. Invariants và state machine
+~~~text
+still valid: decision_time < expires_at
+expired:     decision_time >= expires_at
+~~~
 
-Đối với báo giá, các invariant cần bảo vệ gồm:
+The half-open interval also helps stitch consecutive validity windows together. If window A ends right when window B starts, no single instant belongs to both windows just because both included their endpoints.
 
-1. Mỗi báo giá có một tenant, một subject được sử dụng và một nội dung được định danh rõ.
-2. valid_from và expires_at do máy chủ quản lý; valid_from < expires_at.
-3. Chỉ báo giá OPEN, đủ quyền và đủ điều kiện mới được chấp nhận.
-4. Thời điểm chấp nhận thỏa valid_from ≤ accepted_at < expires_at.
-5. Một báo giá chỉ tạo tối đa một kết quả chấp nhận có hiệu lực.
-6. Giá, tiền tệ và nội dung đơn hàng lấy từ phiên bản báo giá đã được máy chủ xác minh.
-7. Báo giá đã EXPIRED hoặc CANCELLED không được tự chuyển lại thành OPEN.
-8. Gửi lại yêu cầu không tạo đơn mới hoặc dùng lại quyền đã tiêu thụ.
-9. Tác vụ hết hạn không được hủy một lần chấp nhận đã commit hợp lệ.
-10. Gia hạn không được dựa trên trạng thái hay thời hạn đã đọc trước một thay đổi đồng thời.
+## 4. Invariants and state machine
+
+For a price quote, the invariants to protect include:
+
+1. Each quote has one tenant, one authorized subject, and clearly identified contents.
+2. valid_from and expires_at are managed by the server; valid_from < expires_at.
+3. Only an OPEN quote with sufficient authorization and satisfied conditions may be accepted.
+4. The acceptance time satisfies valid_from ≤ accepted_at < expires_at.
+5. One quote produces at most one valid acceptance result.
+6. Price, currency, and order contents are taken from the server-verified quote version.
+7. A quote that is EXPIRED or CANCELLED must not transition back to OPEN automatically.
+8. Resending a request does not create a new order or reuse an already consumed entitlement.
+9. An expiration job must not cancel an acceptance that has already committed validly.
+10. A renewal must not rely on state or expiration read before a concurrent modification.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> OPEN: Máy chủ phát hành
-    OPEN --> ACCEPTED: Đúng quyền, đúng phiên bản, còn hiệu lực
-    OPEN --> EXPIRED: Đến hạn và được đánh dấu
-    OPEN --> CANCELLED: Thu hồi theo quyền được cấp
+    [*] --> OPEN: Issued by server
+    OPEN --> ACCEPTED: Authorized, matching version, still valid
+    OPEN --> EXPIRED: Deadline reached and marked
+    OPEN --> CANCELLED: Revoked under granted authority
 ~~~
 
-Trạng thái OPEN không đồng nghĩa còn hạn. Nó chỉ cho biết chưa có chuyển trạng thái kết thúc được ghi nhận. API vẫn phải kiểm tra thời gian.
+The OPEN state does not mean still valid. It only indicates that no terminal state transition has been recorded yet. The API must still check the time.
 
-Ngược lại, ACCEPTED không tự biến thành EXPIRED khi thời gian trôi qua. Trong ví dụ, thời hạn giới hạn cơ hội chấp nhận báo giá; nó không tự hủy đơn hàng đã tạo hợp lệ. Nếu sản phẩm có thời hạn thanh toán đơn hàng, đó là một quy tắc riêng với trạng thái và deadline riêng.
+Conversely, ACCEPTED does not automatically turn into EXPIRED as time passes. In the example, the expiration time limits the opportunity to accept the quote; it does not automatically cancel an order that was validly created. If the product has an order payment deadline, that is a separate rule with its own state and deadline.
 
-Có thể phân biệt:
+We can distinguish:
 
-- **Hiệu lực suy ra:** tính từ trạng thái, phiên bản, quyền và thời gian hiện tại.
-- **Trạng thái được lưu:** phục vụ điều phối vòng đời, truy vấn và kiểm toán.
+- **Derived validity:** computed from state, version, permissions, and current time.
+- **Stored state:** serves lifecycle orchestration, querying, and auditing.
 
-Worker có thể cập nhật trạng thái được lưu chậm hơn thời điểm hết hạn. Sự chậm trễ đó không được kéo dài quyền sử dụng.
+A worker may update the stored state later than the expiration time. That delay must not extend the usage entitlement.
 
-## 5. Chọn đúng thời điểm quyết định
+## 5. Choosing the right decision time
 
-### 5.1. Những timestamp không thể dùng thay nhau
+### 5.1. Timestamps that cannot be used interchangeably
 
-Một request có thể đi qua các mốc:
+A request may pass through these points:
 
-| Mốc | Ý nghĩa |
+| Point | Meaning |
 | --- | --- |
-| client_sent_at | Client tự khai lúc gửi |
-| edge_received_at | Thành phần tiếp nhận ghi nhận request |
-| transaction_started_at | Bắt đầu transaction |
-| lock_acquired_at | Có đủ quyền truy cập độc quyền vào dữ liệu cần quyết định |
-| decision_time | Thời gian dùng để xét quy tắc nghiệp vụ |
-| committed_at | Kết quả transaction trở nên bền vững |
-| downstream_processed_at | Dịch vụ sau đó thực hiện tác vụ |
+| client_sent_at | Self-reported by the client when sending |
+| edge_received_at | Ingress component records the request |
+| transaction_started_at | Transaction begins |
+| lock_acquired_at | Exclusive access acquired on the data needed for the decision |
+| decision_time | Time used to evaluate the business rule |
+| committed_at | Transaction result becomes durable |
+| downstream_processed_at | Downstream service executes the side effect |
 
-Nếu chính sách dùng decision_time, không thay bằng client_sent_at, transaction_started_at hoặc thời gian đã đọc trước khi chờ khóa.
+If the policy uses decision_time, do not substitute client_sent_at, transaction_started_at, or a time read before waiting for a lock.
 
-Ví dụ:
+Example:
 
 ~~~text
-10:04:59.900  Request bắt đầu, ứng dụng đọc "chưa hết hạn".
-10:04:59.950  Request chờ khóa do transaction khác giữ.
-10:05:00.200  Có khóa báo giá.
-10:05:00.210  Ứng dụng tạo đơn dựa trên kết quả kiểm tra cũ.
+10:04:59.900  Request starts, application reads "not yet expired".
+10:04:59.950  Request waits for a lock held by another transaction.
+10:05:00.200  Acquires lock on the quote.
+10:05:00.210  Application creates order based on the stale check result.
 ~~~
 
-Request này phải bị từ chối trong chính sách của bài. Thông tin “chưa hết hạn” tại 10:04:59.900 không còn chứng minh điều kiện tại thời điểm quyết định.
+This request must be rejected under this lesson's policy. The “not yet expired” information at 10:04:59.900 no longer proves the condition holds at the decision time.
 
-### 5.2. Kiểm tra sau khi có đủ dữ liệu được bảo vệ
+### 5.2. Checking after acquiring all protected data
 
-Trình tự phù hợp:
+A suitable sequence:
 
 ~~~text
-xác thực
--> vào transaction
--> xử lý idempotency
--> lấy các khóa cần thiết
--> đọc lại trạng thái và phiên bản
--> kiểm tra quyền, nội dung, điều kiện phê duyệt
--> lấy decision_time từ nguồn chuẩn
--> kiểm tra cửa sổ thời gian
--> ghi kết quả nghiệp vụ
+authenticate
+-> enter transaction
+-> handle idempotency
+-> acquire required locks
+-> re-read state and version
+-> check authorization, contents, approval conditions
+-> obtain decision_time from the authoritative source
+-> check time window
+-> write business result
 -> commit
 ~~~
 
-Nếu việc xác minh điều kiện cần gọi mạng, nên xử lý trước bằng một giao thức riêng rồi tái xác minh bằng chứng trong transaction. Không giữ khóa báo giá để chờ một dịch vụ bên ngoài trả lời.
+If condition verification requires network calls, handle them beforehand using a separate protocol and re-verify the evidence inside the transaction. Do not hold a lock on the quote while waiting for an external service to respond.
 
-Nếu nhiều hàng chính sách cần được bảo vệ, chúng cũng phải tham gia giao thức khóa hoặc kiểm tra phiên bản. Không đọc một điều kiện có thể bị thu hồi đồng thời rồi mặc định nó bất biến đến lúc commit.
+If multiple policy rows need protection, they must also participate in the locking or version-checking protocol. Do not read a condition that can be revoked concurrently and assume it remains immutable until commit.
 
-### 5.3. Quyết định trước hạn và commit sau hạn
+### 5.3. Decided before the deadline and committed after the deadline
 
-Ví dụ:
+Example:
 
 ~~~text
-10:04:59.999  Có đủ khóa, kiểm tra hợp lệ, ghi accepted_at.
-10:05:00.003  Commit thành công.
+10:04:59.999  Locks acquired, check passes, accepted_at written.
+10:05:00.003  Commit succeeds.
 ~~~
 
-Theo hợp đồng của bài, đây là lần chấp nhận hợp lệ vì accepted_at chính là decision_time trước hạn. Không gắn nhãn “chấp nhận muộn” bằng cách chỉ nhìn giờ trả HTTP.
+Under this lesson's contract, this is a valid acceptance because accepted_at is the decision_time before the deadline. Do not label it “late acceptance” merely by looking at the HTTP response timestamp.
 
-Nếu nghiệp vụ yêu cầu tác động phải hoàn tất trước deadline, một lần kiểm tra trước commit không chứng minh yêu cầu đó. Cần thiết kế ranh giới thực thi phù hợp và kiểm soát tại nơi phát sinh tác động. Việc ghi accepted_at = thời điểm trước hạn không làm cho một tác động thực tế xảy ra sau hạn trở thành trước hạn.
+If the business requires the side effect to finish before the deadline, a pre-commit check does not prove that requirement. You must design appropriate execution boundaries and enforce controls where the side effect occurs. Writing accepted_at = a pre-deadline timestamp does not make an actual side effect occurring after the deadline happen before the deadline.
 
-Tương tự, một tác vụ dài bắt đầu khi quyền còn hạn có được tiếp tục sau hạn hay không phải được quy định riêng. “Được bắt đầu” và “được tiếp tục sử dụng tài nguyên” là hai quyền khác nhau.
+Similarly, whether a long-running task started while the entitlement was valid may continue after expiration must be specified separately. “Permitted to start” and “permitted to continue using the resource” are two different entitlements.
 
-## 6. Nguồn thời gian và giả định đồng hồ
+## 6. Time sources and clock assumptions
 
-### 6.1. Client không quyết định đồng hồ nghiệp vụ
+### 6.1. The client does not decide the business clock
 
-Không nhận now, acceptedAt hoặc expiresAt từ request làm căn cứ cấp quyền. Client có thể chỉnh đồng hồ, gửi lại request cũ hoặc sửa trường dữ liệu.
+Do not accept now, acceptedAt, or expiresAt from the request as the basis for granting access. A client can alter its clock, replay an old request, or tamper with payload fields.
 
-Nếu client gửi mã báo giá, máy chủ phải tra báo giá hoặc xác minh chứng cứ được ký phù hợp. Chữ ký bảo vệ dữ liệu khỏi bị sửa; việc còn hạn vẫn phải được máy chủ đánh giá theo nguồn thời gian của chính sách.
+If the client sends a quote code, the server must look up the quote or verify suitably signed evidence. A signature protects data from tampering; whether it is still valid must still be evaluated by the server against the policy's time source.
 
-Đồng hồ đếm ngược trên giao diện chỉ hỗ trợ trải nghiệm. Khi UI hiển thị còn một giây nhưng transaction quyết định sau hạn, kết quả đúng vẫn là hết hạn.
+A countdown timer in the UI only supports user experience. When the UI shows one second remaining but the transaction decides after the deadline, the correct result is still expired.
 
-### 6.2. Dùng một nguồn chuẩn trong miền nhất quán
+### 6.2. Use one authoritative source within the consistency domain
 
-Ví dụ chọn thời gian từ cơ sở dữ liệu đang quyết định ghi báo giá. Mọi instance phải tuân theo lựa chọn đó.
+For example, choose time from the database making the write decision for the quote. Every instance must follow that choice.
 
-Cần phân biệt:
+Distinguish between:
 
-- Thời điểm bắt đầu transaction.
-- Thời điểm bắt đầu câu lệnh.
-- Đồng hồ thực tại lúc biểu thức được đánh giá.
+- Transaction start time.
+- Statement start time.
+- Actual wall clock at the moment the expression is evaluated.
 
-Các hệ quản trị có thể cung cấp những hàm với ngữ nghĩa khác nhau. Không mặc định một biểu thức tên “current time” trả thời gian thực sau khi chờ khóa. Lớp truy cập dữ liệu phải chọn và kiểm chứng đúng ngữ nghĩa của hệ quản trị đang dùng.
+Database engines may provide functions with different semantics. Do not assume an expression named “current time” returns actual time after waiting on a lock. The data access layer must choose and verify the exact semantics of the database engine in use.
 
-Một abstraction có thể là:
+A possible abstraction:
 
 ~~~java
 interface DecisionTimeSource {
@@ -233,96 +233,96 @@ interface DecisionTimeSource {
 }
 ~~~
 
-Tên phương thức thể hiện hợp đồng cần triển khai; nó không phải API chuẩn của JDBC. Khi kiểm thử tích hợp, phải chứng minh thời gian trả về không bị cố định ở lúc transaction bắt đầu.
+The method name expresses the contract to implement; it is not a standard JDBC API. In integration tests, you must prove the returned time is not pinned to when the transaction started.
 
-### 6.3. UTC không thay thế đồng bộ đồng hồ
+### 6.3. UTC does not replace clock synchronization
 
-Dùng UTC giúp biểu diễn cùng một instant thống nhất. Nó không tự làm hai máy có cùng giờ.
+Using UTC provides a uniform representation of the same instant. It does not automatically make two machines have the same time.
 
-Hai máy cùng dùng UTC nhưng lệch nhau vài giây vẫn có thể cho hai quyết định khác nhau gần deadline. Cần vận hành nguồn thời gian đáng tin cậy, theo dõi sai lệch và xác định phản ứng khi mất độ tin cậy.
+Two machines both using UTC that differ by a few seconds can still make different decisions near the deadline. You must operate a reliable time source, monitor drift/skew, and define the response when reliability is lost.
 
-Nếu đồng hồ lùi, chỉ so sánh thời gian có thể làm một bản ghi OPEN dường như còn hạn trở lại. Trạng thái EXPIRED đã được ghi bền vững giúp ngăn mở lại bản ghi đó, nhưng không giải quyết mọi sai lệch đồng hồ của các bản ghi chưa được đánh dấu.
+If a clock steps backward, comparing time alone can make an OPEN record appear valid again. A durably persisted EXPIRED state helps prevent reopening that record, but does not solve all clock skew issues for records not yet marked.
 
-Không thêm một khoảng chấp nhận sau hạn chỉ để che lỗi đồng hồ. Nếu cần biên an toàn, phải quy định rõ nó làm quyết định thận trọng hơn như thế nào và ảnh hưởng quyền lợi người dùng ra sao.
+Do not add a post-deadline acceptance buffer merely to mask clock bugs. If a safety margin is needed, specify explicitly how it makes decisions more conservative and how it affects user entitlements.
 
-### 6.4. Đồng hồ đơn điệu dùng cho mục đích khác
+### 6.4. Monotonic clocks serve a different purpose
 
-Trong Java, phép đo thời lượng nội bộ bằng nguồn đơn điệu phù hợp để đo timeout hoặc độ trễ trong một tiến trình. Nó không cung cấp timestamp nghiệp vụ có thể lưu rồi so sánh trên nhiều máy.
+In Java, internal duration measurements using a monotonic source are suitable for measuring timeouts or latency within a single process. It does not provide a business timestamp that can be stored and compared across multiple machines.
 
-Không lưu một giá trị như System.nanoTime() làm expires_at, không truyền nó sang máy khác để so sánh với epoch time.
+Do not store a value like System.nanoTime() as expires_at, and do not send it to another machine to compare against epoch time.
 
-Nên tách:
+Separate:
 
-- Deadline nghiệp vụ: instant tuyệt đối theo nguồn chuẩn.
-- Timeout request, thời gian chờ khóa và backoff: ngân sách xử lý kỹ thuật.
+- Business deadline: an absolute instant from the authoritative source.
+- Request timeout, lock wait time, and backoff: technical processing budgets.
 
-Request chưa hết timeout không có nghĩa báo giá vẫn còn hiệu lực.
+A request that has not timed out does not mean the quote is still valid.
 
-## 7. Độ chính xác, làm tròn và múi giờ
+## 7. Precision, rounding, and time zones
 
-### 7.1. Timestamp phải có biểu diễn chuẩn
+### 7.1. Timestamps must have a canonical representation
 
-Một ứng dụng có thể nhận Instant chính xác đến nano giây, lưu DB ở micro giây và trả JSON ở mili giây. Nếu không có quy ước, ba nơi có thể đang so sánh ba deadline khác nhau.
+An application might receive an Instant with nanosecond precision, store it in the DB at microsecond precision, and return JSON in milliseconds. Without a convention, three places may be comparing three different deadlines.
 
-Nên quyết định:
+Decide on:
 
-1. Độ chính xác nghiệp vụ được hỗ trợ.
-2. Quy tắc chuẩn hóa deadline khi phát hành.
-3. Cách driver và cột thời gian lưu giá trị.
-4. Giá trị chuẩn dùng để ký, trả API, so sánh và kiểm toán.
+1. Supported business precision.
+2. Deadline normalization rule at issuance.
+3. How the driver and time column store values.
+4. The canonical value used for signing, API responses, comparisons, and auditing.
 
-Ví dụ, nếu hệ thống công bố deadline ở mili giây, hãy lưu và sử dụng cùng deadline chuẩn đó. Không ký một timestamp có nhiều chữ số hơn rồi lưu một giá trị đã được làm tròn khác đi.
+For example, if the system publishes deadlines in milliseconds, store and use that same canonical deadline. Do not sign a timestamp with more fractional digits and then store a differently rounded value.
 
-Lỗi nguy hiểm:
+Dangerous bug:
 
 ~~~text
 expires_at = 10:05:00.500
-now thực   = 10:05:00.900
+actual now = 10:05:00.900
 
-Ứng dụng cắt riêng now xuống giây:
-now dùng để kiểm tra = 10:05:00.000
+Application truncates only now to seconds:
+now used for check = 10:05:00.000
 
-Kết quả sai: cho rằng now < expires_at.
+Wrong result: concludes now < expires_at.
 ~~~
 
-Không cắt riêng thời điểm hiện tại về độ chính xác thấp hơn deadline. Nếu việc chuẩn hóa có thể thay đổi quyền ở biên, phải định nghĩa và kiểm thử nó như một phần của chính sách.
+Do not truncate only the current time to a lower precision than the deadline. If normalization can change entitlement at the boundary, it must be defined and tested as part of the policy.
 
-Không dùng số thực cho epoch time rồi so sánh tiền hậu tố thập phân bằng cảm tính. Chọn kiểu thời gian hoặc số nguyên đơn vị thời gian đã được thống nhất.
+Do not use floating-point numbers for epoch time and compare decimal digits intuitively. Choose a proper temporal type or an agreed integer time unit.
 
-### 7.2. Duration khác quy tắc lịch địa phương
+### 7.2. Duration differs from local calendar rules
 
-“Hết hạn sau 24 giờ” có thể được mô hình hóa bằng một Duration từ instant phát hành. “Hết hạn cuối ngày tại địa phương của sự kiện” cần một múi giờ và quy tắc lịch cụ thể.
+“Expires after 24 hours” can be modeled as a Duration from the issuance instant. “Expires at end of day in the event's local time” requires a specific time zone and calendar rule.
 
-Đối với quy tắc lịch, máy chủ phải xác định ngày, múi giờ, cách xử lý mốc địa phương không tồn tại hoặc xuất hiện hai lần tại nơi có chuyển giờ theo mùa, rồi chuyển thành instant chuẩn.
+For calendar rules, the server must determine the date, time zone, and how to handle non-existent or ambiguous local times in regions with seasonal time changes (DST), then convert to a canonical instant.
 
-Không dùng chuỗi thời gian thiếu offset hoặc timezone khi nó làm deadline mơ hồ. Không để timezone của máy triển khai tự thay đổi ý nghĩa thời hạn.
+Do not use time strings missing an offset or timezone when that makes the deadline ambiguous. Do not let the deployment host's timezone silently change the meaning of a deadline.
 
-Đối với cuối ngày, có thể biểu diễn bằng **đầu ngày kế tiếp làm điểm cuối loại trừ** thay vì tự tạo “23:59:59.999” rồi giả định đó là độ chính xác lớn nhất của hệ thống.
+For end of day, you can represent it as **the start of the next day as an exclusive endpoint** instead of inventing “23:59:59.999” and assuming that is the system's finest precision.
 
-## 8. Thực thi nguyên tử với dữ liệu nghiệp vụ
+## 8. Atomic enforcement with business data
 
-### 8.1. Dữ liệu cần gắn với quyền có thời hạn
+### 8.1. Data that must be bound to a time-limited entitlement
 
-Một bản ghi price_quote có thể chứa:
+A `price_quote` record may contain:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| tenant_id, quote_id | Định danh và phạm vi đối tượng |
-| subject_id | Chủ thể được dùng |
-| state | OPEN, ACCEPTED, EXPIRED hoặc CANCELLED |
-| valid_from, expires_at | Cửa sổ hiệu lực chuẩn |
-| version | Phiên bản nội dung và chính sách cần kiểm tra |
-| amount_minor, currency | Giá do máy chủ quyết định |
-| items_digest | Định danh nội dung hàng hóa đã báo giá |
-| accepted_at, accepted_order_id | Bằng chứng kết quả chấp nhận |
+| tenant_id, quote_id | Object identifier and scope |
+| subject_id | Authorized subject |
+| state | OPEN, ACCEPTED, EXPIRED, or CANCELLED |
+| valid_from, expires_at | Canonical validity window |
+| version | Content and policy version to check |
+| amount_minor, currency | Server-determined price |
+| items_digest | Identifier of the quoted item contents |
+| accepted_at, accepted_order_id | Evidence of the acceptance outcome |
 
-Cần các ràng buộc phù hợp như valid_from < expires_at, trạng thái hợp lệ và không có nhiều đơn dùng cùng một báo giá. Khóa duy nhất theo tenant và quote_id tại quan hệ đơn hàng là một lớp bảo vệ cho invariant dùng một lần.
+Appropriate constraints are needed such as valid_from < expires_at, valid state values, and no multiple orders using the same quote. A unique key on tenant and quote_id in the orders relation is an additional layer protecting the single-use invariant.
 
-Nếu client thay danh sách hàng hóa, số lượng, subject hoặc điều kiện làm thay đổi giá, không tiếp tục dùng báo giá cũ chỉ vì expires_at chưa tới. Hạn sử dụng không thay thế kiểm tra nội dung được phê duyệt.
+If the client changes the item list, quantity, subject, or conditions that alter the price, do not continue using the old quote just because expires_at has not arrived. The expiration time does not replace verification of approved contents.
 
-### 8.2. Cập nhật có điều kiện
+### 8.2. Conditional update
 
-Sau khi lấy khóa hàng báo giá và các hàng liên quan, ứng dụng lấy decision_time mới. Câu lệnh minh họa:
+After acquiring locks on the quote row and related rows, the application obtains a fresh decision_time. Illustrative statement:
 
 ~~~sql
 UPDATE price_quote
@@ -339,15 +339,15 @@ WHERE tenant_id = :tenant_id
   AND :decision_time < expires_at;
 ~~~
 
-Chỉ khi ảnh hưởng đúng một hàng mới được tiếp tục tạo đơn theo dữ liệu báo giá đã xác minh. Cập nhật báo giá, tạo đơn và ghi kết quả idempotency phải cùng transaction. Nếu tạo đơn thất bại, rollback cả việc đánh dấu ACCEPTED.
+Only when exactly one row is affected may execution proceed to create the order from the verified quote data. Updating the quote, creating the order, and recording the idempotency result must be in the same transaction. If order creation fails, roll back marking ACCEPTED as well.
 
-Không coi “0 hàng bị cập nhật” là thành công. Nguyên nhân có thể là hết hạn, sai phiên bản, sai trạng thái hoặc sai đối tượng; đọc và phân loại dưới cơ chế nhất quán phù hợp, đồng thời tránh tiết lộ đối tượng ngoài quyền.
+Do not treat “0 rows updated” as success. The cause may be expiration, version mismatch, wrong state, or wrong subject; read and classify under an appropriate consistency mechanism while avoiding leaking out-of-scope objects.
 
-Câu SQL dùng một tham số decision_time cho toàn bộ quyết định. Nếu mỗi chỗ trong câu lệnh hoặc trong nhiều câu lệnh lấy một now khác nhau, ranh giới có thể trở nên khó giải thích và kiểm toán.
+The SQL statement uses a single decision_time parameter for the entire decision. If different places in the statement or across multiple statements fetch different `now` values, the boundary can become difficult to explain and audit.
 
-### 8.3. Mã giả Java cho một luồng đầy đủ
+### 8.3. Java pseudocode for a complete flow
 
-Đây là cấu trúc minh họa; tx, idem, quotes, orders và timeSource là abstraction của ứng dụng.
+This is an illustrative structure; tx, idem, quotes, orders, and timeSource are application abstractions.
 
 ~~~java
 AcceptResult acceptQuote(AuthContext auth, AcceptCommand cmd) {
@@ -402,24 +402,24 @@ AcceptResult acceptQuote(AuthContext auth, AcceptCommand cmd) {
 }
 ~~~
 
-Các điều kiện để ví dụ có ý nghĩa:
+Conditions for the example to hold:
 
-- Tất cả truy cập dữ liệu có liên quan dùng cùng connection và transaction.
-- tx.required chỉ trả kết quả ra ngoài sau commit thành công.
-- quotes.acceptExactlyOnce kiểm tra số hàng cập nhật; xung đột làm rollback.
-- Giá và nội dung đơn hàng lấy từ quote đã xác minh, không từ giá client gửi.
-- Quyền và điều kiện phê duyệt có thể thay đổi phải được bảo vệ theo giao thức đồng thời của ứng dụng.
-- Kết quả hết hạn là một giá trị nghiệp vụ để transaction có thể commit EXPIRED, không phải exception mặc định làm rollback việc đánh dấu.
-- Ví dụ lưu cả một số kết quả từ chối trong idempotency. Retry cùng key phát lại kết quả ban đầu; muốn thử một lần nghiệp vụ mới sau thay đổi hợp lệ thì cần theo hợp đồng API tương ứng.
-- Những lỗi kỹ thuật hoặc vi phạm invariant phải rollback, không bị chuyển thành kết quả thành công.
+- All related data access uses the same connection and transaction.
+- tx.required returns the result outside only after a successful commit.
+- quotes.acceptExactlyOnce checks the updated row count; conflicts cause rollback.
+- Order price and contents are taken from the verified quote, not from client-submitted prices.
+- Permissions and approval conditions that can change must be protected under the application's concurrency protocol.
+- An expiration outcome is a business value so the transaction can commit EXPIRED, rather than a default exception that rolls back marking it expired.
+- The example stores some rejection results in idempotency as well. Retrying with the same key replays the original result; trying a new business attempt after a valid change must follow the corresponding API contract.
+- Technical errors or invariant violations must roll back, never be converted into a success outcome.
 
-Sau khi service trả kết quả đã commit, lớp HTTP mới ánh xạ nó thành phản hồi. Tránh nhầm giữa “trả lỗi nghiệp vụ” và “bắt buộc rollback mọi thay đổi”, nhất là khi cần ghi nhận hết hạn.
+Only after the service returns the committed result does the HTTP layer map it to a response. Avoid confusing “returning a business error” with “forcing rollback of every change”, especially when expiration needs to be recorded.
 
-## 9. Worker hết hạn và gia hạn đồng thời
+## 9. Expiration workers and concurrent renewals
 
-### 9.1. Worker không quyết định quyền sử dụng thay API
+### 9.1. Workers do not decide usage entitlement on behalf of the API
 
-Worker thường quét ứng viên:
+A worker typically scans candidates:
 
 ~~~sql
 SELECT tenant_id, quote_id, version
@@ -428,16 +428,16 @@ WHERE state = 'OPEN'
   AND expires_at <= :scan_time;
 ~~~
 
-Danh sách đó có thể cũ trước khi worker xử lý. Với từng ứng viên, cần:
+That list may become stale before the worker processes it. For each candidate, it must:
 
-1. Bắt đầu transaction.
-2. Lấy khóa theo cùng giao thức với API chấp nhận và gia hạn.
-3. Đọc lại trạng thái, version và expires_at.
-4. Lấy decision_time hiện tại sau khi có khóa.
-5. Chỉ chuyển OPEN → EXPIRED nếu deadline hiện hành đã tới.
-6. Commit rồi mới công bố kết quả xử lý.
+1. Start a transaction.
+2. Acquire locks using the same protocol as the acceptance and renewal APIs.
+3. Re-read state, version, and expires_at.
+4. Obtain the current decision_time after acquiring the locks.
+5. Transition OPEN → EXPIRED only if the current deadline has arrived.
+6. Commit before publishing the processing outcome.
 
-Cập nhật có điều kiện minh họa:
+Illustrative conditional update:
 
 ~~~sql
 UPDATE price_quote
@@ -450,198 +450,198 @@ WHERE tenant_id = :tenant_id
   AND expires_at <= :decision_time;
 ~~~
 
-locked_version phải là phiên bản vừa đọc dưới khóa, không phải giá trị cũ từ lúc quét. Nếu ứng dụng dùng cách cập nhật optimistic thay cho khóa, phải kiểm tra xung đột và đọc lại theo giao thức được thiết kế.
+locked_version must be the version just read under the lock, not the stale value from scan time. If the application uses optimistic updates instead of locks, it must check for conflicts and re-read according to the designed protocol.
 
-Nếu API đã chấp nhận báo giá trước đó, state không còn OPEN và worker không được đổi ACCEPTED thành EXPIRED. Hai worker cùng xử lý chỉ được có tối đa một chuyển trạng thái hữu hiệu.
+If the API has already accepted the quote earlier, state is no longer OPEN and the worker must not change ACCEPTED to EXPIRED. Two workers processing concurrently must produce at most one effective state transition.
 
-Nếu worker dừng một giờ, báo giá quá hạn vẫn phải bị API từ chối ngay bằng predicate thời gian. Không phụ thuộc lịch cron để thi hành điều kiện cấp quyền.
+If the worker is stopped for an hour, overdue quotes must still be rejected immediately by the API via the time predicate. Do not depend on a cron schedule to enforce authorization conditions.
 
-### 9.2. Gia hạn là một quyền nghiệp vụ riêng
+### 9.2. Renewal is a separate business permission
 
-Một luồng gia hạn an toàn cần kiểm tra:
+A safe renewal flow must verify:
 
-- Actor có quyền gia hạn cho subject và báo giá này.
-- Báo giá còn OPEN.
-- Tại thời điểm quyết định, báo giá chưa hết hạn.
-- Phiên bản đúng với nội dung được phép gia hạn.
-- Số lần gia hạn và deadline tối đa chưa vượt chính sách.
-- Deadline mới do máy chủ tính và thực sự hợp lệ.
+- The actor has permission to renew for this subject and quote.
+- The quote is still OPEN.
+- At the decision time, the quote has not expired.
+- The version matches the content allowed to be renewed.
+- The renewal count and maximum deadline have not exceeded policy.
+- The new deadline is computed by the server and is genuinely valid.
 
-Việc đổi expires_at và tăng version phải cùng transaction. Nếu có token hoặc tài liệu được ký theo phiên bản, cần phát hành lại bằng chứng tương ứng.
+Changing expires_at and incrementing version must happen in the same transaction. If there are tokens or documents signed against the version, the corresponding evidence must be re-issued.
 
-Không dùng endpoint gia hạn như một cách chuyển EXPIRED → OPEN. Nếu sản phẩm cho phép cấp lại báo giá sau hết hạn, đó phải là quyết định mới: kiểm tra lại giá, nội dung, quyền và điều kiện phê duyệt.
+Do not use a renewal endpoint as a way to transition EXPIRED → OPEN. If the product allows re-issuing a quote after expiration, that must be a new decision: re-verify price, contents, permissions, and approval conditions.
 
-Đặt deadline mới bằng now + TTL trong mọi lần ping có thể tạo quyền sống vô hạn. Một giới hạn tuyệt đối theo thời điểm phát hành hoặc chiến dịch giúp chặn cách lạm dụng đó.
+Setting the new deadline to now + TTL on every ping can create an infinitely lived entitlement. An absolute cap relative to issuance or campaign time helps block that abuse.
 
-### 9.3. Kịch bản đua cần có kết quả rõ ràng
+### 9.3. Racing scenarios must have clear outcomes
 
-| Thứ tự quyết định | Kết quả |
+| Decision order | Outcome |
 | --- | --- |
-| Gia hạn có khóa trước hạn, ghi deadline mới và commit | Worker sau đó phải dùng deadline mới |
-| Worker có khóa khi đã tới hạn, commit EXPIRED | Gia hạn sau đó bị từ chối |
-| Request gia hạn đến trước hạn nhưng chờ khóa đến sau hạn | Bị từ chối theo chính sách thời điểm quyết định |
-| Chấp nhận đã commit ACCEPTED | Không gia hạn hoặc thu hồi hết hạn báo giá đó nữa |
+| Renewal acquires lock before deadline, writes new deadline, and commits | Subsequent worker must use the new deadline |
+| Worker acquires lock when deadline has arrived, commits EXPIRED | Subsequent renewal is rejected |
+| Renewal request arrives before deadline but waits for lock until after deadline | Rejected under the decision-time policy |
+| Acceptance committed as ACCEPTED | Neither renew nor expire-revoke that quote anymore |
 
-Mọi đường ghi phải dùng cùng thứ tự khóa cho các hàng chung. Nếu một endpoint khóa quote trước còn worker khóa một tài nguyên liên quan trước theo thứ tự ngược lại, nguy cơ deadlock tăng. Quy trình retry phải chạy lại toàn bộ transaction với một decision_time mới, không tái sử dụng kết quả kiểm tra thời gian của lần đã rollback.
+All write paths must use the same lock ordering for shared rows. If one endpoint locks quote first while a worker locks a related resource first in reverse order, deadlock risk increases. Retry logic must re-run the entire transaction with a new decision_time, never reusing the time check result from the rolled-back attempt.
 
-## 10. Retry và idempotency tại ranh giới hết hạn
+## 10. Retries and idempotency at the expiration boundary
 
-### 10.1. Phát lại kết quả không phải chấp nhận lần nữa
+### 10.1. Replaying a result is not accepting again
 
-Giả sử lần đầu:
+Suppose on the first attempt:
 
 ~~~text
-10:04:59.980  Chấp nhận báo giá và tạo đơn O1.
-10:04:59.990  Commit thành công.
-10:05:00.100  Client mất phản hồi, gửi lại cùng key.
+10:04:59.980  Accept quote and create order O1.
+10:04:59.990  Commit succeeds.
+10:05:00.100  Client loses response, resends with the same key.
 ~~~
 
-Hệ thống nên trả kết quả O1 đã ghi. Không tạo O2; cũng không phủ nhận lần chấp nhận hợp lệ chỉ vì thời điểm phát lại đã qua expires_at.
+The system should return the recorded O1 result. Do not create O2; and do not repudiate a valid acceptance merely because the replay time is past expires_at.
 
-Lần gọi thứ hai đang hỏi kết quả của quyết định cũ, không xin một quyết định mới. Vì vậy:
+The second call is asking for the outcome of the prior decision, not requesting a new decision. Therefore:
 
-- Xử lý idempotency phải có thể nhận diện kết quả đã commit trước khi thực hiện lại thao tác.
-- Key phải gắn với tenant, actor, loại thao tác và dấu vân tay nội dung.
-- Cùng key nhưng khác quote, subject hoặc version phải bị từ chối xung đột.
-- Chỉ người có quyền đọc kết quả mới nhận được nội dung phát lại.
+- Idempotency handling must be able to recognize the committed result before re-executing the operation.
+- The key must be scoped to tenant, actor, operation type, and content fingerprint.
+- Same key with a different quote, subject, or version must be rejected as a conflict.
+- Only someone authorized to read the result may receive the replayed content.
 
-Nếu transaction đầu rollback hoặc chưa commit, không được phát lại một kết quả thành công chưa tồn tại bền vững.
+If the first transaction rolled back or has not committed, do not replay a success result that does not durably exist.
 
-### 10.2. Mỗi kết quả phát lại có phạm vi rõ ràng
+### 10.2. Each replayed result has an explicit scope
 
-Phản hồi “đã tạo đơn O1” không phải một token cho mọi thao tác tương lai. Đơn hàng có thể có trạng thái hoặc thời hạn riêng. Một endpoint mới vẫn phải kiểm tra quyền hiện hành và quy tắc thời gian áp dụng cho hành động đó.
+A response “created order O1” is not a token for all future operations. The order may have its own states or deadlines. A new endpoint must still check current permissions and the time rules applicable to that action.
 
-Nếu hệ thống lưu kết quả “chưa có hiệu lực” hoặc “hết hạn” cho một key, retry cùng key phát lại kết quả đó theo hợp đồng. Sau khi báo giá được thay đổi hợp lệ, một lần thử nghiệp vụ mới phải được phân biệt rõ. Đổi key không được vượt ràng buộc một lần chấp nhận cho cùng báo giá.
+If the system stores a “not yet valid” or “expired” result for a key, retrying with the same key replays that result per contract. After the quote is validly modified, a new business attempt must be clearly distinguished. Changing the key must not bypass the single-acceptance constraint for the same quote.
 
-### 10.3. Retry sau lỗi đồng thời phải lấy giờ mới
+### 10.3. Retries after concurrency errors must fetch fresh time
 
-Ví dụ:
+Example:
 
-1. Transaction A quyết định lúc 10:04:59.900.
-2. A bị hủy do deadlock.
-3. Ứng dụng retry lúc 10:05:00.100.
+1. Transaction A evaluates at 10:04:59.900.
+2. A is aborted due to deadlock.
+3. Application retries at 10:05:00.100.
 
-Lần đầu chưa commit nên không tạo quyền đã chấp nhận. Lần retry phải lấy thời gian mới và bị từ chối nếu đã hết hạn. Không giữ biến decision_time của lần trước ngoài vòng retry rồi dùng lại.
+The first attempt did not commit, so it created no accepted entitlement. The retry must fetch a fresh time and be rejected if expired. Do not keep the previous attempt's decision_time variable outside the retry loop and reuse it.
 
-Thời gian lưu idempotency cũng phải phù hợp khoảng retry được hỗ trợ. Xóa bản ghi quá sớm có thể khiến request muộn bị nhận diện là lần mới; ràng buộc dùng báo giá một lần vẫn phải bảo vệ dữ liệu ngay cả khi bản ghi idempotency đã được dọn.
+Idempotency retention duration must also match the supported retry window. Deleting records too early can cause a late request to be treated as a new attempt; the single-use quote constraint must still protect the data even after idempotency records are cleaned up.
 
-## 11. Cache, token và việc dọn dữ liệu
+## 11. Caching, tokens, and data cleanup
 
-### 11.1. Cache không phải nơi quyết định cuối cùng
+### 11.1. Cache is not the final decision authority
 
-Cache có thể chứa báo giá OPEN trước khi nó hết hạn hoặc bị thu hồi. TTL của cache chủ yếu quyết định lúc hệ thống nên bỏ bản sao; nó không thay thế điều kiện cấp quyền.
+A cache may hold an OPEN quote before it expires or is revoked. Cache TTL mainly decides when the system should drop a copy; it does not replace authorization checks.
 
-Đối với thao tác có tác động như chấp nhận báo giá:
+For state-changing operations such as accepting a quote:
 
-- Không chỉ đọc cache hoặc replica có thể trễ để kết luận còn hiệu lực.
-- Tái xác minh tại nơi quyết định ghi có cơ chế nhất quán phù hợp.
-- Luôn kiểm tra expires_at; không chờ key biến mất khỏi cache.
-- Nếu cache phục vụ hiển thị, phản hồi có thể mang deadline chuẩn để UI tự cập nhật.
+- Do not read only from cache or a potentially lagging replica to conclude validity.
+- Re-verify at the write decision point with an appropriate consistency mechanism.
+- Always check expires_at; do not wait for the key to disappear from cache.
+- If a cache serves display, the response can carry the canonical deadline so the UI can update itself.
 
-Thời điểm hệ thống cache hoặc cơ sở dữ liệu vật lý xóa bản ghi có thể muộn hơn deadline. Bản ghi còn tồn tại không chứng minh quyền còn hiệu lực.
+When a cache or database physically deletes a record may be later than the deadline. The continued existence of a record does not prove the entitlement is still valid.
 
-### 11.2. Token có chữ ký vẫn cần đúng ngữ nghĩa
+### 11.2. Signed tokens still need proper semantics
 
-Một token báo giá có thể ràng buộc quote_id, tenant, subject, version, nội dung và expires_at. Máy chủ cần kiểm tra chữ ký cùng các điều kiện sử dụng theo chính sách.
+A quote token can bind quote_id, tenant, subject, version, contents, and expires_at. The server must verify the signature along with usage conditions per policy.
 
-Các vấn đề chữ ký không tự giải quyết:
+Issues a signature does not solve by itself:
 
-- Token đúng nhưng đã hết hạn.
-- Token của tenant hoặc subject khác.
-- Báo giá đã bị thu hồi.
-- Token phiên bản cũ sau khi báo giá đổi giá hoặc deadline.
-- Token hợp lệ được dùng lặp để tạo nhiều đơn.
+- Valid token that has already expired.
+- Token belonging to a different tenant or subject.
+- Quote that has been revoked.
+- Token for an old version after the quote's price or deadline changed.
+- Valid token reused repeatedly to create multiple orders.
 
-Nếu cần thu hồi tức thời, dùng một lần hoặc kiểm tra phiên bản hiện hành, thiết kế thường cần trạng thái máy chủ hoặc cơ chế tương đương. Một token chỉ có chữ ký không tự ghi nhận lần tiêu thụ.
+If immediate revocation, single use, or current-version verification is required, the design usually needs server-side state or an equivalent mechanism. A signed token alone does not record consumption.
 
-Không cho deadline trong token ghi đè thời hạn hiện hành của bản ghi. Phải xác định rõ token là bằng chứng cho phiên bản nào và nguồn nào có thẩm quyền quyết định khi dữ liệu khác nhau.
+Do not let a deadline inside a token override the current deadline of the stored record. It must be clearly specified which version the token evidences and which source is authoritative when data differs.
 
-### 11.3. Hết hiệu lực khác hết thời gian lưu
+### 11.3. Expiration differs from retention expiration
 
-Một báo giá hết hạn có thể cần giữ để kiểm toán, đối soát hoặc giải quyết retry. Bản ghi idempotency và sự kiện liên quan cũng có thời gian lưu riêng.
+An expired quote may need to be kept for auditing, reconciliation, or retry resolution. Idempotency records and related events also have their own retention periods.
 
-Tách ít nhất:
+Separate at least:
 
-- valid_from: bắt đầu được sử dụng.
-- expires_at: kết thúc quyền thực hiện thao tác.
-- retention deadline: lúc dữ liệu đủ điều kiện được dọn theo chính sách lưu trữ.
+- valid_from: start of usability.
+- expires_at: end of entitlement to perform the operation.
+- retention deadline: when data becomes eligible for cleanup under retention policy.
 
-Không xóa ngay toàn bộ bằng chứng tại expires_at nếu việc đó làm mất khả năng nhận diện retry hoặc điều tra quyết định đã xảy ra.
+Do not immediately delete all evidence at expires_at if doing so destroys the ability to recognize retries or investigate past decisions.
 
-## 12. Thông điệp bất đồng bộ và bằng chứng đến muộn
+## 12. Asynchronous messages and late-arriving evidence
 
-### 12.1. event_time khác processing_time
+### 12.1. event_time differs from processing_time
 
-Một callback có thể nói “đã phê duyệt lúc 10:04:59” nhưng chỉ đến hệ thống lúc 10:05:02.
+A callback may say “approved at 10:04:59” yet reach the system only at 10:05:02.
 
-Có hai loại chính sách:
+There are two types of policies:
 
-| Chính sách | Điều phải chứng minh |
+| Policy | What must be proven |
 | --- | --- |
-| Quyết định tại lúc hệ thống xử lý | decision_time hiện tại vẫn trong cửa sổ hiệu lực |
-| Công nhận sự kiện đã xảy ra trước hạn | Nguồn event_time đáng tin cậy, ràng buộc nội dung, điều kiện tiếp nhận muộn và chống phát lại |
+| Decide at system processing time | Current decision_time is still within the validity window |
+| Recognize an event that occurred before the deadline | Trusted event_time source, content binding, late-acceptance conditions, and replay protection |
 
-Chữ ký callback chỉ giúp xác minh nguồn và tính toàn vẹn theo giao thức; nó không tự quyết định sản phẩm có chấp nhận thông điệp đến muộn hay không.
+A callback signature only verifies origin and integrity per protocol; it does not by itself decide whether the product accepts late-arriving messages.
 
-Theo chính sách của bài, một callback tới sau hạn không được tự đặt accepted_at về quá khứ để vượt predicate. Nếu nghiệp vụ chọn công nhận sự kiện trước hạn, cần mô hình hóa bằng chứng và thời điểm nghiệp vụ đó rõ ràng, thay vì sửa timestamp cho vượt kiểm tra.
+Under this lesson's policy, a callback arriving after the deadline must not silently set accepted_at to the past to bypass the predicate. If the business chooses to honor a pre-deadline event, it must explicitly model that evidence and business timestamp rather than altering timestamps to pass the check.
 
-Client tự gửi một timestamp trong quá khứ không phải bằng chứng hợp lệ.
+A past timestamp self-submitted by the client is not valid evidence.
 
-### 12.2. Kết quả đã quyết định trước hạn có thể được xử lý sau
+### 12.2. Outcomes decided before the deadline may be processed later
 
-Nếu transaction đã chấp nhận hợp lệ và ghi outbox trước hạn, một consumer xử lý outbox sau hạn đang thực hiện hệ quả của quyết định đã ghi.
+If a transaction validly accepted and wrote an outbox entry before the deadline, a consumer processing the outbox after the deadline is executing the consequence of an already recorded decision.
 
-Consumer cần:
+The consumer must:
 
-- Xác thực sự kiện và ánh xạ tới quyết định đã commit.
-- Chống xử lý trùng theo định danh sự kiện hoặc nghiệp vụ.
-- Không tự tạo thêm quyết định chấp nhận.
-- Kiểm tra điều kiện hiện hành riêng nếu tác động đó còn phụ thuộc trạng thái mới.
+- Validate the event and map it to the committed decision.
+- Deduplicate processing by event or business identifier.
+- Never create an additional acceptance decision.
+- Check separate current conditions if the side effect also depends on newer state.
 
-Ví dụ gửi email xác nhận sau hạn không làm lần chấp nhận trước hạn trở thành sai. Ngược lại, cấp một quyền sử dụng mới sau hạn không được ngụy trang thành phát lại email hoặc xử lý lại callback.
+For example, sending a confirmation email after the deadline does not make a pre-deadline acceptance invalid. Conversely, granting a new usage entitlement after the deadline must not be disguised as replaying an email or reprocessing a callback.
 
-Outbox hỗ trợ liên kết quyết định local với việc phát thông điệp; nó không tự bảo đảm dịch vụ nhận chỉ gây tác động một lần. Nơi nhận vẫn cần idempotency hoặc cơ chế tương đương.
+Outbox helps link local decisions with message publishing; it does not guarantee the receiving service executes the side effect only once. The receiver still needs idempotency or an equivalent mechanism.
 
-## 13. Ân hạn và các quy tắc dễ kéo dài quyền ngoài ý muốn
+## 13. Grace periods and rules that easily extend entitlements unintentionally
 
-### 13.1. Ân hạn phải là chính sách công khai trong hệ thống
+### 13.1. Grace periods must be an explicit policy in the system
 
-Nếu có grace period G, cần xác định một deadline hiệu lực duy nhất:
+If there is a grace period G, define a single effective deadline:
 
 ~~~text
 effective_expires_at = nominal_expires_at + G
-hợp lệ khi valid_from <= t < effective_expires_at
+valid when valid_from <= t < effective_expires_at
 ~~~
 
-G do máy chủ quản lý, có giới hạn và gắn với phiên bản chính sách. Nếu ân hạn phụ thuộc actor hoặc trường hợp đặc biệt, phải kiểm tra quyền hưởng ân hạn và lưu căn cứ.
+G is server-managed, bounded, and tied to a policy version. If grace depends on the actor or special cases, eligibility for grace must be checked and the basis recorded.
 
-Không để API dùng nominal_expires_at, worker dùng effective_expires_at còn UI hiển thị một giờ thứ ba. Các thành phần phải chia sẻ cùng định nghĩa.
+Do not let the API use nominal_expires_at, the worker use effective_expires_at, and the UI display a third time. All components must share the same definition.
 
-Ân hạn không nên là vài giây cộng rải rác trong code để làm kiểm thử hết lỗi. Nó thực sự kéo dài quyền nghiệp vụ và có thể ảnh hưởng giá, ưu tiên hoặc tài nguyên.
+A grace period should not be a few seconds sprinkled in code to make tests stop failing. It genuinely extends a business entitlement and can affect pricing, priority, or resources.
 
-### 13.2. Giới hạn TTL và kiểm tra phép tính
+### 13.2. Bound TTLs and check arithmetic
 
-Khi phát hành hoặc gia hạn:
+When issuing or renewing:
 
-- Không nhận duration âm, bằng 0 hoặc vượt giới hạn chính sách.
-- Kiểm tra phép cộng thời gian không tràn hoặc vượt miền được hỗ trợ.
-- Không cho deadline vượt mốc kết thúc chiến dịch nếu chính sách cấm.
-- Tính một deadline chuẩn rồi lưu, không tính lại ở từng lần đọc.
-- Không cho client chọn một giá trị quá lớn bằng cách sửa đơn vị giây thành mili giây hoặc ngược lại.
+- Reject negative durations, zero durations, or durations exceeding policy limits.
+- Check that time addition does not overflow or exceed the supported range.
+- Disallow deadlines past a campaign end time if policy forbids it.
+- Compute one canonical deadline and store it, rather than recomputing on every read.
+- Do not let the client pick a huge value by flipping units from seconds to milliseconds or vice versa.
 
-Một API nhận timeout kỹ thuật không được dùng thẳng trường đó làm TTL nghiệp vụ.
+An API receiving a technical timeout must not use that field directly as a business TTL.
 
-### 13.3. Quyền đặc biệt phải có dấu vết
+### 13.3. Special privileges must leave a trail
 
-Nếu hỗ trợ duyệt ngoại lệ sau hạn, nên có thao tác quản trị riêng với điều kiện, người phê duyệt và lý do. Không để một cờ force = true trong API công khai bỏ qua tất cả kiểm tra.
+If post-deadline exception approvals are supported, there should be a dedicated administrative operation with conditions, approver, and reason. Do not put a `force = true` flag in a public API that bypasses all checks.
 
-Ngoại lệ có thể cần phát hành một báo giá mới hoặc một phiên bản phê duyệt mới. Việc chỉnh accepted_at về trước deadline làm mất tính trung thực của nhật ký và che lấp quyết định ngoại lệ thực tế.
+Exceptions may require issuing a new quote or a new approval version. Altering accepted_at to before the deadline destroys log integrity and obscures the real exception decision.
 
-## 14. Kiểm thử ranh giới và tình huống tấn công
+## 14. Boundary testing and attack scenarios
 
-### 14.1. Kiểm thử hàm cửa sổ thời gian
+### 14.1. Testing the time-window function
 
-Ví dụ Java dùng JUnit, giả sử withinWindow là hàm ở phần 3:
+Java example using JUnit, assuming `withinWindow` is the function from section 3:
 
 ~~~java
 @Test
@@ -657,121 +657,121 @@ void expirationBoundaryIsExclusive() {
 }
 ~~~
 
-Đây chỉ là unit test của predicate. Nó chưa chứng minh transaction lấy đúng thời gian, idempotency đúng hoặc worker không tranh chấp sai.
+This is only a unit test of the predicate. It does not prove the transaction reads the right time, idempotency is correct, or workers do not race incorrectly.
 
-Độ lệch một mili giây trong ví dụ cần thay bằng đơn vị phù hợp độ chính xác chuẩn của hệ thống. Cũng cần kiểm thử đường parse, lưu DB và đọc lại để xác nhận deadline không đổi ngoài quy tắc chuẩn hóa.
+The one-millisecond offset in the example should be replaced by the unit matching the system's canonical precision. You must also test the parse, DB write, and read-back path to confirm the deadline does not change outside normalization rules.
 
-### 14.2. Ma trận kiểm thử nghiệp vụ
+### 14.2. Business test matrix
 
-| Tình huống | Cách tạo điều kiện | Kết quả cần chứng minh |
+| Scenario | How to create the condition | Outcome to prove |
 | --- | --- | --- |
-| Trước valid_from | Quyết định ngay trước mốc bắt đầu | Không tạo đơn |
-| Đúng valid_from | Quyết định bằng điểm đầu | Có thể chấp nhận nếu đủ điều kiện khác |
-| Ngay trước expires_at | Dùng mốc nhỏ hơn một đơn vị chuẩn | Có thể chấp nhận |
-| Đúng expires_at | Hai instant bằng nhau | Từ chối vì hết hạn |
-| Ngay sau expires_at | Lớn hơn một đơn vị chuẩn | Từ chối |
-| Chờ khóa qua hạn | Chặn request trước khi có khóa | Đọc giờ mới và từ chối |
-| Transaction bắt đầu trước hạn | Cho lấy khóa sau hạn | Không dùng giờ bắt đầu transaction |
-| Quyết định trước hạn, commit sau | Trì hoãn commit có kiểm soát | Theo đúng hợp đồng thời điểm quyết định |
-| Hai request chấp nhận | Hai connection cùng dùng một báo giá | Tối đa một đơn có hiệu lực |
-| Retry sau mất phản hồi | Commit rồi mất kết nối, gửi lại cùng key | Cùng đơn, không có tác động mới |
-| Retry sau rollback | Hủy lần đầu, retry sau deadline | Lấy giờ mới và từ chối |
-| Cùng key khác version | Đổi phiên bản trong cùng key | Từ chối xung đột |
-| Worker chạy muộn | Không chạy worker sau deadline | API vẫn từ chối |
-| Worker chạy lặp | Hai worker xử lý cùng báo giá | Không có hai lần chuyển hoặc tác động trùng |
-| Gia hạn đua worker | Gia hạn trước khi worker có khóa | Worker đọc lại deadline mới |
-| Gia hạn đã quá hạn | Giữ OPEN nhưng thời gian đã qua | Không hồi sinh báo giá |
-| Chấp nhận đua hết hạn | Điều phối hai transaction | Một kết quả kết thúc hợp lệ |
-| Sửa thời gian client | Gửi now hoặc sentAt trong quá khứ | Không ảnh hưởng nguồn thời gian quyết định |
-| Sai subject hoặc tenant | Dùng mã báo giá của người khác | Từ chối theo quyền đối tượng |
-| Đổi giá hoặc hàng hóa | Giữ deadline, sửa nội dung request | Không dùng báo giá cho nội dung khác |
-| Token phiên bản cũ | Gia hạn hoặc sửa báo giá rồi dùng token cũ | Xử lý theo quy tắc phiên bản, không ghi đè dữ liệu chuẩn |
-| Cache còn OPEN | Dùng bản sao cũ sau deadline | Đường ghi vẫn từ chối |
-| Callback đến muộn | event_time trước hạn, xử lý sau hạn | Theo chính sách đã công bố, không âm thầm backdate |
-| Độ chính xác khác nhau | Đi qua JSON, driver và DB | Không kéo dài quyền ngoài deadline chuẩn |
-| Mốc lịch địa phương | Ngày có thay đổi offset tại timezone áp dụng | Chuyển đúng thành instant đã quy định |
-| Deadline bị tràn | TTL quá lớn hoặc sai đơn vị | Bị từ chối khi phát hành hoặc gia hạn |
+| Before valid_from | Decide immediately before start point | No order created |
+| Exactly at valid_from | Decide equal to start point | May accept if other conditions pass |
+| Immediately before expires_at | Use instant one canonical unit smaller | May accept |
+| Exactly at expires_at | Two instants equal | Rejected as expired |
+| Immediately after expires_at | Greater by one canonical unit | Rejected |
+| Waiting for lock past deadline | Block request before acquiring lock | Read fresh time and reject |
+| Transaction starts before deadline | Acquire lock after deadline | Do not use transaction start time |
+| Decide before deadline, commit after | Controlled commit delay | Follows the decision-time contract |
+| Two acceptance requests | Two connections both use one quote | At most one valid order |
+| Retry after lost response | Commit then drop connection, resend same key | Same order, no new side effect |
+| Retry after rollback | Abort first attempt, retry after deadline | Read fresh time and reject |
+| Same key different version | Change version under the same key | Rejected as conflict |
+| Worker runs late | Do not run worker after deadline | API still rejects |
+| Repeated worker runs | Two workers process the same quote | No double transition or duplicate side effect |
+| Renewal racing worker | Renew before worker acquires lock | Worker re-reads the new deadline |
+| Renewing already expired | Still OPEN but time has passed | Do not revive the quote |
+| Acceptance racing expiration | Coordinate two transactions | One valid terminal outcome |
+| Client tampers with time | Send `now` or `sentAt` in the past | Does not affect decision time source |
+| Wrong subject or tenant | Use another user's quote code | Rejected per object authorization |
+| Change price or items | Keep deadline, alter request contents | Do not apply quote to different contents |
+| Old-version token | Renew or modify quote then use old token | Handled per version rules, does not overwrite canonical data |
+| Cache still shows OPEN | Use stale copy after deadline | Write path still rejects |
+| Late-arriving callback | event_time before deadline, processed after | Follows published policy, no silent backdating |
+| Differing precisions | Pass through JSON, driver, and DB | Does not extend entitlement beyond canonical deadline |
+| Local calendar boundary | Date with an offset change in the applicable timezone | Converts accurately to the specified instant |
+| Overflowing deadline | TTL too large or wrong unit | Rejected on issuance or renewal |
 
-### 14.3. Điều phối kiểm thử đồng thời
+### 14.3. Coordinating concurrency tests
 
-Dùng hệ quản trị mục tiêu và nhiều connection thật cho các kịch bản khóa. Một cách tổ chức:
+Use the target database engine and multiple real connections for locking scenarios. One way to structure it:
 
-1. Transaction A giữ khóa báo giá.
-2. Transaction B bắt đầu trước deadline và bị chặn ở bước lấy khóa.
-3. Điều khiển nguồn thời gian thử nghiệm hoặc mốc thực thi để B có khóa sau deadline.
-4. Nhả A cho B tiếp tục.
-5. Xác nhận B dùng thời gian sau chờ khóa và không tạo đơn.
+1. Transaction A holds the quote lock.
+2. Transaction B starts before the deadline and blocks at lock acquisition.
+3. Advance the test time source or real clock so B acquires the lock after the deadline.
+4. Release A so B proceeds.
+5. Verify B uses post-lock time and creates no order.
 
-Bài kiểm thử tích hợp với nguồn thời gian thật của DB còn phải kiểm tra ngữ nghĩa của hàm lấy giờ. Chỉ mock timeSource trả giá trị mong muốn sẽ không phát hiện implementation dùng giờ bắt đầu transaction.
+Integration tests against the real DB time source must also verify the semantics of the time-reading function. Merely mocking `timeSource` to return an expected value will not catch an implementation that uses transaction start time.
 
-Không dựa hoàn toàn vào sleep ngẫu nhiên. Dùng barrier, latch hoặc cơ chế điều phối để chứng minh đã chạm đúng điểm tranh chấp. Nếu cần chờ đồng hồ thật trong một kiểm thử tích hợp, phải quan sát và khẳng định các mốc liên quan thay vì đoán bằng thời gian ngủ.
+Do not rely solely on random sleeps. Use barriers, latches, or coordination mechanisms to prove the exact contention point was hit. If an integration test must wait on a real clock, observe and assert the relevant timestamps rather than guessing with sleep durations.
 
-Sau mỗi kịch bản, kiểm tra dữ liệu đã commit:
+After each scenario, verify committed data:
 
-- Có tối đa một đơn gắn với báo giá.
-- accepted_at nằm trong khoảng hiệu lực của phiên bản đã dùng.
-- Báo giá ACCEPTED không bị worker đổi thành EXPIRED.
-- Báo giá bị từ chối không có đơn tạo dở.
-- Idempotency trỏ đến đúng kết quả đã commit.
-- Các thay đổi phiên bản và deadline có dấu vết phù hợp.
+- At most one order is attached to the quote.
+- accepted_at lies within the validity window of the version used.
+- An ACCEPTED quote is not overwritten to EXPIRED by a worker.
+- A rejected quote has no half-created order.
+- Idempotency points to the exact committed result.
+- Version and deadline changes have proper audit trails.
 
-## 15. Quan sát quyết định gần deadline
+## 15. Observing decisions near the deadline
 
-Audit log hữu ích nên thể hiện:
+Useful audit logs should capture:
 
-- Tenant, quote_id, actor và subject theo quyền truy cập log.
-- Trạng thái và phiên bản đã quyết định.
-- valid_from, expires_at và decision_time theo biểu diễn chuẩn.
-- Kết quả, mã lý do và order_id nếu có.
-- Thông tin liên kết request, idempotency và transaction phù hợp.
-- Dấu hiệu replay, gia hạn hoặc ngoại lệ được phê duyệt.
+- Tenant, quote_id, actor, and subject per log access controls.
+- Decided state and version.
+- valid_from, expires_at, and decision_time in canonical representation.
+- Outcome, reason code, and order_id if present.
+- Appropriate request, idempotency, and transaction correlation info.
+- Indicators of replay, renewal, or approved exception.
 
-Có thể đo khoảng cách decision_time − expires_at để biết các lần từ chối nằm sát biên hay có dấu hiệu cố dùng quyền từ lâu. Chỉ số này cần được diễn giải cùng trạng thái và hợp đồng thời gian, không dùng giờ phản hồi HTTP để thay thế.
+You can measure `decision_time − expires_at` to see whether rejections cluster near the boundary or show signs of attempting to use long-expired entitlements. This metric must be interpreted alongside state and the time contract, not substituted with HTTP response time.
 
-Metric vận hành có thể gồm:
+Operational metrics can include:
 
-- Tỷ lệ hết hạn, chưa có hiệu lực và sai phiên bản.
-- Số lượng request phải chờ khóa qua deadline.
-- Độ trễ worker đánh dấu hết hạn.
-- Tỷ lệ retry, idempotency replay và xung đột key.
-- Sai lệch đồng hồ hoặc tình trạng không tin cậy của nguồn thời gian.
-- Số lần gia hạn và ngoại lệ theo nhóm chính sách.
+- Rates of expired, not-yet-valid, and version-mismatch rejections.
+- Count of requests that waited on locks past the deadline.
+- Worker lag in marking expirations.
+- Rates of retries, idempotency replays, and key conflicts.
+- Clock skew or unreliable time-source status.
+- Counts of renewals and exceptions by policy group.
 
-Không ghi token, chữ ký bí mật hoặc dữ liệu thanh toán nhạy cảm vào log. Tránh dùng từng quote_id hay subject_id làm nhãn metric có số lượng giá trị không giới hạn.
+Do not log tokens, secret signatures, or sensitive payment data. Avoid using individual `quote_id` or `subject_id` values as high-cardinality metric labels.
 
-Nếu người dùng phản ánh “tôi bấm trước khi hết giờ”, audit phải giúp phân biệt lúc client bấm, lúc request tới và lúc hệ thống quyết định. Cách thông báo lỗi nên phù hợp hợp đồng sản phẩm, chẳng hạn cung cấp lựa chọn xin báo giá mới nếu chính sách cho phép.
+If a user reports “I clicked before time ran out”, the audit must help distinguish when the client clicked, when the request arrived, and when the system decided. Error messaging should fit the product contract, such as offering the option to request a new quote if policy permits.
 
-## 16. Tự phân tích một chuỗi thời gian
+## 16. Self-analyzing a timeline
 
-Báo giá Q có deadline 10:05:00.000, state OPEN, version 7. Chính sách dùng thời điểm quyết định sau khi có khóa.
+Quote Q has deadline 10:05:00.000, state OPEN, version 7. Policy uses decision time after acquiring locks.
 
-| Tình huống | Kết luận |
+| Scenario | Conclusion |
 | --- | --- |
-| A gửi lúc 10:04:59.800, có khóa và quyết định lúc 10:05:00.010 | Hết hạn; thời điểm gửi không cứu được quyền |
-| B quyết định lúc 10:04:59.990, commit lúc 10:05:00.020 | Hợp lệ theo chính sách của bài |
-| C đã tạo đơn thành công trước hạn, retry cùng key lúc 10:05:02 | Trả kết quả cũ, không tạo đơn mới |
-| D thấy Q vẫn OPEN lúc 10:05:10 vì worker dừng | Vẫn hết hạn; OPEN chưa đủ |
-| E gia hạn hợp lệ trước hạn lên version 8, rồi có request mới dùng version 7 | Không được dùng phiên bản cũ để bỏ qua kiểm tra hiện hành |
-| F gửi callback có timestamp cũ sau deadline | Không tự đặt accepted_at lùi lại; áp dụng chính sách tiếp nhận sự kiện |
+| A sends at 10:04:59.800, acquires lock and decides at 10:05:00.010 | Expired; send time does not rescue the entitlement |
+| B decides at 10:04:59.990, commits at 10:05:00.020 | Valid under this lesson's policy |
+| C successfully created an order before deadline, retries same key at 10:05:02 | Returns old result, creates no new order |
+| D sees Q still OPEN at 10:05:10 because the worker stopped | Still expired; OPEN is not enough |
+| E validly renews before deadline to version 8, then a new request uses version 7 | Cannot use old version to bypass current checks |
+| F sends a callback with an old timestamp after the deadline | Do not backdate accepted_at; apply the event-ingestion policy |
 
-Nếu không thể giải thích nhất quán các trường hợp này bằng một tập quy tắc ngắn, hệ thống có thể đang dùng nhiều định nghĩa hết hạn khác nhau.
+If these cases cannot be explained consistently by a short set of rules, the system may be using multiple conflicting definitions of expiration.
 
-## 17. Checklist áp dụng
+## 17. Implementation checklist
 
-- Cửa sổ hiệu lực có ghi rõ điểm đầu bao gồm và điểm cuối loại trừ không?
-- Mọi đường xử lý có coi đúng expires_at là hết hạn không?
-- Deadline có do máy chủ cấp và gắn với đúng tenant, subject, nội dung, phiên bản không?
-- Nguồn thời gian nào có thẩm quyền và có đáng tin cậy không?
-- decision_time được lấy sau khi có đủ khóa hay chỉ sau khi bắt đầu request?
-- Implementation của hàm lấy giờ có đúng ngữ nghĩa sau khi chờ khóa không?
-- Độ chính xác giữa ứng dụng, DB, token và API có thống nhất không?
-- State OPEN có được kiểm tra cùng thời gian thay vì dùng riêng không?
-- Quyết định, tạo đơn và idempotency có cùng ranh giới commit không?
-- Retry sau rollback có lấy giờ mới không?
-- Gia hạn và worker có đọc lại dữ liệu hiện hành theo cùng giao thức đồng thời không?
-- Phát lại kết quả thành công có tránh tạo thêm tác động không?
-- Cache, dọn dữ liệu và callback muộn có đang vô tình kéo dài quyền không?
-- Grace period hoặc ngoại lệ có được định nghĩa, kiểm soát quyền và kiểm toán không?
-- Kiểm thử có bao phủ trước biên, đúng biên, sau biên và chờ khóa qua biên không?
+- Does the validity window explicitly specify an inclusive start and an exclusive end?
+- Do all execution paths treat exactly `expires_at` as expired?
+- Are deadlines server-issued and bound to the right tenant, subject, contents, and version?
+- Which time source is authoritative and is it reliable?
+- Is `decision_time` obtained after acquiring all required locks rather than at request start?
+- Does the time-fetching function implementation preserve the right semantics after lock waits?
+- Is precision consistent across application, DB, tokens, and APIs?
+- Is the OPEN state checked together with time rather than relied on alone?
+- Do the decision, order creation, and idempotency share the same commit boundary?
+- Do retries after rollback fetch fresh time?
+- Do renewals and workers re-read current data under the same concurrency protocol?
+- Does replaying a successful result avoid creating additional side effects?
+- Are caches, data cleanup, and late callbacks prevented from inadvertently extending entitlements?
+- Are grace periods or exceptions explicitly defined, access-controlled, and audited?
+- Do tests cover before-boundary, on-boundary, after-boundary, and lock-waits-across-boundary cases?
 
-Ranh giới hết hạn được bảo vệ khi một quyết định có thể chỉ ra rõ quyền nào, phiên bản nào, nguồn thời gian nào và instant nào đã được dùng. Cùng định nghĩa đó phải tiếp tục đúng khi request chạy đồng thời, worker chậm, đồng hồ khác độ chính xác và người dùng cố phát lại thao tác.
+The expiration boundary is protected when any decision can point clearly to which entitlement, which version, which time source, and which instant were used. That same definition must continue to hold when requests run concurrently, workers lag, clocks differ in precision, and users attempt to replay operations.

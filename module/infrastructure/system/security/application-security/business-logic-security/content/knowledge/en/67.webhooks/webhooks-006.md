@@ -1,157 +1,157 @@
 # Webhook response handling
 
-## 1. HTTP response là một phần của hợp đồng giao nhận
+## 1. HTTP responses are part of the delivery contract
 
-Webhook là cách một hệ thống chủ động gửi HTTP request để thông báo sự kiện hoặc chuyển một yêu cầu tới hệ thống khác. **Webhook response handling** gồm hai phía:
+A webhook is a mechanism where one system proactively sends an HTTP request to notify of an event or transfer a request to another system. **Webhook response handling** involves two sides:
 
-- Bên nhận quyết định lúc nào trả response và response đó xác nhận điều gì.
-- Bên gửi quyết định ghi nhận, retry, dừng hay đối chiếu dựa trên response và tình trạng kết nối.
+- The receiver decides when to return a response and what that response confirms.
+- The sender decides whether to record completion, retry, stop, or reconcile based on the response and connection status.
 
-Nếu hai phía hiểu khác nhau về “thành công”, một response có thể làm mất sự kiện hoặc gây tác động trùng. Ví dụ, bên nhận trả 200 trước khi lưu message bền vững rồi tiến trình chết; bên gửi ngừng retry nhưng đơn hàng không bao giờ được xử lý. Ở chiều ngược lại, bên nhận đã commit hoàn tiền nhưng response bị mất; bên gửi retry và có thể làm hoàn tiền lần nữa nếu bên nhận thiếu idempotency.
+If the two sides interpret "success" differently, a response can drop events or trigger duplicate effects. For example, the receiver returns 200 before durably persisting the message and the process crashes; the sender stops retrying, yet the order is never processed. Conversely, the receiver commits a refund but the response is lost; the sender retries and could trigger the refund again if the receiver lacks idempotency.
 
-Trong bảo mật logic nghiệp vụ, response handling phải giữ các bất biến như không đánh dấu đơn đã trả tiền khi thiếu căn cứ, không bỏ bước phê duyệt, không lặp tác động tài chính và không mở quyền từ nội dung response không đáng tin.
+In business logic security, response handling must preserve invariants such as never marking an order paid without evidence, never skipping approval steps, never repeating financial effects, and never granting privileges from untrusted response content.
 
-Bài này dùng các mã HTTP và tên sự kiện làm ví dụ thiết kế. Cách retry, mã thành công và response body thực tế phải được xác định theo hợp đồng của bên tích hợp; không có một quy tắc áp dụng nguyên trạng cho mọi nhà cung cấp webhook.
+This lesson uses HTTP status codes and event names as design examples. Actual retry rules, success codes, and response bodies must follow the integration partner's contract; no single rule applies as-is to all webhook providers.
 
-## 2. Phân biệt ba loại kết quả
+## 2. Distinguishing three categories of outcomes
 
-| Lớp kết quả | Câu hỏi | Ví dụ |
+| Outcome layer | Question | Example |
 | --- | --- | --- |
-| Vận chuyển HTTP | Bên gửi có nhận được response hợp lệ không? | Có status line hay gặp timeout? |
-| Tiếp nhận webhook | Bên nhận đã chấp nhận và lưu sự kiện theo hợp đồng chưa? | Inbox và công việc xử lý đã commit |
-| Nghiệp vụ | Tác động yêu cầu đã xảy ra chưa? | Đơn đã chuyển trạng thái, tiền đã được ghi nhận |
+| HTTP transport | Did the sender receive a valid response? | Was there a status line or a timeout? |
+| Webhook intake | Did the receiver accept and persist the event per contract? | Inbox and processing job committed |
+| Business | Did the requested effect occur? | Order transitioned state, funds recorded |
 
-Một 2xx có thể chỉ xác nhận tiếp nhận bền vững nếu endpoint xử lý bất đồng bộ. Nó không tự chứng minh mọi tác động nghiệp vụ đã hoàn tất.
+A 2xx may confirm only durable intake if the endpoint processes asynchronously. It does not automatically prove all business effects have completed.
 
-Một timeout chỉ cho biết bên gửi chưa có kết quả đúng hạn. Nó không chứng minh bên nhận chưa xử lý. Một 5xx cũng không chắc là “chưa tạo tác động”: lỗi có thể xuất hiện sau commit khi dựng response.
+A timeout only indicates the sender did not receive an outcome in time. It does not prove the receiver never processed the request. A 5xx also does not guarantee "no effect occurred": an error can happen after commit while constructing the response.
 
-### 2.1. Định nghĩa rõ ý nghĩa ACK
+### 2.1. Defining ACK clearly
 
-Trong bài này, ACK là response mà bên gửi coi là đã xác nhận giao nhận theo hợp đồng. Đây là cách gọi ở mức ứng dụng, không phải bảo đảm rằng HTTP và database cùng tham gia một transaction.
+In this lesson, an ACK is the response the sender treats as confirming delivery under the contract. This is an application-level term, not a guarantee that HTTP and the database share one transaction.
 
-Có hai mô hình phổ biến:
+Two common models exist:
 
-1. **Xử lý đồng bộ:** trả ACK sau khi tác động nghiệp vụ và bằng chứng bắt buộc đã commit.
-2. **Tiếp nhận bất đồng bộ:** trả ACK sau khi sự kiện và công việc xử lý đã được lưu bền vững; hệ thống nhận chịu trách nhiệm retry nội bộ.
+1. **Synchronous processing:** return ACK after business effects and required evidence have committed.
+2. **Asynchronous intake:** return ACK after the event and processing job have been durably persisted; the receiving system takes responsibility for internal retries.
 
-Không trộn hai mô hình trong vận hành. Nếu bên nhận chọn ACK sớm sau lưu bền vững, lỗi ở worker về sau không thể được giải quyết bằng giả định rằng bên gửi sẽ tự giao lại.
+Do not mix the two models operationally. If the receiver chooses early ACK after durable persistence, subsequent worker failures cannot be solved by assuming the sender will automatically redeliver.
 
-### 2.2. HTTP thành công không cấp thêm quyền
+### 2.2. HTTP success does not grant extra authority
 
-Bên gửi không được dùng một response tùy ý để mở rộng quyền của endpoint. Ví dụ, nếu webhook chỉ thông báo “đơn đã tạo”, response body `{"refund": true}` không phải căn cứ tự động hoàn tiền.
+The sender must not allow an arbitrary response to expand the endpoint's authority. For instance, if a webhook only notifies "order created", a response body `{"refund": true}` is not grounds to automatically issue a refund.
 
-Nếu sản phẩm thật sự cần một giao thức hai chiều hoặc quyết định đồng bộ từ đối tác, cần hợp đồng, xác thực, schema, quyền và state machine riêng cho điều đó. Không ngầm biến body trả về thành command quản trị.
+If the product genuinely needs a two-way protocol or synchronous partner decisions, build a dedicated contract, authentication, schema, authorization, and state machine for it. Do not silently turn response bodies into administrative commands.
 
-## 3. Các bất biến cần giữ
+## 3. Invariants to preserve
 
-| Bất biến | Hệ quả đối với thiết kế |
+| Invariant | Design implication |
 | --- | --- |
-| Không ACK việc chưa được đảm nhận bền vững | Chỉ trả thành công sau mốc commit tương ứng |
-| Không dùng HTTP status thay bằng chứng nghiệp vụ | Trạng thái thanh toán/hoàn tiền có căn cứ riêng |
-| Cùng sự kiện không tạo tác động trùng | Event ID ổn định, inbox và ràng buộc theo operation |
-| Timeout không bị coi là chưa thực hiện | Retry cùng định danh hoặc đối chiếu theo hợp đồng |
-| Response không mở rộng quyền của người gửi/nhận | Chỉ dùng trường và hành vi đã được cho phép |
-| Tenant và tài nguyên luôn được đối chiếu | Không tin ID đối tượng chỉ vì chữ ký request hợp lệ |
-| Replay không bỏ phê duyệt hoặc trạng thái | Áp dụng lại các kiểm tra cần thiết trước tác động mới |
-| Công việc đã ACK không mất khi tiến trình chết | Có hàng đợi/outbox bền vững và quy trình phục hồi |
-| Phân loại kết quả có thể kiểm chứng | Tách tiếp nhận, tác động, retry và trạng thái chưa rõ |
+| Never ACK work not durably assumed | Return success only after the corresponding commit point |
+| Never use HTTP status in place of business evidence | Payment/refund states have their own backing evidence |
+| Same event must not cause duplicate effects | Stable event ID, inbox, and operation constraints |
+| Timeouts must not be treated as unexecuted | Retry with the same identifier or reconcile per contract |
+| Responses must not expand sender/receiver authority | Use only explicitly allowed fields and behaviors |
+| Tenant and resources are always cross-checked | Do not trust object IDs solely because the request signature is valid |
+| Replays must not bypass approvals or state | Re-apply required checks before any new effect |
+| ACKed work is not lost on process crash | Durable queue/outbox and recovery workflow |
+| Verifiable outcome classification | Separate intake, effect, retry, and indeterminate states |
 
-Các bất biến này cần đúng cả khi hai delivery cùng đến, response bị mất, endpoint trả nội dung bất thường hoặc người vận hành replay thủ công.
+These invariants must hold when two deliveries arrive together, responses are lost, endpoints return abnormal content, or operators trigger manual replays.
 
-## 4. Bên nhận: xác định mốc được phép trả thành công
+## 4. Receiver: determining when success may be returned
 
-### 4.1. ACK sau xử lý đồng bộ
+### 4.1. ACK after synchronous processing
 
-Luồng minh họa:
+Illustrative flow:
 
 ~~~text
-Nhận request có giới hạn kích thước.
-Xác minh nguồn và nội dung theo hợp đồng.
-Kiểm tra schema, tenant, đối tượng và điều kiện nghiệp vụ.
-Mở transaction cho tác động:
-  chống trùng;
-  cập nhật dữ liệu;
-  ghi kết quả và audit/outbox.
+Receive request within size limit.
+Verify source and content per contract.
+Validate schema, tenant, object, and business conditions.
+Open transaction for the effect:
+  deduplicate;
+  update data;
+  record outcome and audit/outbox.
 COMMIT.
-Trả response thành công.
+Return success response.
 ~~~
 
-Mô hình này thích hợp khi xử lý đủ ngắn trong giới hạn thời gian tích hợp. Không giữ request mở quá lâu cho nhiều bước mạng không kiểm soát được.
+This model fits when processing is brief enough for integration timeouts. Do not keep requests open indefinitely across uncontrolled network calls.
 
-Nếu transaction rollback, không trả thành công với ý nghĩa “nghiệp vụ đã hoàn tất”. Nếu kết quả commit chưa rõ do mất kết nối database, cần xác định qua cùng operation ID khi xử lý lại, không tự tạo operation mới.
+If the transaction rolls back, do not return success meaning "business logic completed". If the commit outcome is unknown due to a lost database connection, resolve via the same operation ID when retrying rather than minting a new operation.
 
-### 4.2. ACK sau tiếp nhận bất đồng bộ
+### 4.2. ACK after asynchronous intake
 
 ~~~mermaid
 sequenceDiagram
-    participant S as Bên gửi
+    participant S as Sender
     participant E as Webhook endpoint
     participant DB as Database
     participant W as Worker
 
-    S->>E: Sự kiện với định danh ổn định
-    E->>E: Giới hạn, xác minh nguồn, kiểm tra schema
-    E->>DB: BEGIN, ghi inbox và công việc bền vững
+    S->>E: Event with stable identifier
+    E->>E: Limits, source verification, schema check
+    E->>DB: BEGIN, write inbox and durable job
     E->>DB: COMMIT
-    DB-->>E: Đã commit
-    E-->>S: ACK theo hợp đồng
-    W->>DB: Đọc công việc đã commit
-    W->>DB: Kiểm tra nghiệp vụ, tạo tác động, ghi kết quả/audit
+    DB-->>E: Committed
+    E-->>S: ACK per contract
+    W->>DB: Read committed job
+    W->>DB: Check business rules, apply effect, write outcome/audit
 ~~~
 
-Phần lưu bền vững phải đủ để khôi phục xử lý, gồm nội dung cần thiết hoặc tham chiếu có khả năng truy xuất phù hợp và ngữ cảnh đã xác minh. Một ID trỏ tới dữ liệu chỉ nằm trong bộ nhớ không đáp ứng điều đó.
+Durable storage must contain enough to recover processing, including necessary content or a suitably retrievable reference and verified context. An ID pointing to data sitting only in memory does not satisfy this.
 
-Có thể ghi inbox và processing outbox trong cùng transaction rồi relay sang queue. Không commit inbox rồi publish riêng mà thiếu cơ chế phục hồi nếu tiến trình chết giữa hai bước.
+You may write the inbox and processing outbox in the same transaction and then relay to a queue. Do not commit the inbox and publish separately without a recovery mechanism if the process dies between the two steps.
 
-### 4.3. Những cách ACK quá sớm
+### 4.3. Ways of ACKing too early
 
 ~~~text
-Đưa request vào danh sách trong RAM -> trả 200.
-Bắt đầu một thread nền -> trả 200.
-Ghi log "received" -> trả 200.
-Gửi queue nhưng không biết đã được lưu bền vững -> trả 200.
+Put request into an in-RAM list -> return 200.
+Start a background thread -> return 200.
+Write log "received" -> return 200.
+Send to queue without knowing if durably persisted -> return 200.
 ~~~
 
-Các cách trên không đủ nếu hợp đồng ACK đòi hỏi tiếp nhận bền vững. Khi tiến trình chết, bên gửi có thể đã dừng retry trong khi không còn công việc để xử lý.
+The above are insufficient if the ACK contract requires durable intake. When the process crashes, the sender may have stopped retrying while no work remains persisted for processing.
 
-Một response 200 kèm body `{"error": "database unavailable"}` cũng dễ gây mất dữ liệu nếu bên gửi chỉ dùng status để xác định thành công. Status và body phải cùng diễn đạt một hợp đồng nhất quán.
+A 200 response with body `{"error": "database unavailable"}` also easily drops data if the sender checks only the status code for success. Status and body must express one consistent contract.
 
-## 5. Bên nhận: chọn status theo tình trạng thật và hợp đồng
+## 5. Receiver: choosing status per actual state and contract
 
-| Tình huống | Hướng phản hồi minh họa | Điều phải giữ |
+| Scenario | Illustrative response direction | Condition to maintain |
 | --- | --- | --- |
-| Sự kiện hợp lệ, đã tiếp nhận bền vững | 200, 202 hoặc 204 nếu bên gửi chấp nhận | Không ngầm nói nghiệp vụ đã hoàn tất nếu mới enqueue |
-| Tác động đồng bộ đã commit | Mã thành công theo hợp đồng | Không còn bước bắt buộc chưa được đảm nhận |
-| Bản sao của sự kiện đã tiếp nhận bền vững | ACK phù hợp với hợp đồng | Không xử lý lại tác động hoặc tạo công việc trùng |
-| Nguồn/chữ ký không hợp lệ | Phản hồi lỗi xác thực theo hợp đồng, thường 401/403 | Không tạo nghiệp vụ và không tiết lộ secret |
-| Body không hợp lệ hoặc thiếu trường bắt buộc | Lỗi đầu vào, có thể là 400/422 | Không ghi nhận như đã xử lý thành công |
-| Cùng event ID nhưng nội dung xung đột | Lỗi xung đột, có thể là 409 | Không dùng kết quả cũ để hợp thức hóa nội dung mới |
-| Chưa thể lưu bền vững do lỗi tạm thời | Lỗi tạm thời như 503 theo hợp đồng | Không ACK việc chưa đảm nhận |
-| Hết khả năng nhận thêm công việc | Từ chối theo chính sách tải, có thể 429/503 | Giới hạn retry và thời gian chờ phải phối hợp |
-| Event hợp lệ nhưng không thuộc loại cần xử lý | Có thể ACK và ghi rõ bỏ qua nếu hợp đồng cho phép | Không đánh đồng với schema lỗi hoặc sự kiện bắt buộc bị mất |
-| Đã nhận bền vững nhưng nghiệp vụ bị từ chối về sau | ACK chỉ xác nhận tiếp nhận; lưu kết quả nghiệp vụ riêng | Worker và quy trình vận hành chịu trách nhiệm theo dõi |
+| Valid event, durably accepted | 200, 202, or 204 if sender accepts it | Do not imply business processing finished if only enqueued |
+| Synchronous effect committed | Success code per contract | No mandatory step remains unaccounted for |
+| Duplicate of durably accepted event | ACK matching contract | Do not re-execute effect or create duplicate jobs |
+| Invalid source/signature | Auth error response per contract, typically 401/403 | No business effects and no secret leaks |
+| Invalid body or missing required fields | Input error, possibly 400/422 | Do not record as processed successfully |
+| Same event ID with conflicting content | Conflict error, possibly 409 | Do not use old outcome to legitimize new content |
+| Unable to persist durably due to transient error | Transient error such as 503 per contract | Do not ACK work not assumed |
+| Out of capacity for more work | Reject per load policy, possibly 429/503 | Retry bounds and wait times must coordinate |
+| Valid event not among types requiring processing | May ACK and explicitly mark ignored if contract allows | Do not equate with schema errors or dropped required events |
+| Durably accepted but later rejected by business logic | ACK only confirms intake; persist business outcome separately | Worker and operational workflows handle follow-up |
 
-Các mã trong bảng không quyết định lịch retry của phía gửi. Có bên retry mọi response không thành công, có bên phân loại khác; endpoint cần tuân thủ hợp đồng thực tế và theo dõi các lỗi lặp lại.
+Codes in this table do not dictate the sender's retry schedule. Some senders retry any non-success response, others classify differently; the endpoint must follow the actual contract and monitor repeated errors.
 
-### 5.1. Bản sao đang xử lý có hai trường hợp khác nhau
+### 5.1. In-progress duplicates have two distinct cases
 
-**Đã có receipt bền vững và worker đang chạy:** có thể ACK bản sao nếu hợp đồng là tiếp nhận bất đồng bộ. Trách nhiệm xử lý đã thuộc hệ thống nhận.
+**Durable receipt already exists and a worker is running:** may ACK the duplicate if the contract is asynchronous intake. Processing responsibility already belongs to the receiving system.
 
-**Một request khác đang giữ transaction nhưng chưa commit receipt:** chưa có căn cứ để xác nhận bền vững. Có thể chờ ngắn rồi đọc kết quả đã commit, hoặc trả lỗi tạm thời theo thiết kế. Không chỉ thấy một flag trong RAM rồi trả thành công.
+**Another request holds an uncommitted transaction for the receipt:** there is no basis yet to confirm durable intake. Wait briefly and read the committed outcome, or return a transient error per design. Do not merely check an in-RAM flag and return success.
 
-Nếu unique constraint báo tranh chấp, phải xử lý transaction đúng, đọc trạng thái đã commit và đối chiếu nội dung. Không bắt mọi lỗi unique rồi trả 200.
+If a unique constraint reports contention, handle the transaction cleanly, read the committed state, and verify content matches. Do not catch every unique error and blindly return 200.
 
-### 5.2. Không biến lỗi vĩnh viễn thành thành công âm thầm
+### 5.2. Do not silently turn permanent errors into success
 
-Trả 200 để “ngừng bị retry” có thể che mất sự kiện cần xử lý. Nếu chủ động tiếp nhận một sự kiện lỗi để cách ly, phải lưu bền vững nó hoặc bằng chứng cần thiết và ghi kết quả cách ly rõ ràng.
+Returning 200 to "stop getting retried" can hide events needing attention. If intentionally accepting a faulty event for quarantine, durably persist it or necessary evidence and record the quarantine state explicitly.
 
-Với request chưa xác thực, không coi nó là sự kiện nghiệp vụ đã tiếp nhận. Có thể ghi một sự kiện bảo mật riêng, nhưng phải tránh lưu không giới hạn dữ liệu do bên ngoài gửi.
+For unauthenticated requests, do not treat them as accepted business events. A separate security event may be logged, but avoid unbounded storage of externally supplied data.
 
-Sự kiện xác thực hợp lệ nhưng không liên quan có thể được bỏ qua theo hợp đồng đã định. Điều này khác với nuốt lỗi parser hoặc bỏ một loại sự kiện mới mà nghiệp vụ vẫn cần.
+Validly authenticated yet irrelevant events may be ignored per defined contract. This differs from swallowing parser errors or dropping a new event type that the business still needs.
 
-### 5.3. Response body nên nhỏ và ít tiết lộ
+### 5.3. Response bodies should be small and low-disclosure
 
-Một response minh họa cho tiếp nhận bất đồng bộ:
+An illustrative response for asynchronous intake:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -163,13 +163,13 @@ Content-Type: application/json
 }
 ~~~
 
-`accepted` ở đây có nghĩa đã tiếp nhận bền vững, không phải tiền đã chuyển hoặc đơn đã giao. Nếu tích hợp không cần body, không thêm dữ liệu nhạy cảm chỉ để tiện debug.
+`accepted` here means durably accepted for intake, not that funds settled or orders shipped. If the integration needs no body, do not add sensitive data just for debugging convenience.
 
-Response lỗi không nên trả stack trace, secret ký, cấu hình nội bộ, dữ liệu tài khoản hoặc chi tiết tài nguyên ngoài quyền. Nếu cần mã hỗ trợ điều tra, trả một reference không tiết lộ nội dung và lưu lý do chi tiết ở vùng audit có kiểm soát.
+Error responses must not return stack traces, signing secrets, internal configuration, account data, or out-of-scope resource details. If an investigation reference code is needed, return an opaque reference and store detailed reasons in access-controlled audit storage.
 
-## 6. Mã giả Java cho endpoint tiếp nhận bất đồng bộ
+## 6. Java pseudocode for an asynchronous intake endpoint
 
-Ví dụ sau dùng inbox và processing outbox cùng database. Hàm xác minh dùng đúng nội dung request theo hợp đồng webhook; chi tiết mật mã phụ thuộc tích hợp.
+The following example places the inbox and processing outbox in the same database. Verification uses the exact request content per webhook contract; cryptographic details depend on the integration.
 
 ~~~java
 HttpResponse receiveWebhook(
@@ -185,8 +185,8 @@ HttpResponse receiveWebhook(
 
     SupportedEvent event = schemas.parseVerified(verified);
 
-    // Tenant được ràng buộc với endpoint/nguồn đã xác minh,
-    // rồi đối chiếu với tài nguyên, không chỉ lấy từ payload.
+    // Tenant is bound to the verified endpoint/source,
+    // then cross-checked with resources rather than taken solely from payload.
     TrustedReceiptContext context = receiptPolicy.bind(
             endpoint, verified, event);
 
@@ -217,86 +217,86 @@ HttpResponse receiveWebhook(
         return ReceiptResult.accepted(receipt.id());
     });
 
-    // transaction() chỉ trả thành công sau commit.
+    // transaction() returns success only after commit.
     return responseContract.accepted(result);
 }
 ~~~
 
-Các điều kiện của mã giả:
+Conditions of this pseudocode:
 
-1. Nội dung được parse là nội dung đã được xác minh. Không xác minh một bản byte rồi xử lý bản khác đã bị biến đổi.
-2. Namespace và event ID phải có phạm vi đúng theo hợp đồng nguồn; ID trần có thể trùng giữa tài khoản hoặc môi trường.
-3. Fingerprint ràng buộc với nội dung cần so khớp, theo quy tắc ổn định. Không đưa chữ ký hoặc timestamp vận chuyển thay đổi hợp lệ qua mỗi delivery vào fingerprint nếu chúng không thuộc định danh nội dung sự kiện.
-4. Inbox có unique constraint và cách xử lý cạnh tranh rõ. Lỗi lưu trữ không bị bắt chung rồi đổi thành thành công.
-5. Receipt lưu đủ ngữ cảnh để worker tiếp tục sau restart. Dữ liệu nhạy cảm chỉ được giữ ở mức cần thiết, với quyền truy cập và thời hạn phù hợp.
-6. `requireAdmissible` kiểm tra điều kiện tiếp nhận, không thay mọi điều kiện tạo tác động. Worker vẫn phải đối chiếu trạng thái nghiệp vụ, quyền và bất biến cần thiết.
-7. Processing outbox và audit/outbox cùng commit với receipt. Các relay có thể chuyển lại, nên consumer vẫn cần chống trùng.
-8. Nhánh bản sao chỉ ACK khi receipt cũ thực sự đã được tiếp nhận bền vững và nội dung khớp.
+1. Parsed content is the verified content. Do not verify one byte buffer and then process another transformed version.
+2. Namespace and event ID must be scoped per source contract; bare IDs can collide across accounts or environments.
+3. Fingerprints bind to the content needing comparison under a stable rule. Do not include signatures or delivery timestamps that legitimately vary per delivery if they are not part of event content identity.
+4. The inbox has a unique constraint and explicit concurrency handling. Storage errors are not caught generically and turned into success.
+5. Receipts store enough context for workers to continue after restart. Sensitive data is retained only as needed, with appropriate access controls and retention limits.
+6. `requireAdmissible` checks intake eligibility, not all effect-creation preconditions. Workers must still verify business state, permissions, and required invariants.
+7. Processing outbox and audit/outbox commit alongside the receipt. Relays may redeliver, so consumers still need deduplication.
+8. The duplicate branch ACKs only when the prior receipt was genuinely durably accepted and content matches.
 
-HTTP exception mapping nằm ngoài mã giả: lỗi xác thực, xung đột và lỗi tạm thời cần response theo hợp đồng riêng. Một khối `catch (Exception) { return ok(); }` sẽ phá vỡ các điều kiện này.
+HTTP exception mapping sits outside the pseudocode: authentication errors, conflicts, and transient errors need contract-specific responses. A `catch (Exception) { return ok(); }` block would break these guarantees.
 
-## 7. Bên gửi: diễn giải response bằng một hợp đồng rõ ràng
+## 7. Sender: interpreting responses via an explicit contract
 
-### 7.1. Ma trận xử lý minh họa
+### 7.1. Illustrative handling matrix
 
-| Quan sát của bên gửi | Cách xử lý cần được định nghĩa | Không được suy ra |
+| Sender observation | Handling to define | What must not be inferred |
 | --- | --- | --- |
-| Status thành công được hợp đồng chấp nhận | Ghi nhận ACK; kiểm tra body nếu hợp đồng yêu cầu | Mọi nghiệp vụ bên nhận đã hoàn tất |
-| Status thành công nhưng body bắt buộc không hợp lệ | Lỗi giao thức, retry/đối chiếu theo hợp đồng | Tự mặc định thành công hoặc chưa thực hiện |
-| 400/422 do dữ liệu không được chấp nhận | Thường cần sửa nguyên nhân hoặc xử lý thủ công theo hợp đồng | Mọi bên nhận đều ngừng retry cùng một cách |
-| 401/403 | Kiểm tra cấu hình/quyền/chữ ký, giới hạn retry | Được tự bỏ xác thực hoặc đổi sang credential mạnh hơn |
-| 404/410 | Xem chính sách endpoint không tồn tại/ngừng hoạt động | Có thể xóa mọi lịch sử hoặc tự chuyển sang URL khác |
-| 409 | Diễn giải theo mã và nghĩa đã thống nhất | Mọi 409 đều là duplicate thành công |
-| 429 | Lên lịch theo giới hạn tải và hợp đồng | Có thể retry ngay không giới hạn |
-| 5xx | Có thể retry nếu an toàn và được chính sách cho phép | Bên nhận chắc chắn chưa tạo tác động |
-| 3xx | Xử lý theo chính sách redirect được kiểm soát | URL mới tự được tin ngang endpoint cũ |
-| Timeout/reset/mất response | Ghi kết quả chưa rõ; retry cùng định danh hoặc đối chiếu | Không có tác động ở phía nhận |
+| Contract-accepted success status | Record ACK; verify body if contract requires | All business work on receiver completed |
+| Success status but invalid required body | Protocol error; retry/reconcile per contract | Assume success or unexecuted |
+| 400/422 due to unaccepted data | Usually requires root-cause fix or manual handling per contract | All receivers stop retrying identically |
+| 401/403 | Check configuration/permissions/signature, cap retries | Automatically drop auth or escalate to stronger credentials |
+| 404/410 | Follow missing/retired endpoint policy | Delete all history or auto-switch to another URL |
+| 409 | Interpret per agreed code and meaning | Every 409 is a successful duplicate |
+| 429 | Schedule per rate limits and contract | May retry immediately without bounds |
+| 5xx | May retry if safe and permitted by policy | Receiver definitely caused no effect |
+| 3xx | Handle per controlled redirect policy | New URL is automatically as trusted as old endpoint |
+| Timeout/reset/lost response | Record indeterminate outcome; retry with same ID or reconcile | No effect occurred on receiver |
 
-Bảng này là khung thiết kế. Một tích hợp có thể quy định khác, nhưng phải nhất quán và có kiểm thử.
+This table is a design framework. A specific integration may specify differently, yet it must be consistent and tested.
 
-Nếu bên nhận dùng 200 để xác nhận tiếp nhận, không yêu cầu nó trả thêm kết quả nghiệp vụ ngoài hợp đồng. Nếu hợp đồng chỉ dùng status, một body tùy ý không được phép đổi nghĩa của status theo một quy tắc do endpoint tự sáng tạo.
+If the receiver uses 200 to confirm intake, do not require it to return extra out-of-contract business results. If the contract uses status only, an arbitrary body must not redefine the status's meaning via an endpoint-invented rule.
 
-### 7.2. Không dùng một cờ success cho mọi trạng thái
+### 7.2. Do not use one success flag for all states
 
-Phía gửi có thể lưu riêng:
+The sender can store separately:
 
 ~~~text
 delivery_state: ACKNOWLEDGED
-remote_receipt_state: ACCEPTED nếu hợp đồng cung cấp
-remote_business_state: UNKNOWN nếu chưa có căn cứ riêng
+remote_receipt_state: ACCEPTED if provided by contract
+remote_business_state: UNKNOWN if no separate evidence exists
 last_http_status: 200
 ~~~
 
-Một giao nhận đã được ACK vẫn có thể dẫn tới kết quả nghiệp vụ bị từ chối hợp lệ. Khi cần biết kết quả cuối, dùng API tra cứu, sự kiện kết quả hoặc cơ chế đối chiếu được xác thực.
+An ACKed delivery can still result in a valid business rejection. When final outcomes are needed, use a lookup API, outcome event, or authenticated reconciliation mechanism.
 
-Ngược lại, `delivery_state: RETRY_WAIT` không chứng minh nghiệp vụ bên nhận chưa hoàn tất. Nó chỉ mô tả điều phối giao nhận theo dữ liệu hiện có.
+Conversely, `delivery_state: RETRY_WAIT` does not prove receiver business logic has not completed. It only describes delivery orchestration based on current data.
 
-### 7.3. Response body là dữ liệu không đáng tin
+### 7.3. Response bodies are untrusted data
 
-Ngay cả endpoint đã được cấu hình cũng có thể trả nội dung lỗi, bị chiếm quyền hoặc do proxy thay đổi. Bên gửi cần:
+Even a configured endpoint may return faulty content, be compromised, or be altered by proxies. The sender must:
 
-- Giới hạn số byte đọc, thời gian đọc và kích thước sau giải nén nếu có.
-- Chỉ parse content type/schema được hỗ trợ khi thật sự cần.
-- Kiểm tra tham chiếu event/receipt mà hợp đồng yêu cầu, thay vì tin một chuỗi `success` bất kỳ.
-- Không thực thi script, class, template hoặc command từ body.
-- Không dùng body để đổi tenant, số tiền, người nhận hoặc quyền nghiệp vụ.
-- Không ghi nguyên body vào log hoặc hiển thị như HTML an toàn.
+- Bound bytes read, read duration, and decompressed size if applicable.
+- Parse only supported content types/schemas when truly needed.
+- Verify event/receipt references required by contract rather than trusting an arbitrary `success` string.
+- Never execute scripts, classes, templates, or commands from the body.
+- Never use the body to change tenant, amount, recipient, or business authority.
+- Never log raw bodies verbatim or render them as safe HTML.
 
-Nếu cần lưu một phần response để chẩn đoán, dùng trích đoạn có giới hạn, giảm dữ liệu và escape đúng khi hiển thị. Một digest có thể hỗ trợ so sánh response, nhưng không thay nội dung cần thiết cho việc giải thích hoặc xác thực nguồn.
+If retaining part of a response for diagnostics, use bounded excerpts, data minimization, and proper output escaping. A digest can assist response comparison, though it does not replace content needed for explanation or source validation.
 
-### 7.4. Redirect cần được kiểm soát
+### 7.4. Redirects must be controlled
 
-Không tự theo mọi redirect của webhook có credential hoặc dữ liệu nhạy cảm. URL mới có thể trỏ ra ngoài đích đã đăng ký hoặc tới tài nguyên mạng nội bộ.
+Do not blindly follow all redirects of webhooks carrying credentials or sensitive data. The new URL could point outside the registered destination or into internal network resources.
 
-Nếu sản phẩm cho redirect, cần xác minh đích theo chính sách endpoint, kiểm soát số lần chuyển, phương thức HTTP và việc chuyển tiếp credential. Không gửi secret hoặc header xác thực sang một đích chưa được cho phép.
+If the product allows redirects, verify destinations per endpoint policy, control hop counts, HTTP methods, and credential forwarding. Never send secrets or auth headers to an unauthorized destination.
 
-Đổi URL webhook nên là một thao tác cấu hình có quyền và audit. Response 3xx không tự thay thế quy trình đó.
+Changing a webhook URL should be an authorized, audited configuration action. A 3xx response does not replace that workflow.
 
-## 8. Retry sau response lỗi hoặc không có response
+## 8. Retries after error responses or missing responses
 
-### 8.1. Giữ định danh sự kiện ổn định
+### 8.1. Keeping event identifiers stable
 
-Một chuỗi giao nhận minh họa:
+An illustrative delivery sequence:
 
 ~~~text
 event_id: event-781
@@ -305,104 +305,104 @@ delivery_attempt_id: attempt-2 -> 503
 delivery_attempt_id: attempt-3 -> ACK
 ~~~
 
-Cả ba attempt vẫn là cùng một sự kiện. Nếu tạo event ID mới ở mỗi retry, bên nhận có thể không nhận ra bản sao.
+All three attempts remain the same event. Minting a new event ID per retry can prevent the receiver from recognizing duplicates.
 
-Chữ ký, timestamp hoặc định danh của từng delivery có thể cần thay theo hợp đồng bảo mật, nhưng không làm thay đổi ý nghĩa và định danh nghiệp vụ của sự kiện. Bên nhận phải phân biệt dữ liệu ổn định để chống trùng với thông tin vận chuyển thay đổi hợp lệ.
+Signatures, timestamps, or per-delivery identifiers may need updating per security contract, without altering the event's meaning or business identity. The receiver must separate stable deduplication data from transport metadata that validly varies.
 
-Fingerprint trong ví dụ endpoint nên được tính từ biểu diễn chuẩn của các trường sự kiện bất biến cần so khớp: type, tài nguyên, nội dung nghiệp vụ và các phạm vi liên quan. Nó không thay thế việc xác minh nguồn.
+Fingerprints in the endpoint example should be computed from a canonical representation of immutable event fields needing comparison: type, resource, business content, and relevant scopes. It does not replace source verification.
 
-### 8.2. Backoff, jitter và Retry-After
+### 8.2. Backoff, jitter, and Retry-After
 
-Một chính sách minh họa:
+An illustrative policy:
 
 ~~~text
 cap(n) = min(max_delay, base_delay * 2^(n - 1))
 jitter_delay = random_uniform(0, cap(n))
 ~~~
 
-Trong đó `n = 1` là lần retry đầu tiên. Cần giới hạn phép tính, số attempt và tổng thời gian giao nhận.
+Here `n = 1` is the first retry. Bound arithmetic, attempt counts, and total delivery duration.
 
-Nếu hợp đồng yêu cầu tôn trọng `Retry-After`, chỉ dùng giá trị hợp lệ theo định dạng được hỗ trợ và nguồn response đã chấp nhận. Không parse tùy tiện một chuỗi bất kỳ.
+If the contract requires honoring `Retry-After`, accept only valid values in supported formats from accepted response sources. Do not parse arbitrary strings loosely.
 
-Thời điểm retry không được sớm hơn mốc chờ bắt buộc mà chính sách chấp nhận. Nếu thời gian chờ vượt deadline hoặc giới hạn vận hành, chuyển sang trạng thái dừng/chờ xử lý phù hợp thay vì âm thầm retry sớm hơn yêu cầu.
+Retry time must not precede the policy-accepted mandatory wait. If waiting exceeds the deadline or operational limits, transition to an appropriate stopped/pending-review state instead of silently retrying earlier than required.
 
-Backoff và jitter giảm tải; chúng không chống được tác động tài chính trùng.
+Backoff and jitter shed load; they do not prevent duplicate financial effects.
 
-### 8.3. Timeout phải có giới hạn theo từng giai đoạn
+### 8.3. Timeouts must be bounded per phase
 
-Đặt giới hạn kết nối, chờ response, đọc body và tổng thời gian attempt phù hợp. Một endpoint trả header nhanh nhưng giữ body không kết thúc không được chiếm worker vô hạn.
+Set appropriate limits for connecting, waiting for headers, reading the body, and total attempt duration. An endpoint returning headers quickly while holding the body open indefinitely must not pin a worker forever.
 
-Phân biệt tín hiệu timeout với kết quả nghiệp vụ. Khi bên gửi hết thời gian chờ, handler phía nhận vẫn có thể tiếp tục và commit.
+Distinguish timeout signals from business outcomes. When the sender times out, the receiver's handler can still continue and commit.
 
-Cũng cần kiểm soát retry tự động ở HTTP client, proxy và worker. Nhiều tầng cùng retry có thể nhân số lần gọi mà tầng điều phối không quan sát đầy đủ.
+Also control automatic retries across HTTP clients, proxies, and workers. Multiple layers retrying independently can multiply calls beyond what the orchestrator observes.
 
-### 8.4. Khi nào không nên retry tự động?
+### 8.4. When should automatic retries not occur?
 
-- Nội dung không hợp lệ cần sửa theo quy trình, thay vì gửi lại vô hạn.
-- Credential hoặc quyền sai cần xử lý cấu hình, không được bỏ kiểm tra để “gửi cho được”.
-- Đã hết budget hoặc thời hạn giao nhận.
-- Tác động phía nhận đang chưa rõ và không có bảo đảm chống trùng/đối chiếu đủ dùng.
-- Endpoint hoặc đích mới chưa được xác minh.
-- Kết quả cho thấy cần can thiệp nghiệp vụ riêng.
+- Invalid content requiring procedural fixes instead of infinite retries.
+- Wrong credentials or permissions needing configuration fixes without dropping checks to "get it sent".
+- Exhausted retry budget or delivery deadline.
+- Indeterminate receiver effect lacking sufficient deduplication/reconciliation guarantees.
+- Unverified new endpoint or destination.
+- Outcome indicates separate business intervention is needed.
 
-Dừng retry không đồng nghĩa tác động bên nhận chưa xảy ra. Giữ trạng thái chưa rõ và tham chiếu cần thiết để đối chiếu.
+Stopping retries does not mean no effect occurred on the receiver. Retain the indeterminate state and references needed for reconciliation.
 
-Với tác động nhạy cảm mà bên nhận không hỗ trợ idempotency hoặc tra cứu đáng tin, không thể bảo đảm an toàn chỉ bằng vòng lặp POST phía gửi.
+For sensitive effects where the receiver lacks idempotency or reliable lookup, safety cannot be guaranteed solely by a sender-side POST loop.
 
-## 9. Lưu trạng thái giao nhận một cách bền vững
+## 9. Persisting delivery state durably
 
-### 9.1. State machine phía gửi
+### 9.1. Sender-side state machine
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> IN_FLIGHT: Claim một attempt
-    RETRY_WAIT --> IN_FLIGHT: Đến thời điểm thử lại
-    IN_FLIGHT --> ACKNOWLEDGED: ACK hợp lệ theo hợp đồng
-    IN_FLIGHT --> RETRY_WAIT: Có thể retry an toàn
-    IN_FLIGHT --> STOPPED: Lỗi hoặc deadline theo chính sách
-    IN_FLIGHT --> NEEDS_REVIEW: Kết quả chưa rõ, không đủ căn cứ retry
-    RETRY_WAIT --> STOPPED: Hết budget hoặc bị dừng
-    NEEDS_REVIEW --> RETRY_WAIT: Đã đối chiếu và được phép thử lại
-    NEEDS_REVIEW --> ACKNOWLEDGED: Có bằng chứng tiếp nhận đủ dùng
+    PENDING --> IN_FLIGHT: Claim an attempt
+    RETRY_WAIT --> IN_FLIGHT: Retry time due
+    IN_FLIGHT --> ACKNOWLEDGED: Valid ACK per contract
+    IN_FLIGHT --> RETRY_WAIT: Safe to retry
+    IN_FLIGHT --> STOPPED: Error or deadline per policy
+    IN_FLIGHT --> NEEDS_REVIEW: Indeterminate outcome, insufficient basis to retry
+    RETRY_WAIT --> STOPPED: Budget exhausted or halted
+    NEEDS_REVIEW --> RETRY_WAIT: Reconciled and permitted to retry
+    NEEDS_REVIEW --> ACKNOWLEDGED: Sufficient intake evidence obtained
 ~~~
 
-`ACKNOWLEDGED` trong sơ đồ là xác nhận giao nhận theo hợp đồng. `STOPPED` là dừng gửi tự động, không phải kết luận chưa từng có tác động ở bên nhận.
+`ACKNOWLEDGED` in the diagram is delivery acknowledgment per contract. `STOPPED` is halting automatic sends, not concluding no effect occurred on the receiver.
 
-Nếu một event được gửi tới nhiều subscription, cần theo dõi kết quả từng đích. Một endpoint trả thành công không xác nhận thay cho các endpoint còn lại.
+If an event is sent to multiple subscriptions, track outcomes per destination. One endpoint returning success does not confirm receipt for the remaining endpoints.
 
-### 9.2. Ghi ý định trước lời gọi mạng
+### 9.2. Persisting intent before network calls
 
-Bên gửi nên có một bản ghi bền vững về event và delivery cần thực hiện, thường xuất phát từ outbox cùng transaction với sự kiện nghiệp vụ.
+The sender should hold a durable record of the event and delivery to execute, typically originating from an outbox in the same transaction as the business event.
 
-Trước khi gửi, lưu attempt và claim phù hợp. Sau lời gọi, lưu kết quả quan sát, phân loại và lịch tiếp theo. Không giữ transaction database mở để chờ toàn bộ HTTP rồi giả định nó bao phủ tác động ở phía nhận.
+Before sending, persist the attempt and appropriate claim. Afterward, persist observed outcomes, classification, and next schedule. Do not keep a database transaction open across the entire HTTP call assuming it spans the receiver's effect.
 
-Nếu nhận được 2xx nhưng tiến trình chết trước khi lưu trạng thái ACK, worker sau có thể gửi lại. Đó là lý do cả phía nhận lẫn phía gửi phải giữ định danh ổn định và xử lý bản sao.
+If 2xx arrives yet the process crashes before saving ACK state, a subsequent worker may resend. That is why both receiver and sender must keep identifiers stable and handle duplicates.
 
-### 9.3. Response đến muộn không được làm lùi trạng thái
+### 9.3. Late responses must not revert state
 
-Ví dụ:
+Example:
 
 ~~~text
-Attempt 1 chạy chậm.
-Attempt 2 được claim sau khi thời hạn sở hữu của attempt 1 hết.
-Attempt 2 nhận ACK và lưu ACKNOWLEDGED.
-Attempt 1 nhận lỗi muộn rồi cố đặt RETRY_WAIT.
+Attempt 1 runs slowly.
+Attempt 2 is claimed after Attempt 1's lease expires.
+Attempt 2 receives ACK and saves ACKNOWLEDGED.
+Attempt 1 fails late and tries to set RETRY_WAIT.
 ~~~
 
-Một cập nhật không kiểm tra attempt/version có thể làm hệ thống gửi lại dù đã ACK.
+An update that skips attempt/version checks can cause the system to resend despite already being ACKed.
 
-Cập nhật điều phối phải kiểm tra claim, version và chuyển trạng thái được phép. Kết quả đến muộn vẫn có thể được ghi audit, nhưng không được tùy ý ghi đè trạng thái mới.
+Orchestration updates must validate claim, version, and allowed state transitions. Late results may still be audited, yet must never arbitrarily overwrite newer states.
 
-Nếu cấu hình endpoint thay đổi, cần ràng buộc kết quả với đúng delivery và phiên bản đích. Response của URL cũ không tự xác nhận giao nhận cho URL mới.
+If endpoint configuration changes, bind outcomes to the exact delivery and destination version. A response from an old URL does not confirm delivery for a new URL.
 
-### 9.4. Mã giả phân loại và lưu kết quả
+### 9.4. Pseudocode for classifying and persisting outcomes
 
 ~~~java
 DeliveryAttempt attempt = deliveryStore.claimDueAttempt(now);
 
-// Đích và credential đã được kiểm tra theo cấu hình được phép.
-// HTTP client không tự redirect hoặc retry ngoài chính sách điều phối.
+// Destination and credentials were checked against authorized configuration.
+// HTTP client does not auto-redirect or retry outside orchestration policy.
 HttpObservation observed = httpClient.sendWithinLimits(
         attempt.endpointConfiguration(),
         attempt.stableEvent(),
@@ -430,187 +430,187 @@ database.transaction(tx -> {
 });
 ~~~
 
-`classify` chỉ diễn giải response theo hợp đồng có sẵn. Nó không thực thi command tùy ý lấy từ body.
+`classify` only interprets the response per pre-defined contract. It never executes arbitrary commands pulled from the body.
 
-Mã giả không biến request HTTP thành một transaction nguyên tử với trạng thái lưu cục bộ. Việc phục hồi vẫn phải chấp nhận khả năng gửi lại sau khi response hoặc kết quả lưu bị mất.
+This pseudocode does not turn an HTTP request into an atomic transaction with local stored state. Recovery must still tolerate resends after lost responses or lost persistence results.
 
-## 10. Response không thay các kiểm tra nghiệp vụ
+## 10. Responses do not replace business checks
 
-### 10.1. Request được xác thực vẫn phải được đối chiếu
+### 10.1. Authenticated requests still require cross-checking
 
-Một webhook thanh toán có chữ ký hợp lệ cần được ràng buộc với đúng tài khoản nguồn, tenant, đơn hàng, payment intent, số tiền, đồng tiền và trạng thái.
+A validly signed payment webhook must be bound to the right source account, tenant, order, payment intent, amount, currency, and state.
 
-Chữ ký chứng minh một nguồn theo cơ chế xác minh, không tự chứng minh mọi mối quan hệ nghiệp vụ. Một capture không được áp dụng cho hai đơn chỉ vì nó xuất hiện dưới hai event ID khác nhau.
+A signature proves a source under the verification mechanism, not all business relationships. A single capture must not be applied to two orders merely because it appeared under two different event IDs.
 
-Với xử lý đồng bộ, kiểm tra và thay đổi cần ở trong cơ chế transaction/cạnh tranh phù hợp. Với xử lý bất đồng bộ, receipt hợp lệ không miễn các kiểm tra trước tác động ở worker.
+With synchronous processing, checks and mutations belong inside appropriate transactions/concurrency controls. With asynchronous processing, a valid receipt does not exempt workers from pre-effect checks.
 
-### 10.2. Event ID và operation ID bảo vệ các mức khác nhau
+### 10.2. Event ID and operation ID protect different layers
 
-- Event ID giúp nhận ra cùng sự kiện được chuyển lại.
-- Operation ID hoặc định danh giao dịch thực tế giúp ngăn cùng tác động xuất hiện dưới nhiều sự kiện.
-- Delivery attempt ID chỉ phục vụ từng lần gửi, không phải khóa tác động.
-- Fingerprint phát hiện nội dung khác dưới cùng một định danh theo hợp đồng.
+- Event ID helps recognize the same event being redelivered.
+- Operation ID or actual transaction identifier helps prevent the same effect from occurring under multiple events.
+- Delivery attempt ID serves only individual send tries, not an effect lock.
+- Fingerprints detect differing content under the same identifier per contract.
 
-Nếu dùng event ID mới để hoàn một refund request đã hoàn, idempotency theo delivery không đủ. Cần bất biến như một yêu cầu hoàn chỉ tạo một hiệu ứng ghi có hợp lệ và tổng hoàn không vượt phần được phép.
+If a new event ID is used to refund an already-refunded refund request, delivery-level idempotency is insufficient. An invariant is needed ensuring one refund request creates only one valid credit effect and total refunds do not exceed permitted bounds.
 
-### 10.3. Response lỗi không được mở đường bỏ phê duyệt
+### 10.3. Error responses must not open paths to bypass approvals
 
-Một retry không được tự đổi trạng thái `PENDING_APPROVAL` thành `APPROVED`, đổi người nhận hoặc nâng quyền worker để vượt qua lỗi.
+A retry must not automatically flip `PENDING_APPROVAL` to `APPROVED`, change recipients, or elevate worker privileges to bypass an error.
 
-Nếu người vận hành cần sửa dữ liệu, đó là thay đổi nghiệp vụ có quyền và audit riêng. Replay giữ cùng ý nghĩa của operation, không phải một cách hợp thức hóa payload mới.
+If an operator needs to fix data, that is an authorized, audited business change. Replays preserve the operation's meaning, not legitimize a new payload.
 
-Nếu operation tiếp tục sau khi người khởi tạo mất quyền, phải có chính sách rõ về cam kết đã chấp nhận và quyền hiện tại. Timeout hoặc retry không tự chọn được chính sách đó.
+If an operation continues after the initiator lost permissions, define clear policy regarding committed obligations versus current authority. Timeouts or retries cannot decide that policy automatically.
 
-### 10.4. Sự kiện đến sai thứ tự
+### 10.4. Out-of-order events
 
-Một webhook đến muộn có thể được tiếp nhận nhưng không còn được phép chuyển đối tượng về trạng thái cũ. Ví dụ, xác nhận capture đến sau khi đơn bị hủy cần đối chiếu hoặc xử lý theo quy trình của đơn đã hủy.
+A late webhook may be accepted at intake yet no longer allowed to revert an object to an older state. For example, a capture confirmation arriving after order cancellation needs reconciliation or handling under cancelled-order workflows.
 
-Không dùng thứ tự nhận HTTP hoặc timestamp đơn lẻ để ghi đè state machine. ACK một sự kiện đã được lưu để đối chiếu khác với tự áp dụng nó thành công vào đối tượng.
+Do not use HTTP arrival order or standalone timestamps to override the state machine. ACKing an event stored for reconciliation differs from automatically applying it as a success on the object.
 
-Nếu hệ thống bỏ qua một sự kiện vì đã được phản ánh hợp lệ hoặc không còn tác động theo hợp đồng, cần ghi kết quả rõ để người vận hành phân biệt với mất dữ liệu.
+If the system ignores an event because it is already validly reflected or no longer has an effect per contract, record the outcome explicitly so operators distinguish it from data loss.
 
-## 11. Audit và vận hành
+## 11. Auditing and operations
 
-### 11.1. Ghi đủ để giải thích response
+### 11.1. Recording enough to explain responses
 
-Thông tin hữu ích gồm:
+Useful fields include:
 
 ~~~text
 event_id, issuer/source namespace
-business_operation_id nếu có
+business_operation_id if present
 subscription_id / endpoint configuration version
 delivery_attempt_id, claim_version
-verified tenant và tài nguyên khi đã xác định
+verified tenant and resource once determined
 request_started_at, response_observed_at, elapsed_time
-http_status nếu nhận được
+http_status if received
 transport_error_category
 response_classification
-receipt_id / effect_id khi có căn cứ
+receipt_id / effect_id when grounded
 retry_count, next_attempt_at, stop_reason
-correlation_id / trace_id nếu có
+correlation_id / trace_id if present
 ~~~
 
-Tách nguồn tự khai khỏi nguồn đã xác minh. Không ghi tenant tự khai thành tenant có trách nhiệm trước khi đối chiếu.
+Separate self-declared sources from verified sources. Do not record a self-declared tenant as the accountable tenant prior to cross-checking.
 
-Không ghi secret, chữ ký đầy đủ nếu không cần, token xác thực hoặc nguyên request/response vào log. Một response nhỏ vẫn có thể chứa dữ liệu nhạy cảm hoặc nội dung chèn vào trang quản trị.
+Do not log secrets, full signatures unnecessarily, auth tokens, or full requests/responses. Even a small response can contain sensitive data or injection payloads targeting admin panels.
 
-### 11.2. Các tín hiệu cần theo dõi
+### 11.2. Signals to monitor
 
-- Tỷ lệ timeout và 5xx theo endpoint.
-- Tăng đột biến 401/403 sau xoay vòng credential.
-- Nhiều lần ACK nhưng receipt hoặc công việc nội bộ thiếu.
-- Inbox đã tiếp nhận nhưng worker không tiến triển.
-- Cùng event ID xuất hiện với nội dung khác.
-- Retry budget cạn, delivery chưa rõ kết quả hoặc DLQ tăng.
-- Response body vượt giới hạn, redirect bất thường hoặc đích bị chặn.
-- Một operation có nhiều effect trái bất biến.
+- Timeout and 5xx rates per endpoint.
+- Spikes in 401/403 after credential rotation.
+- High ACK counts with missing receipts or internal jobs.
+- Inbox accepted yet workers not advancing.
+- Same event ID appearing with differing content.
+- Exhausted retry budgets, indeterminate deliveries, or growing DLQs.
+- Oversized response bodies, abnormal redirects, or blocked destinations.
+- One operation producing multiple invariant-violating effects.
 
-Không đánh giá chất lượng nghiệp vụ chỉ từ tỷ lệ 2xx. Với tiếp nhận bất đồng bộ, cần theo dõi cả độ trễ xử lý, kết quả cuối và khả năng phục hồi sau ACK.
+Do not measure business quality solely by 2xx rates. With asynchronous intake, also monitor processing latency, final outcomes, and post-ACK recovery.
 
-### 11.3. Replay và đối chiếu
+### 11.3. Replay and reconciliation
 
-Replay phải có quyền theo tenant, loại sự kiện và endpoint. Giữ event/operation ID, ghi người yêu cầu và lý do; không sửa payload rồi coi như cùng retry hợp lệ.
+Replays must be authorized per tenant, event type, and endpoint. Preserve event/operation IDs, record requester and reason; never edit payloads and treat them as the same valid retry.
 
-Nếu kết quả phía nhận chưa rõ, tìm receipt/effect qua cơ chế tra cứu đã thống nhất. Không xóa bản ghi chống trùng để buộc chạy lại một tác động tài chính.
+When receiver outcomes are unknown, look up receipts/effects via agreed query mechanisms. Never delete deduplication records to force re-running a financial effect.
 
-Khi đổi cấu hình hoặc sửa lỗi, phân biệt “gửi lại cùng sự kiện” với “tạo một command mới”. Các tác động đã xảy ra cần giữ lịch sử và quy trình đính chính riêng.
+When fixing configuration or bugs, distinguish "resending the same event" from "creating a new command". Effects that already occurred must retain their history and use separate corrective workflows.
 
-## 12. Ví dụ xuyên suốt: webhook thanh toán bị mất response
+## 12. End-to-end example: payment webhook with lost response
 
-Giả sử webhook `event-781` xác nhận capture cho đơn `order-81`. Bên nhận chọn mô hình tiếp nhận bất đồng bộ và hợp đồng quy định 200 là đã tiếp nhận bền vững.
+Suppose webhook `event-781` confirms capture for `order-81`. The receiver chooses asynchronous intake and the contract specifies 200 means durably accepted.
 
-| Thời điểm | Điều xảy ra | Kết luận đúng |
+| Time | What happens | Correct conclusion |
 | --- | --- | --- |
-| T1 | Bên gửi tạo delivery cho event-781 | Có công việc cần giao, chưa có ACK |
-| T2 | Bên nhận xác minh, ghi inbox và processing outbox | Sau commit, đã đảm nhận xử lý |
-| T3 | Bên nhận gửi 200 nhưng kết nối bị mất | Bên gửi chưa biết kết quả; receipt vẫn tồn tại |
-| T4 | Worker đối chiếu capture và commit trạng thái đơn | Nghiệp vụ đã tạo tác động theo bằng chứng riêng |
-| T5 | Bên gửi retry cùng event ID | Đây là lần giao lại, không phải thanh toán mới |
-| T6 | Bên nhận thấy receipt cũ, nội dung khớp, trả ACK | Không tạo công việc/tác động mới |
-| T7 | Bên gửi nhận ACK và lưu kết quả | Giao nhận được xác nhận |
+| T1 | Sender creates delivery for event-781 | Work to deliver exists; no ACK yet |
+| T2 | Receiver verifies, writes inbox and processing outbox | After commit, processing responsibility is assumed |
+| T3 | Receiver sends 200 but connection drops | Sender outcome unknown; receipt still exists |
+| T4 | Worker reconciles capture and commits order state | Business effect applied with separate evidence |
+| T5 | Sender retries with same event ID | This is a redelivery, not a new payment |
+| T6 | Receiver sees existing receipt, matching content, returns ACK | No new job or effect created |
+| T7 | Sender receives ACK and stores outcome | Delivery is acknowledged |
 
-Nếu tiến trình bên nhận chết sau T2, worker phục hồi từ dữ liệu bền vững. Nếu worker chết sau T4 nhưng trước khi cập nhật một trạng thái vận chuyển riêng, ràng buộc operation/effect vẫn ngăn áp dụng capture lần nữa.
+If the receiver process crashes after T2, workers recover from durable storage. If a worker crashes after T4 before updating a separate shipping state, operation/effect constraints still prevent applying the capture again.
 
-### 12.1. Nếu lỗi xảy ra trước commit receipt
+### 12.1. If failure occurs before receipt commit
 
-Bên nhận không được trả thành công như thể đã đảm nhận công việc. Có thể trả lỗi tạm thời theo hợp đồng để bên gửi retry.
+The receiver must not return success as if it had assumed the work. It may return a transient error per contract so the sender retries.
 
-Nếu kết nối tới database đứt khi đang xác nhận commit, lần retry cùng event ID giúp xác định receipt đã tồn tại hay chưa. Không dùng ID mới để tránh việc phải xác định trạng thái cũ.
+If the database connection drops while confirming commit, a retry with the same event ID determines whether the receipt exists. Never use a new ID to avoid resolving the old state.
 
-### 12.2. Nếu dữ liệu nghiệp vụ không hợp lệ
+### 12.2. If business data is invalid
 
-Giả sử event hợp lệ về nguồn và schema nhưng số tiền không khớp đơn. Trong mô hình bất đồng bộ, 200 có thể đã xác nhận tiếp nhận, còn worker ghi kết quả bị từ chối hoặc cần đối chiếu.
+Suppose the event is valid in origin and schema yet the amount mismatches the order. Under asynchronous intake, 200 may have confirmed intake, while the worker records a rejected or reconciliation-needed outcome.
 
-Đơn không được chuyển sang đã trả chỉ để làm kết quả “khớp với HTTP 200”. Kết quả nghiệp vụ được phản ánh qua trạng thái nội bộ và kênh tra cứu/thông báo đã thiết kế.
+The order must not be marked paid merely to make outcomes "align with HTTP 200". Business results are reflected via internal states and designed lookup/notification channels.
 
-Nếu bên tích hợp cần response đồng bộ quyết định nghiệp vụ, phải chọn hợp đồng tương ứng ngay từ đầu; không dùng cùng một mã thành công với hai ý nghĩa mâu thuẫn.
+If an integration needs synchronous responses deciding business outcomes, choose that contract up front; never overload one success code with two contradictory meanings.
 
-### 12.3. Nếu endpoint trả nội dung nguy hiểm
+### 12.3. If the endpoint returns dangerous content
 
-Bên nhận có thể là một endpoint khách hàng cấu hình. Nó trả 200 với một trang HTML chứa nội dung chèn script hoặc một body rất lớn.
+The receiver might be a customer-configured endpoint. It returns 200 with an HTML page containing injected scripts or a huge body.
 
-Bên gửi chỉ dùng status/body theo hợp đồng có giới hạn. Không render body như HTML trong trang quản trị, không thực thi nội dung và không tải toàn bộ body không giới hạn.
+The sender uses status/body only within bounded contractual limits. Do not render the body as HTML in admin panels, execute content, or read unbounded bodies.
 
-Nếu endpoint trả redirect tới một địa chỉ nội bộ, chính sách đích chặn việc tự theo. Response không được biến webhook sender thành công cụ truy cập mạng tùy ý.
+If the endpoint returns a redirect to an internal address, destination policy blocks auto-following. Responses must never turn the webhook sender into an arbitrary network-access tool.
 
-## 13. Kiểm thử response handling
+## 13. Testing response handling
 
-Cần kiểm tra cả response quan sát được và trạng thái bền vững. Một test chỉ assert `status == 200` không chứng minh tiếp nhận hoặc nghiệp vụ đúng.
+Test both observed responses and durable state. A test asserting only `status == 200` proves neither proper intake nor accurate business logic.
 
-| Tình huống | Điều cần kiểm chứng |
+| Scenario | What to verify |
 | --- | --- |
-| Request hợp lệ, receipt và công việc đã commit | Chỉ sau mốc đó mới trả ACK tiếp nhận |
-| Database lỗi trước commit receipt | Không ACK như đã tiếp nhận |
-| Tiến trình chết sau ACK trong mô hình bất đồng bộ | Công việc vẫn phục hồi được |
-| Ghi inbox thành công nhưng không ghi được processing outbox | Transaction không để receipt bị bỏ rơi |
-| Hai delivery đồng thời cùng event/nội dung | Một receipt hợp lệ, không nhân bản công việc |
-| Request đầu còn giữ transaction chưa commit | Request sau không xác nhận dựa trên trạng thái tạm |
-| Cùng event ID nhưng nội dung khác | Xung đột bị chặn, không tạo tác động mới |
-| Cùng event với chữ ký/timestamp delivery mới hợp lệ | Không bị nhầm thành một sự kiện nghiệp vụ mới |
-| Transaction nghiệp vụ rollback | Không có tác động thành công hoặc audit thành công đã commit |
-| Commit xong nhưng response bị mất | Retry cùng ID nhận kết quả/receipt cũ, không lặp tác động |
-| Sender nhận 2xx rồi chết trước lưu ACK | Có thể gửi lại an toàn theo cùng event ID |
-| 200 trong mô hình tiếp nhận bất đồng bộ | Không tự đặt remote business state thành hoàn tất |
-| Body bắt buộc sai schema hoặc sai tham chiếu event | Xử lý lỗi giao thức theo hợp đồng, không suy đoán kết quả |
-| 200 kèm body chứa command ngoài hợp đồng | Không thực thi hoặc mở quyền từ body |
-| 401/403 lặp lại | Giới hạn retry và báo cấu hình; không bỏ xác thực |
-| 409 từ endpoint | Chỉ coi là ACK nếu hợp đồng thực sự định nghĩa và kiểm chứng được nghĩa đó |
-| 429/503 có thời gian chờ hợp lệ | Retry không sớm hơn mốc cần tôn trọng và vẫn giữ budget |
-| Retry-After sai định dạng hoặc vượt deadline | Không ngủ vô hạn hoặc retry tùy tiện; xử lý theo chính sách |
-| 5xx sau khi receiver đã commit | Sender không mặc định phía nhận chưa làm |
-| Timeout trong khi receiver vẫn tiếp tục | Chống trùng vẫn giữ đúng tác động cuối |
-| Attempt cũ trả lỗi sau attempt mới đã ACK | Không làm lùi trạng thái điều phối |
-| Response của phiên bản endpoint cũ đến muộn | Không xác nhận thay cho đích mới |
-| Một event có nhiều endpoint | Kết quả được theo dõi riêng từng delivery |
-| 3xx sang đích không được phép | Không tự theo hoặc chuyển credential trái quyền |
-| Body quá lớn, chậm hoặc giải nén phình lớn | Tài nguyên được giới hạn, worker không bị giữ vô hạn |
-| Body chứa HTML/ký tự xuống dòng | Không chèn nội dung vào trang quản trị hoặc giả mạo log |
-| Replay thủ công | Giữ định danh, kiểm tra quyền và có audit |
-| Khác event ID nhưng cùng capture/refund operation | Bất biến nghiệp vụ vẫn ngăn tác động trùng |
-| Hết retry budget nhưng kết quả chưa rõ | Trạng thái và quy trình đối chiếu còn được giữ |
-| Luồng hợp lệ đầy đủ | Giao nhận và nghiệp vụ tiến triển đúng theo mô hình đã chọn |
+| Valid request, receipt and job committed | Intake ACK returned only after that point |
+| Database fails before receipt commit | No ACK as accepted |
+| Process crashes after ACK in async model | Work still recovers |
+| Inbox saved yet processing outbox fails | Transaction prevents orphaned receipt |
+| Two concurrent deliveries, same event/content | One valid receipt, no duplicated jobs |
+| First request holds uncommitted transaction | Second request does not confirm based on uncommitted state |
+| Same event ID with differing content | Conflict blocked, no new effect created |
+| Same event with valid new delivery signature/timestamp | Not mistaken for a new business event |
+| Business transaction rolls back | No committed success effect or success audit |
+| Commit completes yet response lost | Retry with same ID gets prior outcome/receipt, no repeated effect |
+| Sender gets 2xx then dies before saving ACK | Can resend safely under same event ID |
+| 200 in async intake model | Does not automatically set remote business state to completed |
+| Required body fails schema or event reference | Protocol error handled per contract, no outcome guessing |
+| 200 with body containing out-of-contract commands | Never executed or used to escalate authority |
+| Repeated 401/403 | Retry capped and config alerted; never drops auth |
+| 409 from endpoint | Treated as ACK only if contract truly defines and verifies that meaning |
+| 429/503 with valid wait directive | Retry not earlier than honored bound while respecting budget |
+| Malformed or over-deadline Retry-After | No infinite sleep or arbitrary retries; handled per policy |
+| 5xx after receiver committed | Sender does not assume receiver did nothing |
+| Timeout while receiver still continues | Deduplication preserves accurate final effect |
+| Old attempt returns error after new attempt ACKed | Does not revert orchestration state |
+| Late response from old endpoint version | Does not confirm delivery for new destination |
+| One event with multiple endpoints | Outcomes tracked independently per delivery |
+| 3xx to disallowed target | Not auto-followed and credentials not leaked |
+| Oversized, slow, or zip-bombing body | Resources bounded; worker not pinned indefinitely |
+| Body with HTML or newline characters | No injection into admin UI or forged logs |
+| Manual replay | Preserves identifiers, checks permissions, and audits |
+| Different event ID yet same capture/refund operation | Business invariants still prevent duplicate effects |
+| Retry budget exhausted with unknown outcome | Indeterminate state and reconciliation workflow preserved |
+| Complete valid flow | Delivery and business progress cleanly per chosen model |
 
-Với lỗi giữa các bước, chủ động chèn điểm dừng trước commit, sau commit, trước gửi response và sau khi sender nhận response nhưng chưa lưu kết quả. Đọc trạng thái đã commit từ một kết nối độc lập.
+For failures between steps, deliberately inject pauses before commit, after commit, before sending the response, and after the sender receives the response before saving. Read committed state from an independent connection.
 
-Với timeout, mô phỏng cả “request chưa tới receiver” và “receiver đã commit nhưng response mất”. Nếu test luôn tạo timeout trước tác động, nó sẽ bỏ sót rủi ro quan trọng nhất.
+For timeouts, simulate both "request never reached receiver" and "receiver committed yet response lost". If tests always inject timeouts before effects, they miss the most critical risk.
 
-Với concurrency, dùng điểm đồng bộ để hai request tranh chấp cùng event. Với retry, dùng đồng hồ điều khiển được để kiểm tra deadline và next-attempt thay vì chờ thời gian thực dài.
+For concurrency, use synchronization points so two requests contend on the same event. For retries, use a controllable clock to verify deadlines and next-attempt times instead of waiting real durations.
 
-Với bảo mật response, kiểm tra dữ liệu thực sự được ghi log và hiển thị trên giao diện. Giới hạn ở HTTP client chưa đủ nếu tầng chẩn đoán vẫn thu thập nguyên body bằng đường khác.
+For response security, inspect what actually reaches logs and UI screens. Limits in the HTTP client are insufficient if diagnostics capture the raw body elsewhere.
 
-## 14. Tiêu chí hoàn thành thiết kế
+## 14. Design completion criteria
 
-Một thiết kế response handling cần trả lời được:
+A response handling design must answer:
 
-- Mã thành công xác nhận tiếp nhận hay hoàn tất nghiệp vụ?
-- Mốc bền vững nào phải đạt trước khi receiver trả ACK?
-- Công việc sau ACK được phục hồi và retry nội bộ ra sao?
-- Bản sao, nội dung xung đột và delivery đang chưa commit được xử lý thế nào?
-- Sender phân loại từng nhóm response theo hợp đồng nào?
-- Timeout, mất response và mất xác nhận commit có đường xác định kết quả không?
-- Event ID và định danh tác động có giữ ổn định qua retry/replay không?
-- Response body, redirect, credential và giới hạn tài nguyên được kiểm soát ra sao?
-- Kết quả attempt cũ có thể ghi đè trạng thái mới không?
-- Quyền theo đối tượng, phê duyệt và bất biến nghiệp vụ còn được giữ ở nơi tạo tác động không?
+- Does a success code confirm intake or business completion?
+- What durability milestone must be reached before the receiver returns ACK?
+- How is post-ACK work recovered and retried internally?
+- How are duplicates, conflicting content, and uncommitted deliveries handled?
+- Under what contract does the sender classify each response group?
+- When timeouts, lost responses, or lost acknowledgments occur after commit, is there a path to determine the outcome?
+- Do event IDs and effect identifiers stay stable across retries and replays?
+- How are response bodies, redirects, credentials, and resource limits controlled?
+- Can an old attempt's outcome overwrite a newer state?
+- Are object-level permissions, approvals, and business invariants still enforced where effects occur?
 
-HTTP response cần diễn đạt đúng điều hệ thống đã đảm nhận hoặc đã hoàn tất. Khi ý nghĩa đó được gắn với dữ liệu bền vững, idempotency và quy tắc nghiệp vụ, webhook mới có thể phục hồi sau lỗi mà không làm mất sự kiện hoặc nhân bản tác động.
+HTTP responses must accurately express what the system has assumed or completed. Only when that meaning is anchored to durable data, idempotency, and business rules can webhooks recover from failures without dropping events or duplicating effects.

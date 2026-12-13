@@ -1,128 +1,128 @@
-# Administrative dual control — Kiểm soát thao tác quản trị bằng hai người
+# Administrative dual control
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Administrative Controls**, *administrative dual control* là cơ chế yêu cầu sự tham gia có thẩm quyền của ít nhất hai người độc lập trước khi một thao tác quản trị nhạy cảm được thực hiện. Mục đích là giảm khả năng một người tự đề xuất, tự cho phép và tự gây ra thay đổi có ảnh hưởng lớn.
+In the **Administrative Controls** chapter, *administrative dual control* is a mechanism requiring authorized participation from at least two independent people before a sensitive administrative operation is executed. The goal is to reduce the likelihood that one person proposes, authorizes, and causes high-impact changes alone.
 
-Trong bảo mật logic nghiệp vụ, một quản trị viên đăng nhập hợp lệ vẫn có thể làm sai quy tắc: hoàn tiền vượt số được phép, sửa giá không có căn cứ, cấp quyền cho tài khoản mình kiểm soát hoặc vô hiệu hóa cơ chế chống gửi trùng. Dual control đưa quyết định cho phép thay đổi vào một quy trình có thể kiểm tra và cưỡng chế ở backend.
+In business logic security, a validly logged-in administrator can still break rules: refunding more than allowed, adjusting prices without basis, granting permissions to an account they control, or disabling duplicate-submission protections. Dual control places change authorization into a workflow that can be verified and enforced on the backend.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Chọn thao tác cần kiểm soát nhiều người theo ảnh hưởng nghiệp vụ.
-- Phân biệt hai người độc lập với hai tài khoản, hai vai trò hoặc hai lần xác thực.
-- Ràng buộc quyết định duyệt với đúng hành động, đối tượng, phiên bản và dữ liệu.
-- Thiết kế state machine, kiểm tra quyền theo đối tượng và transaction cho việc duyệt, thực thi.
-- Kết hợp idempotency với kiểm tra bất biến để chống thực hiện lặp.
-- Kiểm thử đường vòng qua API quản trị, xử lý bất đồng bộ và ngoại lệ khẩn cấp.
+- Select operations requiring multi-person control based on business impact.
+- Distinguish two independent people from two accounts, two roles, or two authentication steps.
+- Bind approval decisions to the exact action, object, version, and data.
+- Design state machines, object-level permission checks, and transactions for approval and execution.
+- Combine idempotency with invariant checks to prevent duplicate execution.
+- Test bypass paths via admin APIs, asynchronous processing, and emergency exceptions.
 
-NIST mô tả dual authorization trong AC-3(2) và separation of duties trong AC-5. Bài này chuyển các nguyên tắc đó thành một mô hình ứng dụng minh họa; ngưỡng tiền, vai trò và số người cụ thể phải do chính sách của hệ thống xác định. Xem [NIST SP 800-53 Rev. 5, AC-3(2) và AC-5](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r5.pdf).
+NIST describes dual authorization in AC-3(2) and separation of duties in AC-5. This lesson translates those principles into an illustrative application model; specific monetary thresholds, roles, and headcounts must be defined by the system's policy. See [NIST SP 800-53 Rev. 5, AC-3(2) and AC-5](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r5.pdf).
 
-## 2. Hai người kiểm soát một hành động như thế nào?
+## 2. How do two people control one action?
 
-### 2.1. Mô hình maker–checker
+### 2.1. The maker–checker model
 
-Mô hình xuyên suốt bài học gồm:
+The model used throughout this lesson consists of:
 
-- **Maker — người tạo:** chuẩn bị đề xuất, chốt dữ liệu và xác nhận gửi đề xuất đó vào quy trình.
-- **Checker — người kiểm tra và duyệt:** một người khác, có quyền phù hợp, xem xét đề xuất rồi chấp thuận hoặc từ chối.
-- **Executor — thành phần thực thi:** dịch vụ hoặc người có quyền thực thi, chỉ được thực hiện đúng hành động đã được cho phép.
+- **Maker — creator:** prepares the proposal, locks the data, and confirms submitting that proposal into the workflow.
+- **Checker — reviewer and approver:** a different person with appropriate permissions who reviews the proposal and then approves or rejects it.
+- **Executor — executing component:** a service or authorized person permitted only to perform the exact authorized action.
 
-Trong mô hình này, thao tác gửi đề xuất của maker phải là một quyết định được ghi nhận trên nội dung đã chốt. Một bản nháp tự động tạo hoặc một tài khoản chỉ nhập dữ liệu không đương nhiên được tính là một người đã cho phép giao dịch.
+In this model, the maker's submission must be a recorded decision on finalized content. An auto-generated draft or a data-entry-only account does not automatically count as a person authorizing the transaction.
 
-Cần mô tả rõ cách đếm người trong chính sách:
+How people are counted must be clearly specified in policy:
 
-| Cấu hình | Người tham gia tối thiểu | Ý nghĩa |
+| Configuration | Minimum participants | Meaning |
 | --- | --- | --- |
-| Maker xác nhận và một checker độc lập duyệt | Hai người | Mô hình maker–checker của bài |
-| Maker và hai checker độc lập ngoài maker | Ba người | Quy trình có hai lượt duyệt bổ sung |
-| Một người dùng hai tài khoản quản trị | Một người | Không đáp ứng yêu cầu độc lập |
-| Một người đăng nhập rồi xác nhận bằng MFA | Một người | Tăng bảo đảm danh tính, chưa tạo kiểm soát hai người |
-| Maker và một bot tự bấm duyệt bằng cùng quyền của maker | Một người và tự động hóa | Chưa tạo quyết định độc lập của người thứ hai |
+| Maker confirms and one independent checker approves | Two people | The lesson's maker–checker model |
+| Maker and two independent checkers besides maker | Three people | Workflow with two additional approvals |
+| One person using two admin accounts | One person | Does not satisfy independence requirement |
+| One person logging in and confirming with MFA | One person | Increases identity assurance, does not create dual control |
+| Maker and a bot auto-clicking approve under maker's permissions | One person and automation | Does not create a second person's independent decision |
 
-Nếu một yêu cầu cụ thể bắt buộc hai người phê duyệt ngoài người tạo, phải cấu hình đủ hai checker. Tên gọi “dual control” trên giao diện không quyết định được hệ thống thực sự đáp ứng chính sách nào.
+If a specific requirement mandates two approvers in addition to the creator, two checkers must be configured. Calling something "dual control" in the UI does not determine which policy the system actually satisfies.
 
-Executor là dịch vụ tự động không được tính thêm là một người duyệt. Việc executor có cần là một người thứ ba hay không là một điều kiện chính sách riêng.
+An automated service executor does not count as an additional approver. Whether the executor needs to be a third human is a separate policy condition.
 
-### 2.2. Separation of duties và dual control
+### 2.2. Separation of duties and dual control
 
-*Separation of duties* phân chia các nhiệm vụ xung đột, chẳng hạn người quản lý quyền không đồng thời quản lý toàn bộ bằng chứng kiểm toán. *Dual control* yêu cầu nhiều người tham gia cho phép một hành động cụ thể.
+*Separation of duties* splits conflicting responsibilities—for instance, someone managing permissions does not simultaneously manage all audit evidence. *Dual control* requires multiple people to participate in authorizing a specific action.
 
-Có thể áp dụng phân tách tĩnh: một người không được đồng thời giữ vai trò maker và checker cho cùng nhóm nghiệp vụ. Hoặc áp dụng phân tách động: một người có thể có cả hai vai trò, nhưng không được duyệt chính yêu cầu mình đã tạo.
+Static separation can be applied: one person cannot simultaneously hold maker and checker roles for the same business group. Or dynamic separation: one person may hold both roles, but may not approve a request they created themselves.
 
-Ngay cả khi phân vai tĩnh, backend vẫn phải kiểm tra từng yêu cầu. Cấu hình vai trò có thể thay đổi, người dùng có thể có nhiều tài khoản và quyền từ nhiều nhóm có thể cộng dồn.
+Even with static role assignment, the backend must verify each request. Role configurations can change, users can have multiple accounts, and permissions from multiple groups can accumulate.
 
-## 3. Tình huống xuyên suốt: hoàn tiền thủ công
+## 3. Running scenario: manual refund
 
-Giả sử một nền tảng bán hàng cho phép đội vận hành tạo yêu cầu hoàn tiền thủ công. Dữ liệu minh họa:
+Suppose an e-commerce platform lets the operations team create manual refund requests. Illustrative data:
 
 ```text
 Tenant: TENANT-DEMO-A
-Đơn hàng: ORDER-DEMO-17
-Hạn mức hoàn tiền hợp lệ do server tính: 10.000.000 VND
-Đã hoàn tiền thành công: 2.000.000 VND
-Đang giữ chỗ cho các lệnh hoàn tiền khác: 1.000.000 VND
-Đề xuất mới: 6.000.000 VND
+Order: ORDER-DEMO-17
+Server-computed valid refund limit: 10,000,000 VND
+Already refunded successfully: 2,000,000 VND
+Reserved for other refund commands: 1,000,000 VND
+New proposal: 6,000,000 VND
 ```
 
-Về khả năng chi trả, đề xuất thỏa mãn:
+In terms of available balance, the proposal satisfies:
 
 ```text
-2.000.000 + 1.000.000 + 6.000.000 <= 10.000.000
+2,000,000 + 1,000,000 + 6,000,000 <= 10,000,000
 ```
 
-Tuy nhiên, điều đó chưa đủ để thực thi. Server còn phải xác nhận người tạo có quyền trên đơn, số tiền và phương thức hoàn hợp lệ, yêu cầu đã được chốt, có đủ người duyệt độc lập và chưa có lần thực thi tương ứng.
+However, that is not sufficient for execution. The server must also verify that the creator has permission on the order, the amount and refund method are valid, the request is locked, enough independent approvers have approved, and no corresponding execution exists yet.
 
-Một chính sách giả định cho bài:
+A hypothetical policy for this lesson:
 
-| Thao tác | Yêu cầu cho phép |
+| Operation | Authorization requirement |
 | --- | --- |
-| Hoàn tiền thủ công đến 5.000.000 VND | Maker xác nhận và một checker thuộc bộ phận tài chính |
-| Hoàn tiền thủ công trên 5.000.000 VND | Maker xác nhận, một checker tài chính và một checker kiểm soát rủi ro; cả ba là người khác nhau |
-| Đổi đích nhận tiền trong trường hợp được nghiệp vụ cho phép | Quy trình riêng có kiểm tra chủ thể nhận và mức duyệt phù hợp |
-| Cấp quyền quản trị nhạy cảm | Người yêu cầu, người duyệt và người được cấp phải thỏa mãn quy tắc tránh xung đột lợi ích |
-| Tạm tắt kiểm tra chống hoàn tiền trùng | Quyền thay đổi kiểm soát bảo mật và quy trình duyệt riêng có thời hạn |
+| Manual refund up to 5,000,000 VND | Maker confirms and one checker from Finance |
+| Manual refund above 5,000,000 VND | Maker confirms, one Finance checker, and one Risk Control checker; all three are different people |
+| Change payout destination where permitted by business | Dedicated workflow verifying recipient subject and appropriate approval level |
+| Grant sensitive admin permissions | Requester, approver, and grantee must satisfy conflict-of-interest rules |
+| Temporarily disable duplicate-refund check | Security-control modification permission and separate time-bounded approval workflow |
 
-Các con số là ví dụ học tập. Với đề xuất 6.000.000 VND, một checker chưa đủ theo chính sách giả định này. Nếu muốn minh họa mô hình hai người, có thể xét đề xuất 4.000.000 VND với cùng các điều kiện còn lại.
+These numbers are instructional examples. For a 6,000,000 VND proposal, one checker is insufficient under this hypothetical policy. To illustrate a two-person model, consider a 4,000,000 VND proposal under the remaining conditions.
 
-Dual control không làm một giao dịch vốn sai trở thành hợp lệ. Dù đủ người duyệt, tổng hoàn tiền vẫn không được vượt hạn mức nghiệp vụ, tenant vẫn phải đúng và đích nhận tiền vẫn phải được phép.
+Dual control does not make an inherently invalid transaction valid. Even with enough approvers, total refunds must still stay within business limits, the tenant must still be right, and the payout destination must still be allowed.
 
-## 4. Viết bất biến trước khi thiết kế API
+## 4. Writing invariants before designing APIs
 
-### 4.1. Độc lập về người
+### 4.1. Human independence
 
-Với mô hình maker và một checker:
+For a maker and one checker model:
 
 ```text
 makerHumanId != checkerHumanId
 ```
 
-Với nhiều checker, mọi checker được tính vào số lượng yêu cầu phải khác maker và khác nhau theo danh tính người đáng tin cậy.
+With multiple checkers, every checker counted toward the required quorum must differ from the maker and from one another according to a trusted human identity.
 
-Không so sánh riêng `username`, địa chỉ email hoặc ID phiên đăng nhập. Một người có thể sở hữu nhiều tài khoản hoặc dùng SSO và tài khoản cục bộ. Cần ánh xạ từ danh tính xác thực đến định danh nhân sự hoặc chủ thể tương đương do hệ thống quản lý danh tính cung cấp.
+Do not compare only `username`, email address, or session ID. One person may own multiple accounts or use both SSO and local accounts. Map authenticated identities to an employee ID or equivalent principal provided by the identity management system.
 
-Nếu hệ thống không có khả năng liên kết nhiều tài khoản của cùng người, phải ghi nhận giới hạn đó và xử lý theo chính sách rủi ro; không tuyên bố đã bảo đảm độc lập chỉ vì hai `userId` khác nhau. Tài khoản dùng chung và chia sẻ thông tin xác thực làm mất khả năng chứng minh người tham gia.
+If the system cannot link multiple accounts belonging to the same person, record that limitation and manage it per risk policy; do not claim independence is guaranteed merely because two `userId` values differ. Shared accounts and shared credentials destroy the ability to prove participation.
 
-Danh tính maker và checker lấy từ ngữ cảnh xác thực ở server. Các trường `createdBy`, `approvedBy` hoặc `humanId` do client gửi không phải nguồn quyết định.
+Maker and checker identities are obtained from the server-side authentication context. Client-sent `createdBy`, `approvedBy`, or `humanId` fields are never authoritative.
 
-### 4.2. Đúng quyền trên đúng đối tượng
+### 4.2. Right permission on the right object
 
-Quyền cần được xét theo tổ hợp:
+Permissions must be evaluated by the combination:
 
 ```text
 actor + action + tenant + target + scope + current policy
 ```
 
-Quyền duyệt hoàn tiền cho tenant A không cho phép duyệt yêu cầu tenant B. Quyền duyệt đến một hạn mức không cho phép duyệt mọi khoản tiền. Quyền xem chi tiết không đồng nghĩa với quyền phê duyệt hoặc thực thi.
+Permission to approve refunds for tenant A does not permit approving tenant B requests. Approval permission up to a limit does not permit approving any amount. Permission to view details does not equal permission to approve or execute.
 
-Mọi đường vào nghiệp vụ cần dùng cùng quy tắc: giao diện quản trị, API nội bộ, batch job, công cụ hỗ trợ, tác vụ hàng đợi và tích hợp tự động.
+All business entry points must use the same rules: admin UI, internal APIs, batch jobs, support tools, queue workers, and automated integrations.
 
-OWASP khuyến nghị mặc định từ chối và kiểm tra quyền trên mỗi yêu cầu. Áp dụng nguyên tắc này cả với người đã có vai trò quản trị. Xem [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP recommends denying by default and checking permissions on every request. Apply this principle even to users holding administrative roles. See [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-### 4.3. Đúng nội dung đã được cho phép
+### 4.3. Exact authorized content
 
-Một quyết định duyệt có ý nghĩa đối với một hành động cụ thể, không phải một “vé thông hành” cho mọi thay đổi sau đó.
+An approval decision applies to a specific action, not a "blank check" for subsequent changes.
 
-Snapshot dùng để duyệt trong ví dụ có thể chứa:
+The snapshot used for approval in the example may contain:
 
 ```text
 {
@@ -145,15 +145,15 @@ Snapshot dùng để duyệt trong ví dụ có thể chứa:
 }
 ```
 
-Tiền được biểu diễn bằng số nguyên ở đơn vị nhỏ nhất mà hệ thống quy định cho đồng tiền đó, hoặc bằng kiểu thập phân chính xác có quy tắc scale và làm tròn. Không dùng `double` để quyết định hạn mức tài chính. Không mặc định mọi đồng tiền có hai chữ số thập phân.
+Money is represented as an integer in the smallest unit defined by the system for that currency, or an exact decimal type with defined scale and rounding rules. Do not use `double` for financial limit decisions. Do not assume every currency has two decimal places.
 
-Server tạo biểu diễn chuẩn của snapshot rồi tính fingerprint. Mỗi quyết định duyệt ràng buộc với `requestId`, `revision` và fingerprint đó. Số tiền, đối tượng, đích nhận hoặc bằng chứng có ý nghĩa thay đổi thì tạo revision mới và thu lại quyết định duyệt.
+The server creates a canonical representation of the snapshot and computes a fingerprint. Every approval decision binds to `requestId`, `revision`, and that fingerprint. If the amount, object, destination, or meaningful evidence changes, create a new revision and collect approvals again.
 
-Hash chỉ giúp đối chiếu dữ liệu. Quyền ghi, lịch sử quyết định và ranh giới tin cậy mới bảo vệ việc một người không được sửa cả snapshot lẫn hash để giả mạo phê duyệt.
+Hashing only aids data verification. Write permissions, decision history, and trust boundaries are what prevent one person from modifying both the snapshot and the hash to forge an approval.
 
-### 4.4. Đủ quyết định hợp lệ tại thời điểm thực thi
+### 4.4. Sufficient valid decisions at execution time
 
-Điều kiện thực thi có thể mô tả:
+Execution conditions can be described as:
 
 ```text
 canExecute =
@@ -168,62 +168,62 @@ canExecute =
     AND requestHasNotBeenCancelled
 ```
 
-Chính sách của bài yêu cầu quyền của những người cho phép giao dịch còn hợp lệ tại cổng thực thi. Quyết định cũ vẫn là bằng chứng lịch sử nếu một người sau đó bị thu hồi quyền, nhưng không được tiếp tục tính là quyết định đủ điều kiện cho lần thực thi mới.
+The lesson's policy requires the permissions of transaction authorizers to remain valid at the execution gate. Old decisions remain historical evidence if someone later loses permission, but stop counting as eligible decisions for a new execution.
 
-Nếu tổ chức dùng chính sách khác về hiệu lực quyết định sau khi thay đổi nhân sự, phải mô tả rõ. Không để thời gian sống của cache quyền vô tình quyết định quy tắc nghiệp vụ.
+If an organization uses a different policy on decision validity after staff changes, document it clearly. Do not let permission-cache TTL accidentally dictate business rules.
 
-### 4.5. Chỉ thực thi một lần cho một ý định
+### 4.5. Execute at most once per intent
 
-Một request và revision chỉ có tối đa một bản ghi thực thi nghiệp vụ tương ứng. Việc client đổi idempotency key không tạo quyền thực hiện lại.
+One request and revision may have at most one corresponding business execution record. Changing the client's idempotency key does not grant permission to execute again.
 
-Bất biến tài chính trong ví dụ:
+Financial invariant in the example:
 
 ```text
 settledRefunds + activeRefundReservations + proposedRefund
     <= refundableLimit
 ```
 
-`refundableLimit` do server tính từ dữ liệu thanh toán và quy tắc sản phẩm. Kiểm tra này cần được giữ nguyên tử với việc tạo reservation; hai request khác nhau vẫn có thể tranh chấp cùng số tiền còn lại.
+`refundableLimit` is calculated by the server from payment data and product rules. This check must be kept atomic with creating the reservation; two different requests can still compete for the same remaining amount.
 
-## 5. State machine cho yêu cầu quản trị
+## 5. State machine for administrative requests
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PENDING_APPROVAL: Maker chốt và xác nhận snapshot
-    PENDING_APPROVAL --> APPROVED: Đủ quyết định hợp lệ
-    PENDING_APPROVAL --> REJECTED: Bị từ chối
-    PENDING_APPROVAL --> CANCELLED: Hủy hợp lệ
-    PENDING_APPROVAL --> EXPIRED: Hết thời hạn
-    APPROVED --> NEEDS_REVIEW: Dữ liệu hoặc điều kiện thay đổi
-    APPROVED --> EXPIRED: Hết thời hạn trước thực thi
-    APPROVED --> CANCELLED: Hủy trước khi cam kết thực thi
-    APPROVED --> EXECUTION_COMMITTED: Transaction tạo reservation và outbox
-    EXECUTION_COMMITTED --> SUCCEEDED: Xác nhận kết quả thành công
-    EXECUTION_COMMITTED --> FAILED_FINAL: Xác nhận không thực hiện và kết thúc
-    EXECUTION_COMMITTED --> OUTCOME_UNKNOWN: Chưa xác định kết quả bên ngoài
-    OUTCOME_UNKNOWN --> SUCCEEDED: Đối soát thành công
-    OUTCOME_UNKNOWN --> FAILED_FINAL: Đối soát xác nhận không thực hiện
+    DRAFT --> PENDING_APPROVAL: Maker locks and confirms snapshot
+    PENDING_APPROVAL --> APPROVED: Sufficient valid decisions
+    PENDING_APPROVAL --> REJECTED: Rejected
+    PENDING_APPROVAL --> CANCELLED: Validly cancelled
+    PENDING_APPROVAL --> EXPIRED: Expired
+    APPROVED --> NEEDS_REVIEW: Data or conditions changed
+    APPROVED --> EXPIRED: Expired before execution
+    APPROVED --> CANCELLED: Cancelled before execution commit
+    APPROVED --> EXECUTION_COMMITTED: Transaction creates reservation and outbox
+    EXECUTION_COMMITTED --> SUCCEEDED: Success outcome confirmed
+    EXECUTION_COMMITTED --> FAILED_FINAL: Confirmed not executed and finalized
+    EXECUTION_COMMITTED --> OUTCOME_UNKNOWN: External outcome undetermined
+    OUTCOME_UNKNOWN --> SUCCEEDED: Reconciliation succeeded
+    OUTCOME_UNKNOWN --> FAILED_FINAL: Reconciliation confirmed not executed
 ```
 
-Các trạng thái thể hiện quyết định nghiệp vụ. Một triển khai có thể có thêm trạng thái vận hành cho lần thử, nhưng không được dùng lỗi mạng để tự quay về `APPROVED` rồi tạo lần thực thi mới.
+States represent business decisions. An implementation may add operational retry states, but must not use a network error to revert to `APPROVED` and create a new execution.
 
-Những quy tắc quan trọng:
+Important rules:
 
-- `DRAFT` được chỉnh sửa. Khi submit, server chốt snapshot và ghi xác nhận của maker.
-- Quyết định duyệt chỉ được tạo cho revision đang chờ, với quyền và danh tính phù hợp.
-- Yêu cầu bị từ chối không tự chuyển thành đã duyệt chỉ vì có lượt duyệt đến muộn.
-- Muốn sửa đề xuất đã submit thì tạo revision mới; revision cũ và lịch sử quyết định được giữ nguyên.
-- `NEEDS_REVIEW`, `REJECTED` và `EXPIRED` dẫn tới một vòng đề xuất mới khi muốn tiếp tục, không tái sử dụng ngầm các quyết định cũ.
-- Sau `EXECUTION_COMMITTED`, hủy yêu cầu không đồng nghĩa với đảo tác động đã phát sinh. Cần quy trình hủy tác vụ hoặc bù trừ phù hợp với trạng thái thực tế.
+- `DRAFT` is editable. On submit, the server freezes the snapshot and records the maker's confirmation.
+- Approval decisions may only be created for the pending revision, with proper permissions and identities.
+- A rejected request does not automatically become approved merely because a late approval arrives.
+- To modify a submitted proposal, create a new revision; the old revision and its decision history are preserved.
+- `NEEDS_REVIEW`, `REJECTED`, and `EXPIRED` lead to a new proposal cycle when continuing, without silently reusing old decisions.
+- After `EXECUTION_COMMITTED`, canceling the request does not undo side effects that already occurred. Task cancellation or compensation workflows matching actual state are required.
 
-OWASP nhấn mạnh kiểm soát thứ tự bước, bảo vệ dữ liệu giao dịch và có cổng kiểm tra trước thực thi. State machine này là cách áp dụng vào thao tác quản trị. Xem [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
+OWASP emphasizes controlling step ordering, protecting transaction data, and enforcing pre-execution validation gates. This state machine applies those practices to administrative operations. See [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
 
-## 6. Thiết kế quy trình duyệt có thể cưỡng chế
+## 6. Designing an enforceable approval workflow
 
-### 6.1. API thể hiện hành động, không nhận trạng thái tùy ý
+### 6.1. APIs express actions, not arbitrary states
 
-Một bộ API minh họa:
+An illustrative API set:
 
 ```text
 POST /admin/change-requests
@@ -235,9 +235,9 @@ POST /admin/change-requests/{id}/execute
 GET  /admin/change-requests/{id}
 ```
 
-Mỗi endpoint kiểm tra danh tính, quyền theo đối tượng và trạng thái hiện tại. Body của lệnh approve có thể chứa revision kỳ vọng, fingerprint mà người duyệt đã xem và ghi chú. Server tự lấy danh tính checker, thời điểm và chính sách từ nguồn tin cậy.
+Each endpoint checks identity, object-level permission, and current state. The approve request body may contain the expected revision, the fingerprint the approver reviewed, and notes. The server derives checker identity, timestamp, and policy from trusted sources.
 
-Không cho phép mass assignment những trường như:
+Disallow mass assignment of fields such as:
 
 ```json
 {
@@ -249,41 +249,41 @@ Không cho phép mass assignment những trường như:
 }
 ```
 
-Ví dụ trên là dữ liệu phải bị từ chối hoặc loại bỏ theo hợp đồng DTO; nó không được làm thay đổi quyết định bảo mật. Endpoint PATCH chung cũng không được mở lại những trường này.
+The example above represents data that must be rejected or stripped per the DTO contract; it must not alter security decisions. Generic PATCH endpoints must not re-expose these fields either.
 
-API approve không nhận một bộ số tiền, đơn hàng và tài khoản nhận mới để đem thực thi. Nếu client hiển thị revision 3 nhưng bản hiện hành đã là revision 4, server báo xung đột để người duyệt xem lại.
+The approve API does not accept a new amount, order, or destination account to pass to execution. If the client displays revision 3 while the current version is revision 4, the server returns a conflict so the approver reviews again.
 
-### 6.2. Luồng submit
+### 6.2. Submission flow
 
-Trong một transaction phù hợp, server:
+Within an appropriate transaction, the server:
 
-1. Tải yêu cầu đúng tenant và kiểm tra quyền tạo trên đối tượng.
-2. Xác thực loại hành động, tiền tệ, đích nhận và dữ liệu nghiệp vụ từ nguồn chuẩn.
-3. Tính yêu cầu duyệt theo chính sách, gồm các nhóm vai trò và giới hạn cộng dồn.
-4. Chốt snapshot, revision và fingerprint.
-5. Ghi nhận xác nhận của maker trên snapshot đó.
-6. Chuyển sang `PENDING_APPROVAL` và lưu audit.
+1. Loads the request for the correct tenant and checks creation permission on the object.
+2. Validates operation type, currency, destination, and business data from authoritative sources.
+3. Computes approval requirements per policy, including role groups and cumulative limits.
+4. Freezes snapshot, revision, and fingerprint.
+5. Records the maker's confirmation on that snapshot.
+6. Transitions to `PENDING_APPROVAL` and writes audit logs.
 
-Client không được tự quyết định rằng yêu cầu “rủi ro thấp”. Một trường `riskLevel=LOW` hoặc số tiền hiển thị bị sửa trong trình duyệt không được hạ yêu cầu duyệt.
+The client must not self-declare that a request is "low risk." A `riskLevel=LOW` field or an amount tampered with in the browser must not downgrade approval requirements.
 
-Việc kiểm tra hạn mức ở bước submit giúp phát hiện sớm yêu cầu không hợp lệ. Nó chưa giữ chỗ tài chính trừ khi hệ thống thiết kế riêng việc đó; bước thực thi vẫn phải kiểm tra lại khả năng còn lại.
+Checking limits at submission helps catch invalid requests early. It does not reserve funds unless the system explicitly designs for that; execution must still re-verify remaining capacity.
 
-### 6.3. Luồng approve
+### 6.3. Approval flow
 
-Server khóa hoặc dùng cơ chế kiểm soát đồng thời tương đương đối với request, rồi xác nhận:
+The server locks the request or uses equivalent concurrency control, then verifies:
 
-- Revision và fingerprint khớp với nội dung đã submit.
-- Request còn đang chờ, chưa hết hạn, chưa bị hủy hoặc từ chối.
-- Checker có quyền đúng tenant, hành động, đối tượng và mức tiền.
-- Checker khác maker theo định danh người.
-- Quyết định của checker chưa bị tính lặp.
-- Yêu cầu xác thực tăng cường, nếu có, đã được đáp ứng cho hành động này.
+- Revision and fingerprint match the submitted content.
+- The request is still pending, not expired, not canceled, and not rejected.
+- The checker has permissions for the exact tenant, action, object, and amount level.
+- The checker differs from the maker by human identity.
+- The checker's decision has not already been counted.
+- Step-up authentication requirements, if any, have been satisfied for this action.
 
-Sau đó ghi quyết định và tính lại số người duyệt hợp lệ trong cùng ranh giới transaction.
+Then record the decision and recompute valid approver count within the same transaction boundary.
 
-Đối với yêu cầu cần checker tài chính và checker rủi ro, phải tìm được hai người khác nhau đáp ứng hai vị trí. Một người có cả hai vai trò không được chiếm đồng thời hai vị trí để làm đủ số lượng.
+For requests requiring both a finance checker and a risk checker, two distinct people must satisfy the two slots. One person holding both roles must not occupy both slots simultaneously to meet headcount.
 
-Có thể mô tả việc tính đủ điều kiện như sau:
+Eligibility counting can be described as:
 
 ```text
 Required slots: [FINANCE_REVIEWER, RISK_REVIEWER]
@@ -293,61 +293,61 @@ Exclude maker and any conflicted participant.
 Count only decisions for the exact submitted revision.
 ```
 
-Một phép `COUNT(*) >= 2` không thể thay thế các kiểm tra này.
+A simple `COUNT(*) >= 2` cannot replace these checks.
 
-### 6.4. Bảo đảm người duyệt hiểu hành động
+### 6.4. Ensuring the approver understands the action
 
-Giao diện duyệt cần hiển thị tenant, loại thao tác, đối tượng, giá trị trước và sau, số tiền cùng tiền tệ, đích nhận, lý do, bằng chứng và thời hạn. Dữ liệu do người tạo nhập cần được đánh dấu nguồn; không trình bày một lời giải thích tự khai như kết quả kiểm tra tự động.
+The approval UI needs to display tenant, operation type, object, before and after values, amount with currency, destination, reason, evidence, and expiration. Creator-entered data must be labeled with its source; do not present self-reported explanations as automated verification results.
 
-Ví dụ, người duyệt cần thấy “hoàn 6.000.000 VND cho thanh toán PAYMENT-DEMO-9” thay vì một nút “Approve request #817” không có ngữ cảnh.
+For example, the approver should see "Refund 6,000,000 VND for payment PAYMENT-DEMO-9" rather than a context-free "Approve request #817" button.
 
-Xác thực tăng cường giúp giảm nguy cơ phiên quản trị bị sử dụng trái phép. Nếu dùng challenge phê duyệt, cần ràng buộc nó với người duyệt, request, revision, fingerprint, mục đích và thời hạn; không tái sử dụng một xác nhận cho nhiều yêu cầu khác nhau.
+Step-up authentication reduces the risk of hijacked admin sessions. If using an approval challenge, bind it to the approver, request, revision, fingerprint, purpose, and expiration; do not reuse one confirmation across different requests.
 
-Một lần đăng nhập MFA từ đầu ca làm việc không tự chứng minh rằng người đó đã xem và đồng ý với giao dịch cụ thể. Đồng thời, MFA vẫn không thay thế yêu cầu người thứ hai.
+An MFA login at the start of a shift does not prove the person reviewed and agreed to a specific transaction. Likewise, MFA still does not replace the second-person requirement.
 
-## 7. Dữ liệu và ràng buộc lưu trữ
+## 7. Data and storage constraints
 
-Một mô hình tối thiểu:
+A minimal model:
 
-| Thực thể | Nội dung | Ràng buộc cần chú ý |
+| Entity | Contents | Constraints to note |
 | --- | --- | --- |
-| `admin_request_revision` | Tenant, request ID, revision, snapshot, fingerprint, maker, trạng thái, hạn hiệu lực | Snapshot đã submit bất biến; duy nhất theo tenant, request và revision |
-| `maker_confirmation` | Người xác nhận, revision, fingerprint, thời điểm | Gắn với đúng đề xuất; không suy ra từ việc bản nháp tồn tại |
-| `approval_decision` | Người duyệt, nhóm quyền được dùng, revision, fingerprint, kết quả | Không tính một người nhiều lần cho cùng revision |
-| `approval_revocation` | Quyết định bị thu hồi, người thực hiện, lý do, thời điểm | Giữ lịch sử; loại quyết định bị thu hồi khi xét thực thi |
-| `admin_execution` | Request, revision, loại thao tác, snapshot, kết quả | Unique theo danh tính thực thi nghiệp vụ |
-| `refund_reservation` | Thanh toán, số tiền, execution ID, trạng thái | Không tạo hai reservation cho cùng execution |
-| `outbox_event` | Event ID, execution ID, loại sự kiện | Ghi cùng transaction với cam kết thực thi |
-| `audit_event` | Chủ thể, đối tượng, chuyển trạng thái, kết quả, lý do | Bảo vệ truy cập và lịch sử thay đổi |
+| `admin_request_revision` | Tenant, request ID, revision, snapshot, fingerprint, maker, status, expiration | Submitted snapshot immutable; unique per tenant, request, and revision |
+| `maker_confirmation` | Confirmer, revision, fingerprint, timestamp | Tied to exact proposal; not inferred from draft existence |
+| `approval_decision` | Approver, role group used, revision, fingerprint, decision | Do not count one person multiple times for the same revision |
+| `approval_revocation` | Revoked decision, actor, reason, timestamp | Keep history; exclude revoked decisions when evaluating execution |
+| `admin_execution` | Request, revision, operation type, snapshot, outcome | Unique by business execution identity |
+| `refund_reservation` | Payment, amount, execution ID, status | Do not create two reservations for the same execution |
+| `outbox_event` | Event ID, execution ID, event type | Written in the same transaction as execution commitment |
+| `audit_event` | Subject, object, state transition, outcome, reason | Protect access and change history |
 
-Nếu thiết kế chỉ cho một quyết định duyệt của một người trên mỗi revision, có thể dùng unique key `(tenant_id, request_id, revision, reviewer_human_id)`. Retry trả lại quyết định đã có; muốn thực hiện vòng duyệt mới sau khi thu hồi thì tạo revision mới. Nếu hỗ trợ nhiều lần quyết định trên cùng revision, cần mô hình lịch sử và quyết định hiệu lực rõ ràng, không cộng mọi dòng lịch sử.
+If the design permits at most one approval decision per person per revision, a unique key `(tenant_id, request_id, revision, reviewer_human_id)` can be used. Retries return the existing decision; conducting a new approval round after revocation creates a new revision. If multiple decisions on the same revision are supported, an explicit model of history and effective decisions is needed—never sum all historical rows.
 
-Quan hệ giữa request, đơn hàng, thanh toán và execution phải giữ đúng tenant. UUID khó đoán giúp giảm khả năng đoán ID, nhưng không thay thế kiểm tra quan hệ.
+Relationships among request, order, payment, and execution must preserve exact tenant boundaries. Unpredictable UUIDs reduce ID guessing, but do not replace relationship verification.
 
-Fingerprint và các trường danh tính không được ghi tùy ý bởi client. Tài khoản dịch vụ thực thi chỉ có quyền cần thiết; không nên đồng thời có khả năng tự tạo quyết định của con người và sửa lịch sử kiểm toán.
+Fingerprints and identity fields must not be arbitrarily writable by clients. Executing service accounts should only hold necessary privileges; they should not simultaneously be able to fabricate human decisions and alter audit history.
 
-## 8. Transaction thực thi và bảo toàn bất biến
+## 8. Execution transactions and preserving invariants
 
-### 8.1. Kiểm tra và ghi tác động trong cùng ranh giới
+### 8.1. Checking and writing effects within the same boundary
 
-Một lỗi phổ biến là:
+A common bug is:
 
 ```text
-1. Đọc request: đã duyệt.
-2. Đọc số tiền còn hoàn được: đủ.
-3. Chờ hoặc gọi dịch vụ khác.
-4. Tạo lệnh hoàn tiền.
+1. Read request: approved.
+2. Read remaining refundable amount: sufficient.
+3. Wait or call another service.
+4. Create refund command.
 ```
 
-Trong khoảng giữa các bước, request có thể bị hủy, quyền bị thu hồi hoặc một lệnh khác đã sử dụng phần tiền còn lại. Đây là bài toán time-of-check to time-of-use, thường viết tắt là TOCTOU.
+In between steps, the request might be canceled, permissions revoked, or another command might consume the remaining funds. This is the time-of-check to time-of-use problem, commonly abbreviated TOCTOU.
 
-Với các dữ liệu nằm trong cùng cơ sở dữ liệu, transaction cần phối hợp việc kiểm tra trạng thái, kiểm tra điều kiện, giữ chỗ tài chính và ghi ý định thực thi. Có thể dùng khóa hàng, cập nhật có điều kiện hoặc mức cô lập phù hợp với thiết kế.
+For data residing in the same database, the transaction must coordinate state checks, precondition checks, financial reservation, and recording the execution intent. Row locking, conditional updates, or an isolation level matching the design can be used.
 
-Khóa riêng request chưa đủ: hai request khác nhau có thể cùng hoàn tiền trên một thanh toán. Cần bảo vệ cả dữ liệu tổng hợp quyết định hạn mức của thanh toán đó.
+Locking only the request is insufficient: two different requests can refund against the same payment concurrently. Aggregate data governing that payment's limit must also be protected.
 
-### 8.2. Mã giả Java cho bước cam kết thực thi
+### 8.2. Java pseudocode for execution commitment
 
-Mã dưới đây minh họa nghiệp vụ, không phải một triển khai có thể chạy trực tiếp. Các hàm transaction, repository và policy biểu diễn những kiểm tra bắt buộc; chúng cần được hiện thực phù hợp với kiến trúc cụ thể.
+The code below illustrates business logic, not a directly runnable implementation. Transaction, repository, and policy functions express mandatory checks; they must be implemented to fit the concrete architecture.
 
 ```java
 ExecutionReceipt executeRefund(
@@ -367,7 +367,7 @@ ExecutionReceipt executeRefund(
 
         var previous = executions.findByBusinessKey(key);
         if (previous.isPresent()) {
-            // Trả kết quả hiện có; không tạo tác động mới.
+            // Return existing result; do not create a new effect.
             return ExecutionReceipt.from(previous.get());
         }
 
@@ -380,7 +380,7 @@ ExecutionReceipt executeRefund(
         var currentPolicy = policies.forExecution(snapshot);
         currentPolicy.requireSnapshotAcceptable(snapshot);
 
-        // Kiểm tra lại độc lập về người, quyền và các vị trí duyệt.
+        // Re-verify human independence, permissions, and approval slots.
         approvals.requireCurrentEligibleQuorum(
                 snapshot, currentPolicy);
 
@@ -408,164 +408,164 @@ ExecutionReceipt executeRefund(
 }
 ```
 
-Việc trả lại `previous` xảy ra sau khi kiểm tra quyền truy cập và revision. Nó không tạo lần thực thi mới, kể cả khi kết quả trước đó đang chờ hoặc chưa xác định. Hệ thống không cho người không có quyền đoán request ID để xem receipt.
+Returning `previous` occurs after checking access permission and revision. It does not create a new execution, even if the prior outcome is pending or undetermined. The system must not let unauthorized users guess request IDs to view receipts.
 
-Tất cả các thay đổi tạo execution, reservation, outbox, trạng thái và audit bền vững trong ví dụ cùng commit hoặc cùng rollback. Nếu không ghi được bằng chứng cho phép theo yêu cầu của thiết kế, transaction không được báo thành công rồi thực thi thiếu dấu vết.
+All changes creating the execution, reservation, outbox, state, and durable audit in the example commit or roll back together. If required authorization evidence cannot be recorded per design, the transaction must not report success and proceed without a trace.
 
-Các dữ liệu về quyền hoặc chính sách ở dịch vụ khác không tự nằm trong transaction cơ sở dữ liệu này. Hàm `requireCurrentEligibleQuorum` không phải phép màu tạo tính nhất quán giữa mọi hệ thống; phần tiếp theo nêu ranh giới cần thiết.
+Permission or policy data in external services does not automatically participate in this database transaction. `requireCurrentEligibleQuorum` is not magic creating cross-system consistency; the next section covers the necessary boundaries.
 
-### 8.3. Hai request tranh chấp cùng hạn mức
+### 8.3. Two requests competing for the same limit
 
-Giả sử thanh toán chỉ còn hoàn được 7.000.000 VND. Hai request khác nhau, mỗi request đã đủ người duyệt, cùng đề nghị hoàn 6.000.000 VND.
+Suppose a payment only has 7,000,000 VND remaining refundable. Two separate requests, each sufficiently approved, both propose refunding 6,000,000 VND.
 
-| Thời điểm | Request A | Request B |
+| Time | Request A | Request B |
 | --- | --- | --- |
-| T1 | Khóa dữ liệu hạn mức thanh toán | Chờ cùng tài nguyên hoặc gặp xung đột cần retry |
-| T2 | Kiểm tra đủ 6.000.000 và tạo reservation | Chưa được quyết định dựa trên số dư cũ |
-| T3 | Commit, phần còn lại là 1.000.000 | Đọc lại trạng thái mới |
-| T4 | Tiếp tục theo execution đã tạo | Bị từ chối vì không còn đủ hạn mức |
+| T1 | Locks payment limit record | Waits on same resource or encounters conflict requiring retry |
+| T2 | Verifies 6,000,000 available and creates reservation | Has not made a decision on stale balance |
+| T3 | Commits, 1,000,000 remaining | Re-reads new state |
+| T4 | Proceeds with created execution | Rejected due to insufficient remaining limit |
 
-Đủ phê duyệt chỉ cho phép hệ thống xem xét thực hiện; không dành riêng số dư từ thời điểm phê duyệt nếu chưa có reservation.
+Having sufficient approval only permits the system to evaluate execution; it does not reserve balance at approval time unless a reservation was made.
 
-Với nhiều đối tượng cần khóa, dùng thứ tự khóa nhất quán để giảm deadlock. Khi transaction phải retry do deadlock hoặc xung đột, phải chạy lại các kiểm tra liên quan và giữ nguyên danh tính ý định thực thi.
+When locking multiple objects, use a consistent lock order to reduce deadlocks. When a transaction retries due to deadlock or conflict, re-run all relevant checks and preserve the original execution-intent identity.
 
-### 8.4. Không tách nhỏ để vượt ngưỡng
+### 8.4. No splitting to evade thresholds
 
-Nếu yêu cầu trên 5.000.000 VND cần mức duyệt cao hơn, một người có thể chia 6.000.000 thành hai yêu cầu 3.000.000. Trong ví dụ, mỗi phần vẫn cần maker–checker, nhưng có thể né bộ phận kiểm soát rủi ro.
+If requests above 5,000,000 VND require higher approval, someone could split 6,000,000 into two 3,000,000 requests. In the example, each still needs maker–checker, but could evade Risk Control.
 
-Do đó, chính sách có thể xét tổng theo thanh toán, khách hàng, người thụ hưởng hoặc cửa sổ thời gian. Các khoản đang giữ chỗ cũng cần được tính nếu chúng đã tiêu thụ hạn mức tương ứng.
+Therefore, policies may evaluate totals by payment, customer, beneficiary, or time window. Pending reservations must also be counted if they consume the corresponding limit.
 
-Nếu tổng hiện tại khiến yêu cầu cần thêm checker, bước execute phải dừng để bổ sung vòng duyệt phù hợp. Không tự dùng mức duyệt cũ vì từng request riêng lẻ nhỏ.
+If the current total causes a request to need additional checkers, the execute step must halt for the appropriate approval round. Do not reuse old approval levels just because individual requests are small.
 
-Khi có nhiều tiền tệ, quy tắc quy đổi, nguồn tỷ giá, thời điểm chốt và cách làm tròn phải được định nghĩa tại server. So sánh trực tiếp số nguyên của hai đồng tiền khác nhau không tạo ra một kiểm tra hạn mức có ý nghĩa.
+When multiple currencies exist, conversion rules, exchange rate sources, lock-in timestamps, and rounding must be defined on the server. Comparing raw integers of two different currencies directly does not produce a meaningful limit check.
 
-## 9. Thực thi bất đồng bộ và idempotency
+## 9. Asynchronous execution and idempotency
 
-### 9.1. Transactional outbox giữ ý định thực thi
+### 9.1. Transactional outbox preserves execution intent
 
-Sau commit, một tiến trình đọc outbox và gửi yêu cầu đến dịch vụ thanh toán. Outbox giúp tránh hai lỗi:
+After commit, a process reads the outbox and sends the request to the payment service. An outbox avoids two bugs:
 
-- Cơ sở dữ liệu ghi nhận đã cho phép nhưng sự kiện thực thi bị mất trước khi gửi.
-- Sự kiện được gửi dù transaction tạo lệnh đã rollback.
+- The database records authorization, but the execution event is lost before sending.
+- An event is sent even though the command-creating transaction rolled back.
 
-Sự kiện có thể được phát lại. Dịch vụ nhận cần tải execution và snapshot đáng tin cậy, không nhận số tiền mới từ một payload có thể thay đổi ngoài quy trình.
+Events can be replayed. The receiving service must load the authoritative execution and snapshot, rather than taking a new amount from a payload mutable outside the workflow.
 
-Kết quả “đã tạo outbox” chỉ có nghĩa là ý định đã được ghi bền vững. Nó không chứng minh tiền đã hoàn thành công.
+An "outbox created" result only means the intent was durably persisted. It does not prove money was successfully refunded.
 
-### 9.2. Idempotency ở cả API và nghiệp vụ
+### 9.2. Idempotency at both API and business layers
 
-Nên phân biệt:
+Distinguish between:
 
-| Lớp | Khóa minh họa | Điều được bảo vệ |
+| Layer | Illustrative key | What is protected |
 | --- | --- | --- |
-| Retry request HTTP | Khóa do client cung cấp, có scope và payload binding | Cùng một lời gọi không tạo kết quả mới khi retry |
-| Thực thi nghiệp vụ | Tenant + request ID + revision + operation | Đổi khóa HTTP vẫn không thực thi lại cùng đề xuất |
-| Tác động ở nhà cung cấp | Khóa ổn định suy ra từ execution ID | Retry giao tiếp không tạo thêm hoàn tiền nếu nhà cung cấp hỗ trợ đúng hợp đồng |
+| HTTP request retry | Client-supplied key, with scope and payload binding | Same call does not create new results on retry |
+| Business execution | Tenant + request ID + revision + operation | Changing HTTP key still does not re-execute same proposal |
+| Provider-side effect | Stable key derived from execution ID | Communication retries do not create extra refunds if provider honors contract |
 
-Cùng idempotency key với payload khác phải bị từ chối theo hợp đồng API. Một khóa mới cho cùng request đã có execution phải dẫn tới execution cũ, không tạo reservation thứ hai.
+Same idempotency key with a different payload must be rejected per API contract. A new key for a request that already has an execution must resolve to the existing execution without creating a second reservation.
 
-Thời gian lưu khóa, phạm vi chống trùng và giới hạn retry của nhà cung cấp phải được kiểm tra theo tài liệu của chính nhà cung cấp. Unique constraint nội bộ không bảo đảm tác động bên ngoài xảy ra chính xác một lần.
+Key retention period, deduplication scope, and provider retry limits must be verified against the provider's own documentation. Internal unique constraints do not guarantee an external effect happens exactly once.
 
-### 9.3. Kết quả không xác định phải giữ nguyên bảo vệ tài chính
+### 9.3. Undetermined outcomes must preserve financial protection
 
-Nếu nhà cung cấp đã nhận yêu cầu nhưng phản hồi bị mất, hệ thống không được coi đó là “chắc chắn chưa hoàn tiền”.
+If the provider received the request but the response was lost, the system must not treat it as "definitely not refunded."
 
-Trong trạng thái `OUTCOME_UNKNOWN`:
+In the `OUTCOME_UNKNOWN` state:
 
-1. Giữ execution và khóa idempotency cũ.
-2. Giữ reservation hoặc nghĩa vụ tương đương để tránh dùng lại cùng hạn mức.
-3. Tra cứu theo mã giao dịch hoặc đối soát với nhà cung cấp.
-4. Chỉ chuyển sang kết quả cuối khi có bằng chứng đủ tin cậy.
-5. Ghi nhận mọi quyết định can thiệp thủ công qua quy trình được phép.
+1. Retain the execution and old idempotency key.
+2. Keep the reservation or equivalent obligation to prevent reusing the same limit.
+3. Query by transaction ID or reconcile with the provider.
+4. Transition to a final outcome only with sufficiently reliable evidence.
+5. Record all manual intervention decisions through an authorized workflow.
 
-Khi xác nhận thành công, chuyển số tiền từ đang giữ chỗ sang đã hoàn trong cập nhật nhất quán. Khi xác nhận không phát sinh và kết thúc lệnh, mới giải phóng phần giữ chỗ. Timeout đơn thuần không đủ để giải phóng tiền.
+When success is confirmed, move the amount from reserved to refunded in a consistent update. Only release the reservation when confirmed not to have occurred and the command is finalized. A timeout alone is insufficient to release funds.
 
-Nếu nhà cung cấp không có idempotency hoặc cách tra cứu đáng tin cậy, cần quy trình xử lý mơ hồ được xác định trước. Tự tạo execution mới sau mỗi timeout có thể gây hoàn tiền lặp dù hệ thống có đủ hai người duyệt.
+If the provider lacks idempotency or reliable lookup, a pre-defined ambiguity handling workflow is needed. Automatically creating a new execution after each timeout can cause duplicate refunds even with two human approvers.
 
-## 10. Quyền thay đổi, hủy yêu cầu và điểm cam kết
+## 10. Permission changes, cancellation, and commitment point
 
-### 10.1. Xác định thời điểm quyết định có hiệu lực
+### 10.1. Defining when a decision takes effect
 
-Trong mã giả ở trên, điểm cam kết là transaction chuyển request sang `EXECUTION_COMMITTED` và tạo execution bền vững. Các điều kiện cho phép phải hợp lệ tại điểm đó theo mô hình nhất quán đã chọn.
+In the pseudocode above, the commitment point is the transaction transitioning the request to `EXECUTION_COMMITTED` and creating a durable execution. Authorization conditions must be valid at that point under the chosen consistency model.
 
-Nếu yêu cầu hủy được ghi nhận trước điểm cam kết, transaction execute phải thấy trạng thái hủy và dừng. Nếu execute đã commit, một thao tác đổi trạng thái request không thể tự xóa lệnh ở nhà cung cấp.
+If a cancellation request is recorded before the commitment point, the execute transaction must see the canceled state and stop. Once execute commits, changing the request state cannot automatically erase a command already at the provider.
 
-Sau commit, execution có thể được xem là một ủy nhiệm có phạm vi: đúng thao tác, snapshot và số lần thực hiện đã xác định. Việc người duyệt nghỉ việc sau đó không tự biến lịch sử phê duyệt thành giả mạo, nhưng hệ thống vẫn cần quy tắc rõ về các execution chưa bàn giao ra ngoài.
+Post-commit, the execution can be treated as a scoped delegation: exact operation, snapshot, and execution count already specified. An approver leaving the company afterward does not turn historical approvals into forgeries, though the system still needs clear rules for executions not yet handed off externally.
 
-Một chính sách nghiêm ngặt hơn có thể yêu cầu tái kiểm tra quyền hoặc tín hiệu thu hồi tại cổng gửi đến nhà cung cấp. Khi áp dụng, phải quản lý cả trạng thái dừng, reservation và cuộc đua với lúc bàn giao. Không được giải phóng reservation nếu chưa xác nhận lệnh chưa phát sinh hoặc đã được hủy thành công.
+A stricter policy may require re-checking permissions or revocation signals at the gateway sending to the provider. When applied, halt states, reservations, and races with handoff must all be managed. Never release a reservation unless it is confirmed the command did not occur or was successfully canceled.
 
-### 10.2. Nhất quán giữa kho quyền và kho nghiệp vụ
+### 10.2. Consistency between permission store and business store
 
-Nếu quyền nằm trong cùng cơ sở dữ liệu, có thể phối hợp phiên bản hoặc khóa theo thiết kế để sắp thứ tự giữa thu hồi quyền và cam kết thực thi. Nếu quyền nằm ở dịch vụ riêng, cần xác định cơ chế kiểm tra độ mới, phiên bản quyền, thời hạn quyết định và xử lý khi không thể xác minh.
+If permissions reside in the same database, versions or locks can be coordinated by design to order permission revocation against execution commitment. If permissions reside in a separate service, freshness checks, permission versions, decision validity periods, and failure handling when unverifiable must be defined.
 
-Một lần đọc cache trước transaction không bảo đảm việc thu hồi đồng thời sẽ được thấy. Tương tự, gọi dịch vụ quyền hai lần chỉ thu hẹp khoảng trống, không tự tạo transaction nguyên tử giữa các hệ thống.
+A cache read before the transaction does not guarantee concurrent revocations will be seen. Likewise, calling the permission service twice only narrows the window without creating an atomic cross-system transaction.
 
-Với thao tác rủi ro cao, khi không lấy được bằng chứng quyền đủ mới theo chính sách, yêu cầu cần dừng chờ hoặc bị từ chối. Không hạ số người duyệt chỉ vì dịch vụ quyền hoặc bộ phận kiểm tra đang gián đoạn.
+For high-risk operations, when sufficiently fresh permission evidence per policy cannot be obtained, the request should wait or be rejected. Never lower the required approver count just because the permission service or review team is experiencing an outage.
 
-### 10.3. Thay đổi dữ liệu hoặc chính sách
+### 10.3. Changing data or policy
 
-Đích nhận tiền, loại thao tác và số tiền thay đổi thì phải tạo revision mới. Nếu đối tượng mất điều kiện nghiệp vụ, đủ người duyệt vẫn không được thực thi.
+If payout destination, operation type, or amount changes, a new revision must be created. If the object loses business eligibility, even enough approvers must not allow execution.
 
-Đối với thay đổi chính sách, hệ thống cần biết bản đã duyệt còn được chấp nhận hay phải chuyển về vòng xem xét. Cách bảo thủ là yêu cầu duyệt lại khi điều kiện an toàn có ý nghĩa thay đổi. Không để client chọn phiên bản chính sách cũ hoặc mới tùy phiên bản nào dễ vượt qua hơn.
+For policy changes, the system must know whether an already-approved version remains accepted or returns to review. A conservative approach requires re-approval when meaningful safety conditions change. Never let the client choose between old or new policy versions depending on which is easier to pass.
 
-Các biến động bình thường như một khoản hoàn tiền khác đã dùng bớt hạn mức cần được xử lý bằng kiểm tra và reservation hiện hành. Không phải mọi thay đổi metadata đều cần làm mất phê duyệt; phải xác định rõ trường nào có ý nghĩa đối với quyết định và precondition.
+Normal fluctuations such as another refund consuming part of the limit should be handled via current checks and reservations. Not every metadata change needs to invalidate approval; specify clearly which fields matter to decisions and preconditions.
 
-## 11. Ngoại lệ khẩn cấp và bảo vệ chính quy trình quản trị
+## 11. Emergency exceptions and protecting the governance workflow itself
 
-### 11.1. Thiết kế break-glass có phạm vi
+### 11.1. Designing scoped break-glass
 
-Một số tình huống cần xử lý khẩn cấp, chẳng hạn chặn luồng đang gây thiệt hại. Luồng khẩn cấp nên xác định trước:
+Some situations require urgent intervention, such as stopping a loss-causing flow. Emergency workflows should define upfront:
 
-- Những hành động nào được phép thực hiện.
-- Ai có quyền kích hoạt và căn cứ nào cần được ghi nhận.
-- Còn yêu cầu người thứ hai hay có ngoại lệ một người được cấp riêng.
-- Thời gian hiệu lực, đối tượng và giới hạn tác động.
-- Cách cảnh báo, giám sát và rà soát sau khi dùng.
-- Cách thu hồi quyền tạm thời và xử lý phần thay đổi cần hoàn nguyên.
+- Which actions are allowed.
+- Who has authority to activate it and what basis must be recorded.
+- Whether a second person is still required or a separately granted single-person exception applies.
+- Validity duration, target objects, and impact limits.
+- Alerting, monitoring, and post-use review procedures.
+- How temporary permissions are revoked and how needed rollbacks are handled.
 
-Nếu chính sách cho phép một người thực hiện trong ngoại lệ cụ thể, đó là ngoại lệ đối với kiểm soát hai người, phải được nhận diện như vậy. Rà soát sau sự kiện giúp phát hiện và xử lý sai lệch, nhưng không tạo lại sự tham gia độc lập trước hành động đã xảy ra.
+If policy permits one person to act under a specific exception, that is an exception to dual control and must be recorded as such. Post-incident review detects and addresses deviations, but does not retroactively create independent pre-action participation.
 
-Không chuyển một trường hợp khẩn cấp thành endpoint công khai nhận `force=true`. Quyền ngoại lệ phải được kiểm tra ở backend, giới hạn theo hành động và ghi nhận riêng.
+Never turn an emergency case into a public endpoint accepting `force=true`. Exception permissions must be checked on the backend, restricted by action, and logged separately.
 
-### 11.2. Không để người quản trị tự xóa ràng buộc
+### 11.2. Preventing administrators from removing constraints themselves
 
-Một thiết kế có hai người duyệt hoàn tiền vẫn yếu nếu maker có thể tự:
+A design with two refund approvers remains weak if the maker can themselves:
 
-- Tạo một tài khoản checker thứ hai cho mình.
-- Gán vai trò duyệt cho người hoặc tài khoản mình kiểm soát.
-- Hạ ngưỡng hoặc giảm số checker trong cấu hình.
-- Sửa trực tiếp trạng thái request trong cơ sở dữ liệu.
-- Thay mã hoặc job thực thi để bỏ qua cổng kiểm tra.
-- Xóa dấu vết duyệt và lịch sử execution.
+- Create a second checker account for themselves.
+- Assign the approval role to a person or account they control.
+- Lower thresholds or reduce checker count in configuration.
+- Edit request state directly in the database.
+- Alter execution code or jobs to bypass validation gates.
+- Delete approval traces and execution history.
 
-Cần áp dụng kiểm soát tương xứng cho việc cấp quyền, sửa chính sách, thay đổi mã và truy cập dữ liệu đặc quyền. Phân tách quyền vận hành ứng dụng với quyền sửa bằng chứng; hạn chế quyền ghi trực tiếp và đưa các thao tác đặc quyền còn lại vào quy trình có truy vết.
+Proportionate controls must be applied to permission grants, policy edits, code changes, and privileged data access. Separate application operational privileges from evidence-modification privileges; restrict direct writes and route remaining privileged actions through traceable workflows.
 
-Với luồng hỗ trợ giả danh người dùng, phải giữ được người thao tác gốc và chủ thể đang được đại diện. Chế độ “xem như khách hàng” không được biến nhân viên hỗ trợ thành một con người độc lập khác để tự duyệt.
+For support impersonation flows, both the original operator and the impersonated subject must be preserved. "View as customer" mode must not turn a support engineer into another independent human to self-approve.
 
-Giai đoạn khởi tạo hệ thống chưa có checker cũng cần quy trình bootstrap được kiểm soát riêng. Không giữ vĩnh viễn một tài khoản toàn quyền bỏ qua mọi bước chỉ vì nó từng cần cho khởi tạo.
+System bootstrap before checkers exist also needs a separately controlled procedure. Do not keep an omnipotent account permanently bypassing every step solely because it was once needed for initialization.
 
-### 11.3. Giới hạn trước thông đồng
+### 11.3. Limits against collusion
 
-Dual control làm khó hành vi đơn lẻ và giúp người thứ hai phát hiện sai sót. Nó không loại bỏ thông đồng, việc cả hai tài khoản bị chiếm quyền hoặc một văn hóa duyệt cho xong.
+Dual control makes solo abuse harder and helps a second person catch errors. It does not eliminate collusion, compromise of both accounts, or rubber-stamping culture.
 
-Các biện pháp bổ sung có thể gồm lựa chọn checker theo nhóm phù hợp, luân chuyển nhiệm vụ, đánh giá xung đột lợi ích, cảnh báo cặp maker–checker bất thường và rà soát độc lập theo mức rủi ro. Hệ thống vẫn phải giữ bất biến tài chính dù các bên đều đồng ý.
+Additional measures may include appropriate group-based checker selection, job rotation, conflict-of-interest reviews, alerting on unusual maker–checker pairs, and risk-based independent audits. The system must still preserve financial invariants even if all parties agree.
 
-## 12. Audit và chỉ số vận hành
+## 12. Auditing and operational metrics
 
-Một bản ghi cho phép cần truy được:
+An authorization record must be able to trace:
 
 ```text
-Ai đề xuất và xác nhận?
-Ai duyệt, bằng vai trò và phạm vi nào?
-Những người đó có độc lập theo chính sách không?
-Họ đã xem và cho phép revision nào?
-Quy tắc nào xác định số checker cần có?
-Ai hoặc dịch vụ nào cam kết thực thi?
-Execution nào giữ chỗ và gây ra tác động?
-Kết quả nào đã được xác nhận?
+Who proposed and confirmed?
+Who approved, under which role and scope?
+Were those people independent per policy?
+Which revision did they inspect and authorize?
+Which rule determined the required number of checkers?
+Which person or service committed execution?
+Which execution reserved capacity and caused the effect?
+Which outcome was confirmed?
 ```
 
-Dữ liệu audit minh họa:
+Illustrative audit data:
 
 ```json
 {
@@ -582,86 +582,86 @@ Dữ liệu audit minh họa:
 }
 ```
 
-Triển khai thực tế bổ sung thời điểm server, tham chiếu snapshot hoặc fingerprint, ngữ cảnh xác thực cần thiết và liên kết execution. Không cần đưa bí mật, OTP, token truy cập hoặc toàn bộ chứng từ vào log vận hành. Snapshot và bằng chứng được lưu ở nơi có quyền truy cập phù hợp.
+Actual implementations add server timestamps, snapshot or fingerprint references, necessary authentication context, and execution links. Do not put secrets, OTPs, access tokens, or full supporting documents into operational logs. Snapshots and evidence belong in access-controlled storage.
 
-OWASP hướng dẫn bảo vệ log và tránh ghi dữ liệu nhạy cảm không cần thiết. Xem [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+OWASP guides protecting logs and avoiding unnecessary sensitive data logging. See [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
 
-Bằng chứng thay đổi thành công cần được lưu bền vững cùng tác động nội bộ hoặc bằng cơ chế bảo đảm tương đương. Sự kiện bị từ chối cần đường ghi nhận thích hợp để không mất theo transaction rollback; không tạo tác động nghiệp vụ chỉ để có audit thất bại.
+Evidence of successful changes must be durably persisted alongside internal effects or via equivalent guarantees. Rejected events need an appropriate write path so they are not lost to transaction rollbacks; do not create business side effects merely to capture failure audits.
 
-Các tín hiệu giám sát hữu ích:
+Useful monitoring signals:
 
-- Cố tự duyệt, dùng tài khoản khác nhưng cùng danh tính người hoặc đổi tenant.
-- Sửa dữ liệu sau duyệt, gọi execute từ trạng thái không hợp lệ.
-- Nhiều request nhỏ gần ngưỡng hoặc cùng người thụ hưởng trong thời gian ngắn.
-- Cặp maker–checker có tần suất bất thường hoặc thời gian xem xét quá ngắn.
-- Dùng ngoại lệ khẩn cấp lặp lại, thay đổi chính sách gần thời điểm giao dịch lớn.
-- Request đã duyệt nhưng hết hạn, execution chưa xác định và reservation chưa được giải quyết.
+- Attempting self-approval, using another account with the same human identity, or switching tenants.
+- Editing data after approval, calling execute from invalid states.
+- Multiple small requests near thresholds or targeting the same beneficiary within a short window.
+- Maker–checker pairs with unusual frequency or abnormally short review times.
+- Repeated emergency exceptions, policy changes right before large transactions.
+- Approved requests expiring, undetermined executions, and unresolved reservations.
 
-Thời gian duyệt ngắn là tín hiệu để xem xét, không tự chứng minh gian lận. Cũng cần theo dõi thời gian chờ hợp lệ và tải công việc để quy trình đủ khả năng phục vụ vận hành, tránh tạo áp lực bỏ qua kiểm soát.
+Short review time is a signal to inspect, not automatic proof of fraud. Also monitor legitimate wait times and workload so the process stays operationally viable and avoids pressuring staff into bypassing controls.
 
-## 13. Ma trận kiểm thử tình huống tấn công logic
+## 13. Logic attack scenario test matrix
 
-Các tình huống dưới đây hướng dẫn kiểm thử thiết kế. Kiểm thử thất bại cần kiểm tra cả kết quả API và tác động: không có quyết định giả, execution, reservation hoặc outbox trái phép.
+The scenarios below guide testing the design. Failure tests must check both API responses and effects: no forged decisions, unauthorized executions, reservations, or outbox events.
 
-| Tình huống | Cách thử | Kết quả mong đợi |
+| Scenario | How to test | Expected result |
 | --- | --- | --- |
-| Tự duyệt | Maker gọi approve cho yêu cầu mình tạo | Từ chối theo danh tính người |
-| Hai tài khoản cùng người | Dùng tài khoản thứ hai đã liên kết cùng human ID | Không được tính là checker độc lập |
-| Giả danh checker | Gửi `approvedBy` của người khác trong body | Không dùng trường đó làm danh tính quyết định |
-| Khác tenant | Dùng quyền tenant A với request tenant B | Từ chối, không lộ chi tiết ngoài phạm vi |
-| Duyệt vượt hạn mức | Checker có giới hạn thấp duyệt khoản lớn | Không tính là quyết định đủ điều kiện |
-| Một người chiếm hai vị trí | Checker có cả vai trò tài chính và rủi ro | Chỉ được dùng cho tối đa một vị trí cần người độc lập |
-| Thiếu một nhóm checker | Hai checker cùng chỉ có quyền tài chính | Chưa đủ yêu cầu có nhóm rủi ro |
-| Bỏ bước | Gọi execute khi còn `DRAFT` hoặc chưa đủ duyệt | Từ chối, không tạo execution |
-| Sửa sau duyệt | Đổi số tiền, đích nhận hoặc đối tượng | Revision hoặc fingerprint không còn hợp lệ; cần xem xét mới |
-| Duyệt phiên bản cũ | Trang đang mở revision 2, server đã có revision 3 | Báo xung đột, không chuyển quyết định sang revision mới |
-| Duyệt lặp đồng thời | Cùng checker gửi hai request approve song song | Chỉ một quyết định hiệu lực được tính |
-| Duyệt và từ chối tranh chấp | Hai giao dịch cạnh tranh trên request đang chờ | Trạng thái được tuần tự hóa; không có kết quả vừa từ chối vừa đủ duyệt |
-| Thu hồi trước cam kết | Thu hồi quyền theo cơ chế nhất quán đã chọn trước execute commit | Quyết định không còn được tính để thực thi |
-| Biên hết hạn | Thử ở trước, đúng và sau `expiresAt` bằng đồng hồ server có kiểm soát | Quy tắc `now < expiresAt` được áp dụng nhất quán |
-| Execute lặp với khóa mới | Đổi idempotency key HTTP cho cùng request và revision | Trả execution hiện có, không giữ chỗ thêm |
-| Cùng khóa, payload khác | Tái dùng khóa nhưng đổi dữ liệu | Từ chối xung đột; không ghi đè ý định cũ |
-| Hai request vượt tổng tiền | Mỗi request riêng hợp lệ nhưng tổng vượt phần còn lại | Chỉ phần hợp lệ được giữ chỗ; tổng bất biến không bị phá |
-| Chia nhỏ để hạ mức duyệt | Tạo nhiều khoản dưới ngưỡng trên cùng phạm vi cộng dồn | Phát hiện hoặc nâng yêu cầu theo chính sách server |
-| Hủy và execute đồng thời | Đặt điểm tranh chấp trước commit | Ghi nhận thứ tự rõ; hủy trước cam kết ngăn thực thi |
-| Lỗi sau commit trước publish | Dừng tiến trình sau khi ghi execution và outbox | Có thể tiếp tục từ outbox; không tạo execution khác |
-| Timeout sau khi nhà cung cấp nhận | Mất phản hồi của lệnh đã được tiếp nhận | Giữ kết quả chưa xác định và bảo vệ hạn mức; không tạo lệnh mới tùy ý |
-| Webhook lặp hoặc giả mạo | Gửi callback lặp, sai nguồn hoặc sai execution | Xác minh nguồn và đối chiếu; không cộng hoàn tiền nhiều lần |
-| Hạ chính sách từ client | Gửi `requiredApprovals=0`, `riskLevel=LOW` hoặc `force=true` | Không thay đổi yêu cầu kiểm soát |
-| Sửa policy để tự vượt qua | Maker thử thay ngưỡng hoặc cấp vai trò checker | Bị kiểm soát bởi quyền và quy trình quản trị tương ứng |
+| Self-approval | Maker calls approve on a request they created | Rejected by human identity |
+| Two accounts, same person | Use a second account linked to the same human ID | Not counted as an independent checker |
+| Impersonating checker | Send someone else's `approvedBy` in body | Field is not used as decision identity |
+| Cross-tenant | Use tenant A permissions with tenant B request | Rejected, no out-of-scope details leaked |
+| Approving above limit | Checker with low limit approves large amount | Not counted as an eligible decision |
+| One person fills two slots | Checker holds both finance and risk roles | Counts toward at most one slot requiring independent people |
+| Missing one checker group | Two checkers both only hold finance permissions | Does not satisfy risk-group requirement |
+| Skipping steps | Call execute while in `DRAFT` or under-approved | Rejected, no execution created |
+| Post-approval edit | Change amount, destination, or object | Revision or fingerprint invalid; requires new review |
+| Approving stale version | Page displays revision 2, server already has revision 3 | Conflict reported, decision not applied to new revision |
+| Concurrent duplicate votes | Same checker sends two approve requests in parallel | At most one effective decision counted |
+| Approve vs reject race | Two competing transactions on a pending request | State is serialized; never both rejected and sufficiently approved |
+| Revocation before commit | Revoke permission under chosen consistency model before execute commit | Decision no longer counted for execution |
+| Expiration boundary | Test before, at, and after `expiresAt` with controlled server clock | `now < expiresAt` rule applied consistently |
+| Repeat execute with new key | Change HTTP idempotency key for same request and revision | Returns existing execution, no extra reservation |
+| Same key, different payload | Reuse key with modified data | Conflict rejected; old intent not overwritten |
+| Two requests exceed total | Each individually valid, but sum exceeds remaining capacity | Only valid portion reserved; total invariant preserved |
+| Splitting to lower approval level | Create multiple amounts below threshold in same aggregate scope | Detected or escalated per server policy |
+| Concurrent cancel and execute | Synchronize contention before commit | Clear ordering recorded; pre-commit cancel prevents execution |
+| Crash post-commit pre-publish | Stop process after writing execution and outbox | Resumable from outbox; no second execution created |
+| Timeout after provider accepts | Response lost for an accepted command | Keep undetermined outcome and protect limit; no arbitrary new command |
+| Duplicate or spoofed webhook | Replay callback, wrong source, or wrong execution | Verify source and reconcile; never credit refund repeatedly |
+| Downgrading policy from client | Send `requiredApprovals=0`, `riskLevel=LOW`, or `force=true` | Does not alter control requirements |
+| Editing policy to bypass | Maker tries changing threshold or granting checker role | Controlled by corresponding permissions and governance workflow |
 
-Đối với kiểm thử cạnh tranh, cần cho hai transaction gặp nhau tại điểm kiểm tra hoặc cập nhật chung. Hai lời gọi chạy nối tiếp có thể kiểm tra retry, nhưng chưa chứng minh cơ chế khóa và bất biến chịu được tranh chấp.
+For concurrency testing, make two transactions meet at the shared check or update point. Two sequential calls test retries, but do not prove locking and invariants withstand contention.
 
-Với tích hợp thanh toán, mô phỏng riêng lỗi trước khi tiếp nhận và lỗi sau khi tiếp nhận nhưng mất phản hồi. Cần kiểm tra số execution, reservation, sự kiện và tác động ở phía giả lập nhà cung cấp, không chỉ mã phản hồi HTTP.
+For payment integrations, simulate failures before acceptance separately from response loss after acceptance. Verify execution count, reservations, events, and effects on the provider mock—not just HTTP response codes.
 
-## 14. Các sai lầm thiết kế thường gặp
+## 14. Common design pitfalls
 
-**Chỉ ẩn nút duyệt trên giao diện.** Người dùng vẫn có thể gọi API trực tiếp hoặc dùng một công cụ khác. Quy tắc độc lập và trạng thái phải được backend áp dụng.
+**Only hiding the approve button on the UI.** Users can still call the API directly or use another tool. Independence and state rules must be enforced by the backend.
 
-**Chỉ kiểm tra hai user ID khác nhau.** Điều này bỏ sót nhiều tài khoản của cùng người, tài khoản dùng chung và phiên giả danh. Cần mô hình danh tính phù hợp với mức bảo đảm mong muốn.
+**Checking only two different user IDs.** This misses multiple accounts for the same person, shared accounts, and impersonated sessions. An identity model matching the desired assurance level is required.
 
-**Đếm đủ dòng quyết định là cho qua.** Dữ liệu có thể gồm retry, quyết định đã thu hồi, revision cũ hoặc người không đủ phạm vi. Phải tính đủ người hợp lệ cho đúng các vị trí của chính sách.
+**Letting through once decision row count is met.** Rows may include retries, revoked decisions, stale revisions, or insufficiently scoped users. Count eligible individuals for exact policy slots.
 
-**Duyệt một số tiền, thực thi số tiền khác.** Đọc lại trường có thể sửa hoặc cho worker nhận payload mới làm mất ý nghĩa phê duyệt. Thực thi phải bám snapshot đã được cho phép.
+**Approving one amount, executing another.** Re-reading mutable fields or letting workers accept new payloads defeats approval. Execution must stick to the authorized snapshot.
 
-**Cho rằng đã duyệt thì hạn mức luôn còn.** Nhiều yêu cầu khác có thể sử dụng số dư trong lúc chờ. Kiểm tra và giữ chỗ tại bước cam kết mới bảo vệ tổng tài chính.
+**Assuming approval guarantees limit availability.** Other requests may consume balance while waiting. Checking and reserving at commitment time is what protects financial totals.
 
-**Tự động bỏ qua khi quyền hoặc chính sách không tải được.** Sự gián đoạn không phải bằng chứng cho phép. Cần trạng thái chờ, lỗi rõ ràng hoặc luồng ngoại lệ được cấp riêng.
+**Automatically bypassing when permissions or policies fail to load.** Outages are not proof of authorization. Pending states, clear errors, or separately granted exception paths are needed.
 
-**Rollback cơ sở dữ liệu để xử lý tác động bên ngoài.** Hoàn tiền đã được nhà cung cấp nhận không biến mất khi transaction khác rollback. Cần idempotency, đối soát và nghiệp vụ bù trừ phù hợp.
+**Using database rollback to undo external effects.** A refund accepted by the provider does not disappear when a local transaction rolls back. Idempotency, reconciliation, and proper compensation are required.
 
-**Xem rà soát sau hành động là phê duyệt trước hành động.** Hai thời điểm có tác dụng khác nhau. Nếu có ngoại lệ, cần ghi nhận đúng loại và quản lý giới hạn của nó.
+**Treating post-action review as pre-action approval.** The two timings have different effects. If an exception exists, record its true type and manage its limits.
 
-## 15. Áp dụng vào các thao tác quản trị khác
+## 15. Applying to other administrative operations
 
-Mô hình không chỉ dành cho hoàn tiền. Có thể thay snapshot và bất biến theo hành động:
+The model is not limited to refunds. Snapshots and invariants can be adapted per action:
 
-| Hành động | Dữ liệu phải ràng buộc khi duyệt | Bất biến cần kiểm tra lại |
+| Action | Data that must be bound on approval | Invariants to re-verify |
 | --- | --- | --- |
-| Sửa giá sản phẩm | SKU, tenant, giá cũ, giá mới, tiền tệ, thời gian hiệu lực | Không vượt phạm vi được cấp; đúng quy tắc giá và lịch áp dụng |
-| Cấp quyền quản trị | Người được cấp, vai trò, phạm vi, thời hạn | Không tự nâng quyền qua tài khoản liên quan; đúng phân tách nhiệm vụ |
-| Đổi giới hạn giao dịch | Đối tượng, giới hạn cũ và mới, đơn vị, thời gian | Không vượt chính sách tổng; không áp dụng nhầm tenant |
-| Bỏ chặn một đối tượng | Đối tượng, lý do chặn, căn cứ bỏ chặn, phạm vi | Người duyệt có quyền; không mở lại đối tượng vẫn thuộc diện cấm |
-| Tắt tạm một kiểm soát | Kiểm soát, phạm vi, thời hạn, biện pháp bù | Không mở rộng ngoài phạm vi; có cơ chế khôi phục và giám sát |
+| Product price edit | SKU, tenant, old price, new price, currency, effective schedule | Within granted scope; valid pricing rules and schedule |
+| Grant admin permissions | Grantee, role, scope, validity period | No self-escalation via linked accounts; proper separation of duties |
+| Change transaction limits | Object, old and new limits, unit, duration | Does not exceed overall policy; no wrong-tenant application |
+| Unblock an object | Object, block reason, unblock basis, scope | Approver authorized; does not reopen permanently banned object |
+| Temporarily disable a control | Control, scope, duration, compensating measures | Does not expand beyond scope; recovery and monitoring in place |
 
-Mỗi thao tác cần chọn rõ ý định nghiệp vụ, dữ liệu được phép thay đổi và thời điểm cam kết. Hai người kiểm soát phát huy tác dụng khi quyết định của họ ràng buộc với chính thay đổi sẽ xảy ra, và toàn bộ đường thực thi vẫn giữ được quyền theo đối tượng, trạng thái hợp lệ, bất biến nghiệp vụ và khả năng chống lặp.
+Every operation needs a clear business intent, modifiable data fields, and commitment boundary. Dual control works when participants' decisions bind to the exact mutation that will occur, and the entire execution path upholds object-scoped permissions, valid states, business invariants, and replay protection.

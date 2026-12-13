@@ -1,36 +1,36 @@
-# Support case ownership — Bảo vệ quyền sở hữu ca hỗ trợ
+# Support case ownership — Protecting Support Case Ownership
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong vận hành hỗ trợ, một ca hỗ trợ có thể dẫn đến các hành động nhạy cảm: xem dữ liệu khách hàng, khôi phục tài khoản, yêu cầu hoàn tiền hoặc đề xuất thay đổi thông tin thanh toán. Vì vậy, việc ai chịu trách nhiệm xử lý ca phải được mô hình hóa thành quy tắc nghiệp vụ có thể kiểm chứng.
+In support operations, a support case can lead to sensitive actions: viewing customer data, recovering an account, requesting a refund, or proposing changes to payment information. Therefore, who is responsible for handling a case must be modeled as verifiable business rules.
 
-Bài học thuộc module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, trong chương **Support Operations**. Trọng tâm là bảo vệ quy tắc sở hữu ca khỏi lạm dụng bằng business invariants, state machine, quyền theo đối tượng, transaction, idempotency và kiểm thử tình huống tấn công logic.
+This lesson belongs to the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module, in the **Support Operations** chapter. The focus is on protecting case ownership rules from abuse using business invariants, state machines, object-level authorization, transactions, idempotency, and logic-attack scenario testing.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Phân biệt người được giao xử lý, người được xem ca và người có quyền thực hiện hành động nghiệp vụ.
-- Thiết kế luồng nhận ca, chuyển giao, trả về hàng đợi và mở lại ca với điều kiện rõ ràng.
-- Ngăn chiếm ca trái quyền, ghi đè người xử lý khi có tranh chấp đồng thời và thực hiện lại một lệnh nhạy cảm do retry.
-- Duy trì dấu vết trách nhiệm khi chuyển ca, khi người xử lý nghỉ việc và khi cần truy cập khẩn cấp.
+- Distinguish between the assigned handler, a case viewer, and someone authorized to perform a business action.
+- Design workflows for claiming, transferring, releasing back to the queue, and reopening cases with clear conditions.
+- Prevent unauthorized case hijacking, handler overwrites under concurrent contention, and duplicate execution of a sensitive command caused by retries.
+- Maintain an accountability trail during handovers, when a handler leaves or is deactivated, and when emergency access is required.
 
-Các vai trò, trạng thái và ngưỡng thời gian trong bài là thiết kế minh họa. Khi triển khai, cần chốt chính sách phù hợp với nghiệp vụ của hệ thống.
+The roles, states, and time thresholds in this lesson are illustrative designs. During implementation, policies must be finalized to match the actual business requirements of the system.
 
-## 2. Ownership thực sự biểu diễn điều gì?
+## 2. What Does Ownership Actually Represent?
 
-**Case owner** là nhân viên đang chịu trách nhiệm điều phối và xử lý một ca. Đây là trách nhiệm vận hành, không phải quyền sở hữu dữ liệu của khách hàng.
+A **case owner** is the staff member currently responsible for coordinating and handling a case. This is an operational responsibility, not ownership of the customer's data.
 
-| Khái niệm | Ý nghĩa | Không được suy diễn tự động |
+| Concept | Meaning | Must Not Be Automatically Inferred |
 | --- | --- | --- |
-| Requester | Khách hàng hoặc người tạo yêu cầu | Được xem mọi ghi chú nội bộ |
-| Owner/assignee | Người được giao xử lý hiện tại | Được hoàn tiền hoặc đổi thông tin tài khoản |
-| Queue/team | Hàng đợi hoặc đội chịu trách nhiệm chuyên môn | Mọi thành viên đều được xem mọi dữ liệu nhạy cảm |
-| Collaborator | Người tham gia hỗ trợ một phần công việc | Được tự chuyển quyền sở hữu ca |
-| Supervisor | Người có quyền điều phối trong phạm vi được cấp | Được can thiệp ca thuộc tenant bất kỳ |
-| Approver | Người phê duyệt hành động nghiệp vụ riêng | Trở thành owner của ca sau khi phê duyệt |
+| Requester | Customer or person creating the request | Allowed to view all internal notes |
+| Owner/assignee | Current assigned handler | Allowed to issue refunds or change account information |
+| Queue/team | Queue or team with domain responsibility | Every member is allowed to view all sensitive data |
+| Collaborator | Person participating to assist with part of the work | Allowed to transfer case ownership on their own |
+| Supervisor | Person authorized to coordinate within a granted scope | Allowed to intervene in cases belonging to any tenant |
+| Approver | Person approving a separate business action | Becomes the case owner after approving |
 
-Ví dụ, Lan là owner của ca liên quan đến đơn hàng A. Lan có thể ghi chú và gửi đề xuất hoàn tiền, nhưng quyền thực thi hoàn tiền còn phụ thuộc tenant, đơn hàng, trạng thái thanh toán, hạn mức và bước phê duyệt. Việc chuyển ca sang Minh không làm mất các điều kiện đó.
+For example, Lan is the owner of a case related to order A. Lan can add notes and submit a refund proposal, but the authority to execute the refund still depends on the tenant, the order, the payment status, limits, and the approval step. Transferring the case to Minh does not remove those conditions.
 
-Một mô hình tối thiểu thường có:
+A minimal model typically includes:
 
 ```text
 SupportCase
@@ -38,9 +38,9 @@ SupportCase
   tenantId
   queueId
   requesterId
-  ownerId          // Có thể rỗng khi chưa được nhận
+  ownerId          // Can be empty when not yet claimed
   status
-  version          // Phiên bản kiểm soát thay đổi nghiệp vụ
+  version          // Version for controlling business changes
   assignedAt
   updatedAt
 
@@ -51,96 +51,96 @@ OwnershipEvent
   commandId, reasonCode, occurredAt
 ```
 
-Lịch sử chuyển giao phục vụ truy vết; bản ghi ca hiện tại xác định owner hiện hành. Nếu hệ thống dùng bảng assignment riêng, cần bảo đảm tối đa một assignment đang hiệu lực cho mỗi ca bằng ràng buộc cơ sở dữ liệu phù hợp.
+Transfer history supports traceability; the current case record determines the active owner. If the system uses a separate assignment table, it must guarantee at most one active assignment per case using an appropriate database constraint.
 
-## 3. Các invariant cần giữ
+## 3. Invariants to Maintain
 
-Invariant là điều kiện phải đúng sau mỗi thay đổi đã commit. Viết chúng trước khi thiết kế endpoint giúp phát hiện những lỗ hổng mà giao diện có thể che khuất.
+An invariant is a condition that must hold true after every committed change. Writing them before designing endpoints helps uncover vulnerabilities that the UI might obscure.
 
-| Mã | Invariant | Ví dụ vi phạm |
+| Code | Invariant | Violation Example |
 | --- | --- | --- |
-| I1 | Ca, hàng đợi và owner thuộc phạm vi tenant được phép | Gán nhân viên tenant A vào ca tenant B |
-| I2 | Mỗi ca có tối đa một owner hiện hành | Hai assignment đều được đánh dấu đang hiệu lực |
-| I3 | Owner mới đang hoạt động, thuộc đội/hàng đợi hợp lệ và đủ điều kiện nhận loại ca đó | Chuyển ca chứa dữ liệu hạn chế sang nhân viên chưa có quyền |
-| I4 | Mọi thay đổi owner phải qua một lệnh được cấp quyền trên chính ca đó | Người dùng sửa trực tiếp `ownerId` qua API cập nhật chung |
-| I5 | Chuyển trạng thái và owner phải tuân theo state machine | Nhận ca đã đóng hoặc để ca đang xử lý không có người chịu trách nhiệm |
-| I6 | Mỗi lệnh thay đổi nghiệp vụ phải kiểm tra phiên bản và thay đổi nguyên tử | Một lệnh cũ ghi đè người vừa nhận bàn giao |
-| I7 | Lệnh và retry của cùng một ý định chỉ tạo một kết quả nghiệp vụ | Mất phản hồi rồi gửi lại khiến phát sinh hai sự kiện chuyển giao |
-| I8 | Chuyển ownership không thay thế phê duyệt, hạn mức hoặc quyền trên đối tượng liên quan | Tự gán ca cho mình để bỏ qua kiểm soát hoàn tiền |
-| I9 | Thay đổi owner đã commit phải có dấu vết kiểm toán tương ứng | Owner đã đổi nhưng hệ thống không biết ai thực hiện |
+| I1 | Case, queue, and owner belong to the permitted tenant scope | Assigning a staff member from tenant A to a case in tenant B |
+| I2 | Each case has at most one active owner | Two assignments are both marked as active |
+| I3 | New owner is active, belongs to a valid team/queue, and is eligible for that case type | Transferring a case with restricted data to a staff member without clearance |
+| I4 | Every owner change must go through an authorized command on that specific case | A user directly modifies `ownerId` via a generic update API |
+| I5 | State and owner transitions must follow the state machine | Claiming a closed case or leaving an in-progress case with no accountable person |
+| I6 | Every business-changing command must check the version and mutate atomically | A stale command overwrites the person who just received a handover |
+| I7 | A command and retries of the same intent produce only one business outcome | A lost response followed by resubmission generates two transfer events |
+| I8 | Transferring ownership does not replace approvals, limits, or permissions on related objects | Assigning a case to oneself to bypass refund controls |
+| I9 | Committed owner changes must have a corresponding audit trail | The owner changed, but the system does not know who performed it |
 
-Một số invariant có thể được cơ sở dữ liệu bảo vệ, như duy nhất owner đang hiệu lực hoặc trạng thái bắt buộc có owner. Các điều kiện liên quan quyền, đội xử lý và nghiệp vụ khác cần được kiểm tra tại ranh giới transaction. Kiểm tra ở giao diện chỉ giúp trải nghiệm người dùng.
+Some invariants can be enforced by the database, such as having a unique active owner or requiring an owner for certain states. Conditions involving permissions, handling teams, and other business rules must be checked at the transaction boundary. UI-level checks only improve user experience.
 
-## 4. Tách vòng đời ca khỏi thao tác chuyển giao
+## 4. Separating Case Lifecycle from Ownership Transfer
 
-Một state machine minh họa cho vòng đời ca:
+An illustrative state machine for the case lifecycle:
 
 ```mermaid
 stateDiagram-v2
     [*] --> OPEN
-    OPEN --> IN_PROGRESS: Nhận ca hợp lệ
-    IN_PROGRESS --> WAITING_CUSTOMER: Chờ khách hàng
-    WAITING_CUSTOMER --> IN_PROGRESS: Tiếp tục xử lý
-    IN_PROGRESS --> RESOLVED: Đã xử lý xong
-    WAITING_CUSTOMER --> RESOLVED: Đủ điều kiện kết thúc
-    RESOLVED --> CLOSED: Xác nhận hoặc chính sách đóng ca
-    IN_PROGRESS --> OPEN: Trả về hàng đợi
-    WAITING_CUSTOMER --> OPEN: Trả về hàng đợi
-    RESOLVED --> OPEN: Mở lại hợp lệ
-    CLOSED --> OPEN: Mở lại hợp lệ
+    OPEN --> IN_PROGRESS: Valid case claim
+    IN_PROGRESS --> WAITING_CUSTOMER: Waiting for customer
+    WAITING_CUSTOMER --> IN_PROGRESS: Resume handling
+    IN_PROGRESS --> RESOLVED: Handling completed
+    WAITING_CUSTOMER --> RESOLVED: Eligible to resolve
+    RESOLVED --> CLOSED: Confirmed or auto-close policy
+    IN_PROGRESS --> OPEN: Return to queue
+    WAITING_CUSTOMER --> OPEN: Return to queue
+    RESOLVED --> OPEN: Valid reopen
+    CLOSED --> OPEN: Valid reopen
 ```
 
-Trong mô hình này:
+In this model:
 
-- `OPEN`: chưa có owner, ca nằm trong hàng đợi.
-- `IN_PROGRESS`, `WAITING_CUSTOMER`: bắt buộc có owner. Chờ khách hàng vẫn cần người theo dõi trách nhiệm.
-- `RESOLVED`, `CLOSED`: giữ người xử lý cuối cùng để truy vết; quyền ghi và hành động nhạy cảm bị giới hạn theo trạng thái.
-- Mở lại ca đưa ca về `OPEN`, xóa owner hiện tại và giữ nguyên lịch sử. Nếu nghiệp vụ muốn tự gán lại người cũ, đó phải là một chuyển tiếp riêng có kiểm tra điều kiện nhận ca tại thời điểm mở lại.
+- `OPEN`: has no owner yet; the case is in the queue.
+- `IN_PROGRESS`, `WAITING_CUSTOMER`: must have an owner. Waiting for the customer still requires someone accountable for follow-up.
+- `RESOLVED`, `CLOSED`: retains the last handler for traceability; write access and sensitive actions are restricted by state.
+- Reopening a case returns it to `OPEN`, clears the current owner, and preserves history. If the business wants to reassign the previous handler, that must be a separate transition that checks claim eligibility at the time of reopening.
 
-**Chuyển giao owner không nhất thiết đổi trạng thái ca.** Ví dụ, chuyển từ Lan sang Minh khi ca đang `WAITING_CUSTOMER` vẫn giữ trạng thái này, nhưng tăng `version`, cập nhật thời điểm phân công và ghi sự kiện.
+**Transferring ownership does not necessarily change the case status.** For example, transferring from Lan to Minh while the case is in `WAITING_CUSTOMER` keeps that status, while incrementing `version`, updating the assignment timestamp, and recording an event.
 
-| Lệnh | Trạng thái nguồn | Điều kiện chính | Kết quả |
+| Command | Source State | Key Conditions | Result |
 | --- | --- | --- | --- |
-| Claim | `OPEN` | Chưa có owner; actor được nhận ca trong hàng đợi | Owner = actor, trạng thái `IN_PROGRESS` |
-| Transfer | `IN_PROGRESS`, `WAITING_CUSTOMER` | Owner hiện tại được phép bàn giao hoặc supervisor có phạm vi phù hợp; người nhận đủ điều kiện | Đổi owner, giữ trạng thái |
-| Release | `IN_PROGRESS`, `WAITING_CUSTOMER` | Actor có quyền trả ca; lý do hợp lệ | Owner rỗng, trạng thái `OPEN` |
-| Resolve | Trạng thái đang xử lý | Actor có quyền giải quyết; các điều kiện kết thúc đã đạt | Trạng thái `RESOLVED`, giữ owner |
-| Reopen | `RESOLVED`, `CLOSED` | Actor và thời hạn mở lại thỏa chính sách | Trạng thái `OPEN`, owner rỗng |
+| Claim | `OPEN` | No current owner; actor is allowed to claim cases in the queue | Owner = actor, status `IN_PROGRESS` |
+| Transfer | `IN_PROGRESS`, `WAITING_CUSTOMER` | Current owner is allowed to hand over or supervisor has matching scope; recipient is eligible | Owner changes, status unchanged |
+| Release | `IN_PROGRESS`, `WAITING_CUSTOMER` | Actor has permission to release the case; valid reason | Owner empty, status `OPEN` |
+| Resolve | Active handling states | Actor has permission to resolve; resolution conditions met | Status `RESOLVED`, owner retained |
+| Reopen | `RESOLVED`, `CLOSED` | Actor and reopen window satisfy policy | Status `OPEN`, owner empty |
 
-Nếu bàn giao cần người nhận xác nhận, thêm một yêu cầu bàn giao có trạng thái `PENDING`, `ACCEPTED`, `EXPIRED` hoặc `CANCELLED`. Trong thời gian chờ, owner cũ vẫn chịu trách nhiệm. Chỉ đổi owner khi người nhận chấp nhận và hệ thống kiểm tra lại phiên bản, quyền và điều kiện của cả ca lẫn người nhận.
+If a handover requires recipient confirmation, add a handover request with states `PENDING`, `ACCEPTED`, `EXPIRED`, or `CANCELLED`. While pending, the previous owner remains accountable. Only switch the owner when the recipient accepts and the system re-verifies the version, permissions, and eligibility of both the case and the recipient.
 
-## 5. Quyền phải gắn với đối tượng và hành động
+## 5. Permissions Must Bind to Objects and Actions
 
-Một role tên `SUPPORT_AGENT` chưa đủ để cho phép thao tác trên mọi ca. Với mỗi lệnh, quyết định cấp quyền cần xét tối thiểu:
+A role named `SUPPORT_AGENT` is not enough to permit operations on every case. For each command, the authorization decision must evaluate at minimum:
 
 ```text
 allow(actor, action, case, targetOwner, context)
-  = actor đã xác thực và đang hoạt động
-  AND actor được phép hoạt động trong tenant của case
-  AND actor có phạm vi hàng đợi/độ nhạy cảm phù hợp
-  AND actor có quan hệ hoặc quyền điều phối cần thiết trên case
-  AND trạng thái case cho phép action
-  AND các điều kiện riêng của action đều đạt
+  = actor is authenticated and active
+  AND actor is authorized to operate in the case's tenant
+  AND actor has matching queue/sensitivity scope
+  AND actor has the required relationship or coordination authority on the case
+  AND case status permits the action
+  AND all action-specific conditions are met
 ```
 
-| Hành động | Ví dụ chính sách |
+| Action | Policy Example |
 | --- | --- |
-| Xem ca | Đúng tenant và có quyền theo hàng đợi, quan hệ tham gia hoặc phạm vi giám sát |
-| Nhận ca | Đủ điều kiện xử lý, ca chưa có owner, quyền nhận từ hàng đợi được cấp |
-| Ghi chú xử lý | Là owner hoặc collaborator có quyền ghi; ca ở trạng thái cho phép |
-| Chuyển ca | Owner được phép bàn giao trong phạm vi quy định hoặc supervisor được cấp quyền điều phối |
-| Đổi hàng đợi | Quyền điều phối bổ sung; kiểm tra tương thích giữa owner và hàng đợi mới |
-| Hoàn tiền | Kiểm tra quyền trên đơn hàng/thanh toán, hạn mức, phê duyệt và chống gửi lặp của chính lệnh hoàn tiền |
+| View case | Correct tenant and authorized by queue, participation relationship, or supervision scope |
+| Claim case | Eligible to handle, case has no owner, permission to claim from queue is granted |
+| Add handling note | Owner or collaborator with write permission; case is in an allowed state |
+| Transfer case | Owner allowed to hand over within defined scope, or supervisor granted coordination permission |
+| Change queue | Additional coordination permission; verify compatibility between owner and new queue |
+| Issue refund | Check permissions on order/payment, limits, approval, and duplicate prevention on the refund command itself |
 
-`actorId` phải lấy từ ngữ cảnh xác thực đáng tin cậy. `caseId`, `targetOwnerId`, `tenantId` trong request chỉ là đầu vào cần kiểm tra. Trường tenant trong URL hoặc header không tự chứng minh người gọi có quyền truy cập tenant đó.
+`actorId` must be obtained from the trusted authentication context. `caseId`, `targetOwnerId`, and `tenantId` in the request are only inputs to be validated. A tenant field in a URL or header does not by itself prove the caller has access to that tenant.
 
-Không cho endpoint sửa ca tổng quát bind toàn bộ JSON vào entity rồi lưu. Các trường như `ownerId`, `tenantId`, `queueId`, `status` phải được giới hạn rõ trong DTO và chỉ thay đổi qua lệnh tương ứng. Endpoint dành cho supervisor, thao tác hàng loạt và tác vụ nền phải áp dụng cùng invariant với luồng nhận ca thông thường.
+Do not allow a generic case-edit endpoint to bind the entire JSON payload into an entity and save it. Fields such as `ownerId`, `tenantId`, `queueId`, and `status` must be explicitly restricted in the DTO and only changed via their corresponding commands. Supervisor endpoints, bulk operations, and background jobs must enforce the same invariants as the normal case-claim flow.
 
-## 6. Thiết kế một lệnh chuyển giao an toàn
+## 6. Designing a Safe Transfer Command
 
-### 6.1. Hợp đồng request
+### 6.1. Request Contract
 
-Ví dụ một lệnh chuyên biệt:
+Example of a dedicated command:
 
 ```http
 POST /tenants/t-01/support-cases/c-204/ownership-transfers
@@ -154,13 +154,13 @@ Content-Type: application/json
 }
 ```
 
-Trong thiết kế này, client phải cung cấp `expectedVersion` mà mình đã đọc. Máy chủ không nhận `actorId`, owner cũ hoặc cờ bỏ qua phê duyệt từ client. Chủ thể thực hiện, owner cũ và trạng thái thực tế được lấy từ nguồn đáng tin cậy phía máy chủ.
+In this design, the client must supply the `expectedVersion` it read. The server does not accept `actorId`, the previous owner, or an approval-bypass flag from the client. The acting principal, previous owner, and actual state are obtained from trusted server-side sources.
 
-Có thể dùng `If-Match` với ETag thay cho trường phiên bản. Dù chọn cách nào, mọi đường ghi liên quan quyền sở hữu và trạng thái ca đều phải tham gia cùng cơ chế kiểm soát phiên bản.
+`If-Match` with an ETag may be used instead of a version field. Whichever approach is chosen, every write path affecting case ownership and status must participate in the same version-control mechanism.
 
-### 6.2. Luồng xử lý trong transaction
+### 6.2. Processing Flow Inside a Transaction
 
-Mã sau là giả mã gần với Java để mô tả thứ tự kiểm soát; không phải mã có thể biên dịch trực tiếp:
+The following code is Java-like pseudocode to illustrate control ordering; it is not directly compilable code:
 
 ```java
 TransferResult transfer(Principal actor, TransferCommand cmd) {
@@ -185,7 +185,7 @@ TransferResult transfer(Principal actor, TransferCommand cmd) {
         policy.requireCanTransfer(actor, current);
         current.requireTransferableState();
 
-        // Phối hợp khóa với luồng thu hồi quyền/ngừng hoạt động nhân viên.
+        // Coordinate locks with the permission-revocation / staff-deactivation flow.
         EligibleAgent target = agents.lockEligibleTarget(
             tenant.id(), current.queueId(), cmd.targetOwnerId()
         );
@@ -204,20 +204,20 @@ TransferResult transfer(Principal actor, TransferCommand cmd) {
 }
 ```
 
-Những điểm cần giữ khi biến giả mã thành mã thật:
+Key points to preserve when turning pseudocode into production code:
 
-1. Truy vấn ca luôn gắn với tenant đã xác minh quyền truy cập. Kiểm tra role toàn cục không thay thế kiểm tra này.
-2. Quyền chuyển giao được kiểm tra trên trạng thái ca đang được bảo vệ bởi transaction. Kiểm tra trước transaction rồi cập nhật sau có thể gặp lỗi time-of-check/time-of-use.
-3. Cập nhật ca, bản ghi audit nội bộ, outbox và kết quả idempotency phải cùng commit hoặc cùng rollback.
-4. Không gọi email, webhook hoặc dịch vụ chậm trong lúc giữ khóa ca. Một worker xử lý outbox sau commit.
-5. Mọi lỗi sau khi giữ chỗ idempotency nhưng trước commit phải được xử lý theo semantics rollback đã chọn. Trong ví dụ này, kết quả thất bại chưa commit không được ghi thành lệnh thành công.
-6. Khi xử lý lại lệnh đã hoàn tất, hệ thống kiểm tra quyền xem kết quả hiện tại. Nó không thực hiện lại chuyển giao và cũng không yêu cầu người gửi vẫn là owner cũ để công nhận kết quả lịch sử.
+1. Case queries are always scoped to a tenant whose access has been verified. Global role checks do not replace this check.
+2. Transfer authorization is checked against the case state protected by the transaction. Checking before the transaction and updating afterward is vulnerable to time-of-check/time-of-use bugs.
+3. The case update, internal audit record, outbox entry, and idempotency result must commit together or roll back together.
+4. Do not call email, webhooks, or slow services while holding the case lock. A worker processes the outbox after commit.
+5. Any failure after reserving idempotency but before commit must follow the chosen rollback semantics. In this example, an uncommitted failed outcome is not recorded as a successful command.
+6. When replaying a completed command, the system checks permission to view the current result. It does not re-execute the transfer, nor does it require the sender to still be the previous owner to acknowledge the historical result.
 
-Nếu owner mất quyền nhìn thấy ca sau khi bàn giao, retry của họ có thể không được phép nhận chi tiết kết quả. Có thể thiết kế một biên nhận tối thiểu riêng, nhưng phải quy định rõ dữ liệu được trả; không trả lại snapshot nhạy cảm chỉ vì có idempotency key.
+If an owner loses visibility of the case after handover, their retries might not be permitted to receive result details. A separate minimal receipt can be designed, but the returned data must be strictly specified; never return a sensitive snapshot merely because an idempotency key is present.
 
-### 6.3. Ví dụ cập nhật có điều kiện
+### 6.3. Conditional Update Example
 
-Ví dụ SQL theo cú pháp PostgreSQL dưới đây minh họa hàng rào chống ghi đè. Nó là một phần của transaction sau khi đã kiểm tra quyền và điều kiện người nhận:
+The PostgreSQL-syntax SQL example below illustrates an overwrite guard. It is part of the transaction after permissions and recipient eligibility have been checked:
 
 ```sql
 UPDATE support_case
@@ -233,29 +233,29 @@ WHERE tenant_id = :authorized_tenant_id
 RETURNING id, owner_id, status, version;
 ```
 
-`:expected_owner_id` lấy từ bản ghi ca đã đọc an toàn trong transaction; nó không phải quyền do client tự khai báo. Nếu không có hàng nào được cập nhật, transaction không được tiếp tục ghi audit thành công hoặc gửi thông báo thành công.
+`:expected_owner_id` comes from the case record safely read inside the transaction; it is not an assertion declared by the client. If no rows are updated, the transaction must not proceed to write a success audit or emit a success notification.
 
-Luồng nhận ca cũng cần cập nhật nguyên tử, với điều kiện `status = 'OPEN'`, `owner_id IS NULL` và phiên bản khớp. Nếu hai nhân viên cùng nhận một ca, chỉ một lệnh được commit thành công; lệnh còn lại nhận xung đột và đọc lại trạng thái hiện tại.
+The case claim flow also requires an atomic update, conditioned on `status = 'OPEN'`, `owner_id IS NULL`, and matching version. If two staff members claim the same case concurrently, only one command commits successfully; the other receives a conflict and reloads the current state.
 
-Có thể dùng khóa bi quan, optimistic locking hoặc kết hợp theo nhu cầu. Khóa bi quan giúp bảo vệ các quyết định trên bản ghi đang xử lý; phiên bản client còn giúp phát hiện ý định dựa trên dữ liệu đã cũ trước khi transaction bắt đầu.
+Pessimistic locking, optimistic locking, or a combination can be used as needed. Pessimistic locking protects decisions on an actively processed record; client-supplied versions also detect intents based on stale data before the transaction begins.
 
-### 6.4. Đồng bộ điều kiện người nhận và hành động liên quan
+### 6.4. Synchronizing Recipient Eligibility and Related Actions
 
-Khóa ca không tự khóa trạng thái nhân viên hoặc membership trong hàng đợi. Nếu vừa kiểm tra Minh đang hoạt động, vừa có transaction vô hiệu hóa Minh, một truy vấn kiểm tra đơn thuần chưa bảo đảm Minh còn đủ điều kiện lúc chuyển giao commit.
+Locking a case does not automatically lock staff status or queue membership. If one transaction checks that Minh is active while another transaction deactivates Minh, a plain check query does not guarantee Minh is still eligible when the transfer commits.
 
-Nếu invariant yêu cầu điều kiện nhận ca phải đúng tại thời điểm commit, luồng chuyển giao và luồng thu hồi quyền cần dùng cùng giao thức phối hợp: khóa bản ghi nhân viên/membership tương ứng, hoặc kiểm tra phiên bản chính sách theo thiết kế có thể ngăn thay đổi đồng thời. Việc thu hồi quyền phải xử lý các ca đang được giao bằng quy trình điều phối đã quy định.
+If an invariant requires claim/assignment eligibility to hold at commit time, the transfer flow and the permission-revocation flow must use the same coordination protocol: lock the corresponding staff/membership record, or check a policy version designed to prevent concurrent modifications. Permission revocation must handle currently assigned cases through a defined coordination procedure.
 
-Đặt thứ tự khóa nhất quán cho các bản ghi liên quan và có chiến lược retry transaction khi gặp deadlock. Với API hàng loạt, kiểm tra từng ca và quy định rõ tính nguyên tử của cả lô hoặc của từng phần tử.
+Establish a consistent lock ordering for related records and implement a transaction retry strategy for deadlocks. For bulk APIs, validate each case individually and clearly define whether atomicity applies to the entire batch or per item.
 
-Một cuộc đua khác xuất hiện khi owner cũ đang thực hiện hoàn tiền trong lúc ca được chuyển sang người khác. Nếu chính sách yêu cầu chỉ owner hiện hành được khởi tạo hoàn tiền, lệnh hoàn tiền phải kiểm tra lại quan hệ owner tại ranh giới commit và phối hợp với lệnh chuyển giao. Đọc owner ở đầu request rồi gọi dịch vụ thanh toán sau đó để lại khoảng trống kiểm soát.
+Another race occurs when the previous owner initiates a refund while the case is being transferred to someone else. If policy requires that only the current owner may initiate a refund, the refund command must re-check the owner relationship at the commit boundary and coordinate with the transfer command. Reading the owner at the start of the request and calling the payment service afterward leaves a control gap.
 
-Nếu hành động bên ngoài được thực thi bất đồng bộ, cần chốt ý nghĩa cấp quyền: quyền được xác nhận tại lúc hệ thống chấp nhận lệnh hay phải kiểm tra lại lúc thực thi. Lưu bằng chứng quyết định và xử lý hủy/thu hồi tương ứng; không giả định một transaction cơ sở dữ liệu có thể bao phủ hệ thống thanh toán bên ngoài.
+If an external action is executed asynchronously, clarify the authorization semantics: whether authority is finalized when the system accepts the command or must be re-checked at execution time. Store decision evidence and handle cancellations/revocations accordingly; do not assume a database transaction can span an external payment system.
 
-## 7. Idempotency: retry không tạo thêm chuyển giao
+## 7. Idempotency: Retries Do Not Create Extra Transfers
 
-Mất phản hồi không đồng nghĩa lệnh thất bại. Ca có thể đã đổi owner dù trình duyệt nhận timeout. Người dùng gửi lại cùng ý định phải nhận kết quả nhất quán.
+A lost response does not mean the command failed. The case may have already changed owners even though the browser timed out. A user resubmitting the same intent must receive a consistent result.
 
-Một bản ghi idempotency có thể có dạng:
+An idempotency record may take the form:
 
 ```text
 scope = (tenantId, actorId, commandType, caseId, idempotencyKey)
@@ -267,97 +267,97 @@ createdAt
 expiresAt
 ```
 
-Tạo ràng buộc duy nhất trên toàn bộ `scope`. Fingerprint được tính từ nội dung lệnh đã chuẩn hóa, gồm ca đích, người nhận, phiên bản và lý do; không dựa vào thứ tự khóa JSON. Xác thực và kiểm tra quyền xem đối tượng vẫn áp dụng khi phát lại kết quả.
+Create a unique constraint across the entire `scope`. The fingerprint is computed from the canonicalized command content, including target case, recipient, version, and reason; it must not depend on JSON key order. Authentication and object-level view authorization still apply when replaying results.
 
-| Tình huống | Hành vi yêu cầu |
+| Scenario | Required Behavior |
 | --- | --- |
-| Cùng scope, key và nội dung; lệnh trước đã commit | Trả biên nhận đã lưu nếu hiện tại được phép; không chạy lại tác dụng phụ |
-| Cùng scope và key nhưng nội dung khác | Từ chối tái sử dụng key cho ý định khác |
-| Hai request giống nhau tới đồng thời | Ràng buộc duy nhất và transaction phối hợp để chỉ một lệnh có hiệu lực |
-| Transaction rollback trước commit | Không để lại bản ghi báo thành công; retry đi theo chính sách đã công bố |
-| Tiến trình chết sau commit, trước khi trả HTTP | Retry tìm thấy kết quả đã commit |
-| Key đã hết thời gian lưu | Không còn bảo đảm phát lại bằng key đó; phiên bản và state machine vẫn phải chặn lệnh cũ không còn hợp lệ |
+| Same scope, key, and content; previous command committed | Return stored receipt if currently permitted; do not re-run side effects |
+| Same scope and key, but different content | Reject key reuse for a different intent |
+| Two identical requests arrive concurrently | Unique constraint and transaction coordination ensure only one command takes effect |
+| Transaction rolls back before commit | Leave no record claiming success; retries follow the published policy |
+| Process crashes after commit, before returning HTTP response | Retry finds the committed result |
+| Key retention period has expired | Replay via that key is no longer guaranteed; version and state machine must still block stale invalid commands |
 
-Trong bài này, key được định danh theo cả ca. Nếu API chọn scope không chứa `caseId`, fingerprint phải bao gồm ca đích và việc dùng lại key trên ca khác phải bị từ chối. Quan trọng là hợp đồng phải nhất quán.
+In this lesson, the key is scoped per case as well. If an API chooses a scope that omits `caseId`, the fingerprint must include the target case and reusing the key on a different case must be rejected. Consistency of the contract is what matters.
 
-Không dùng `caseId + targetOwnerId` làm key duy nhất cho mọi lần chuyển giao: cùng một ca có thể được chuyển tới cùng một người nhiều lần với những ý định hợp lệ khác nhau. Client giữ key khi retry cùng lệnh và tạo key mới khi người dùng thực sự đưa ra một lệnh mới.
+Do not use `caseId + targetOwnerId` as a unique key across all transfers: the same case can legitimately be transferred to the same person multiple times for different valid intents. The client keeps the key when retrying the same command and generates a new key when the user actually issues a new command.
 
-Idempotency của lệnh chuyển giao không tự chống hoàn tiền trùng. Lệnh hoàn tiền phải có khóa nghiệp vụ, cơ chế chống lặp và điều kiện phê duyệt của riêng nó.
+Idempotency of a transfer command does not by itself prevent duplicate refunds. The refund command must have its own business key, deduplication mechanism, and approval conditions.
 
-## 8. Kết quả API và phục hồi xung đột
+## 8. API Outcomes and Conflict Recovery
 
-Một hợp đồng phản hồi minh họa:
+An illustrative response contract:
 
-| HTTP | Ý nghĩa trong thiết kế này |
+| HTTP | Meaning in This Design |
 | --- | --- |
-| `200` | Lệnh đã hoàn tất, hoặc phát lại kết quả đã hoàn tất |
-| `400` | Thiếu hoặc sai định dạng dữ liệu bắt buộc |
-| `403` | Đã xác thực nhưng không có quyền thực hiện hành động |
-| `404` | Không có ca trong phạm vi được phép, hoặc chính sách che giấu sự tồn tại của ca |
-| `409` | Phiên bản/trạng thái xung đột, hoặc dùng lại idempotency key với nội dung khác |
+| `200` | Command completed, or replay of a completed result |
+| `400` | Missing or malformed required data |
+| `403` | Authenticated but lacks permission to perform the action |
+| `404` | No case within permitted scope, or policy conceals case existence |
+| `409` | Version/state conflict, or idempotency key reused with different content |
 
-Nếu dùng `If-Match`, có thể dùng `412 Precondition Failed` cho phiên bản không khớp. Cần ghi rõ hợp đồng để client xử lý nhất quán.
+If using `If-Match`, `412 Precondition Failed` may be used for version mismatches. Document the contract clearly so clients handle it consistently.
 
-Khi gặp xung đột, client tải lại dữ liệu mà người dùng được quyền xem và yêu cầu họ đánh giá trạng thái mới. Không tự lấy phiên bản mới rồi âm thầm chuyển giao lại, vì người dùng có thể không còn muốn thực hiện lệnh trên hoàn cảnh đã thay đổi.
+When encountering a conflict, the client reloads the data the user is authorized to view and asks them to evaluate the new state. Do not silently fetch the new version and re-submit the transfer automatically, as the user may no longer wish to execute the command under the changed circumstances.
 
-Thông báo lỗi không được tiết lộ tên khách hàng, owner hoặc tenant khác cho người không có quyền. Nhật ký nội bộ có thể ghi mã lý do chi tiết với kiểm soát truy cập riêng.
+Error messages must not disclose customer names, owners, or other tenants to unauthorized callers. Internal logs may record detailed reason codes under separate access controls.
 
-## 9. Phê duyệt và trách nhiệm không được mất khi đổi owner
+## 9. Approvals and Accountability Must Not Be Lost on Owner Change
 
-Một kiểu lạm dụng thường gặp là chuyển ca để né quy tắc phân tách nhiệm vụ. Ví dụ, người đề xuất hoàn tiền chuyển ca sang đồng nghiệp, sau đó tìm cách phê duyệt đề xuất cũ bằng quyền của mình hoặc nhận lại ca để thực thi lệnh chưa được duyệt.
+A common abuse pattern is transferring a case to evade separation-of-duties rules. For example, someone proposing a refund transfers the case to a colleague, then tries to approve their own old proposal using their permissions, or takes the case back to execute an unapproved command.
 
-Để tránh điều này:
+To prevent this:
 
-- Lưu người khởi tạo hành động nhạy cảm độc lập với owner hiện hành. Không cập nhật `initiatedBy` khi chuyển ca.
-- Kiểm tra điều kiện người đề xuất và người phê duyệt khác nhau theo định danh thực, không dựa vào việc hai người đang giữ vai trò hoặc ca khác nhau.
-- Gắn phê duyệt với đúng hành động, đối tượng và thông số quan trọng như số tiền, loại tiền, tài khoản nhận và phiên bản yêu cầu.
-- Nếu thông số đã được phê duyệt thay đổi, yêu cầu đánh giá lại theo chính sách; không dùng trạng thái “ca đã được duyệt” chung chung cho mọi hành động sau đó.
-- Mỗi lệnh thực thi phải tự kiểm tra quyền, trạng thái và khả năng thực thi duy nhất của chính nó. Thông tin “tôi là owner” không thay thế những điều kiện này.
+- Store the initiator of a sensitive action independently of the current owner. Do not update `initiatedBy` when transferring a case.
+- Verify that the proposer and approver are distinct based on their real identity, not by whether two people hold different roles or cases.
+- Bind the approval to the exact action, object, and critical parameters such as amount, currency, destination account, and request version.
+- If approved parameters change, require re-evaluation per policy; do not use a generic "case approved" state for all subsequent actions.
+- Every execution command must independently check permissions, state, and single-execution eligibility. Knowing "I am the owner" does not replace these conditions.
 
-Nếu hệ thống chọn giữ hiệu lực phê duyệt sau khi đổi owner, cần xác định rằng phê duyệt gắn với yêu cầu nghiệp vụ cụ thể và vẫn chưa hết hạn. Nếu chính sách yêu cầu duyệt lại khi thay người chịu trách nhiệm, việc vô hiệu hóa phê duyệt phải nằm trong cùng chuyển tiếp nghiệp vụ với thay đổi owner.
+If the system chooses to retain approval validity after an owner change, it must verify that the approval is bound to the specific business request and has not expired. If policy requires re-approval when the accountable handler changes, invalidating the approval must occur within the same business transition as the owner change.
 
-## 10. Các tình huống vận hành đặc biệt
+## 10. Special Operational Scenarios
 
-### 10.1. Nhân viên hết ca làm hoặc bị vô hiệu hóa
+### 10.1. Staff Member Shift Ends or Account Is Deactivated
 
-Không để ca tiếp tục mắc kẹt ở một tài khoản không thể xử lý. Tác vụ điều phối có thể chuyển sang người đủ điều kiện hoặc trả ca về hàng đợi, nhưng phải dùng cùng dịch vụ lệnh, kiểm tra phiên bản và ghi audit.
+Do not leave cases stranded on an account that can no longer handle them. A coordination job can transfer cases to an eligible person or return them to the queue, but it must go through the same command service, check versions, and record audit events.
 
-Tác vụ nền cần danh tính dịch vụ với phạm vi cụ thể, chẳng hạn điều phối trong một số tenant/hàng đợi. Tránh một cờ `system = true` có thể bỏ qua mọi invariant. Khi một lô chuyển giao chỉ thành công một phần, lưu kết quả từng ca để retry đúng phần thất bại.
+Background jobs need a service identity with specific scope, such as coordinating within certain tenants/queues. Avoid a `system = true` flag that bypasses all invariants. When a transfer batch partially succeeds, record per-case results so only the failed items are retried.
 
-Nếu yêu cầu “owner luôn hoạt động” là invariant cứng, luồng vô hiệu hóa nhân viên phải điều phối hoặc gỡ ownership trong transaction/phương án phối hợp đã thiết kế. Nếu chỉ bảo đảm phục hồi trong một khoảng thời gian, phải mô tả đây là cam kết vận hành, đồng thời chặn ngay quyền thao tác của nhân viên bị vô hiệu hóa.
+If "owner must always be active" is a hard invariant, the staff deactivation flow must reassign or clear ownership within the designed transaction or coordination protocol. If recovery is only guaranteed within a time window, document this as an operational SLA while immediately blocking operational permissions for the deactivated staff member.
 
-### 10.2. Escalation và chống đẩy trách nhiệm
+### 10.2. Escalation and Preventing Responsibility Shifting
 
-Chuyển cấp hỗ trợ không nhất thiết đổi owner. Một ca có thể có owner giữ trách nhiệm liên lạc và chuyên gia hỗ trợ kỹ thuật theo quan hệ collaborator.
+Support escalation does not necessarily change the owner. A case can keep an owner responsible for customer communication while a technical specialist participates as a collaborator.
 
-Không đặt lại toàn bộ SLA chỉ vì đổi người xử lý. Nên tách các mốc:
+Do not reset the entire SLA simply because the handler changed. Separate the milestones:
 
 ```text
-openedAt               // Thời điểm mở ca ban đầu
-firstResponseDueAt     // Hạn phản hồi đầu tiên
-resolutionDueAt        // Hạn giải quyết theo chính sách
-assignedAt             // Thời điểm giao cho owner hiện tại
-lastOwnershipChangedAt // Dùng quan sát chuyển giao
+openedAt               // Initial case creation time
+firstResponseDueAt     // First response deadline
+resolutionDueAt        // Resolution deadline per policy
+assignedAt             // Time assigned to the current owner
+lastOwnershipChangedAt // Used to observe transfers
 ```
 
-Nếu mọi lần chuyển ca đều làm mới hạn giải quyết, một nhân viên có thể luân chuyển ca để né vi phạm SLA. Nếu chính sách cho phép tạm dừng SLA khi chờ khách hàng, việc tạm dừng cần điều kiện riêng và audit; trạng thái không được dùng như công tắc tùy ý để ngừng tính thời gian.
+If every case transfer resets the resolution deadline, a staff member can bounce cases around to avoid SLA breaches. If policy allows pausing the SLA while waiting for the customer, pausing requires separate conditions and auditing; status must not be used as an arbitrary switch to stop the clock.
 
-### 10.3. Truy cập khẩn cấp — break-glass
+### 10.3. Emergency Access — Break-Glass
 
-Một sự cố có thể cần supervisor hỗ trợ ca ngoài phạm vi thông thường. Thiết kế break-glass như một quyền tạm thời có phạm vi, không phải tham số `force=true` do bất kỳ client nào gửi lên.
+An incident may require a supervisor to assist with a case outside their normal scope. Design break-glass as a scoped temporary grant, not a `force=true` parameter sent by any client.
 
-Một grant khẩn cấp cần xác định:
+An emergency grant must specify:
 
-- Chủ thể nhận quyền và danh tính người hoặc cơ chế đã cấp quyền.
-- Tenant, hàng đợi, ca hoặc tập đối tượng cụ thể được phép truy cập.
-- Những hành động được cho phép và thời điểm hết hạn.
-- Lý do, mã sự cố liên quan và yêu cầu hậu kiểm.
+- The recipient principal and the identity of the person or mechanism that granted access.
+- The specific tenant, queue, case, or set of objects permitted for access.
+- The permitted actions and the expiration time.
+- The reason, associated incident ID, and post-incident review requirement.
 
-Đánh giá grant trên từng lệnh và ghi việc sử dụng grant vào audit. Cơ chế khẩn cấp vẫn phải giữ tính nguyên tử, ranh giới tenant đã cấp, ràng buộc chống lặp và các kiểm soát nghiệp vụ mà chính sách không cho phép bỏ qua. Một grant cho phép xem ca không tự cho phép chuyển owner hoặc thực thi hoàn tiền.
+Evaluate the grant on every command and record grant usage in the audit log. Emergency mechanisms must still preserve atomicity, the granted tenant boundary, deduplication constraints, and business controls that policy does not permit bypassing. A grant allowing case viewing does not automatically allow ownership transfer or refund execution.
 
-## 11. Audit và sự kiện sau commit
+## 11. Auditing and Post-Commit Events
 
-Một sự kiện chuyển giao nên đủ để trả lời: ai đã làm, đã đổi gì, dựa trên quyền nào và lệnh nào đã tạo ra thay đổi đó.
+A transfer event should be sufficient to answer: who did it, what changed, under what authority, and which command produced the change.
 
 ```json
 {
@@ -379,65 +379,65 @@ Một sự kiện chuyển giao nên đủ để trả lời: ai đã làm, đã
 }
 ```
 
-Thời gian lấy từ nguồn tin cậy phía máy chủ và thống nhất múi giờ lưu trữ. Không dùng thời điểm do client gửi để quyết định thứ tự phân công.
+Timestamps come from a trusted server-side source using a consistent timezone for storage. Do not use client-submitted timestamps to determine assignment ordering.
 
-Audit thành công được ghi cùng transaction với thay đổi ca. Các lần bị từ chối có thể đi vào nhật ký an ninh riêng; rollback lệnh không nên xóa mọi dấu vết của một chuỗi dò quét trái quyền.
+Success audits are written in the same transaction as the case change. Denied attempts can go to a separate security log; rolling back a command should not erase all traces of an unauthorized probing sequence.
 
-Hạn chế ghi nội dung hội thoại, dữ liệu cá nhân và token vào event. Bảo vệ quyền đọc audit, hạn chế sửa/xóa và áp dụng thời hạn lưu phù hợp. Chỉ gọi một bảng là “append-only” không tự làm nó chống sửa đổi nếu cùng tài khoản ứng dụng vẫn có quyền cập nhật hoặc xóa bảng đó.
+Avoid writing conversation contents, personal data, and tokens into events. Protect audit read permissions, restrict updates/deletes, and apply appropriate retention periods. Simply calling a table "append-only" does not make it tamper-resistant if the same application account still has update or delete privileges on that table.
 
-Outbox giúp phát thông báo sau commit mà không làm ca đã đổi owner bị mất sự kiện khi tiến trình chết. Worker có thể nhận hoặc phát cùng sự kiện nhiều lần, nên consumer phải chống lặp bằng `eventId` hoặc khóa nghiệp vụ tương ứng. Projection cần xử lý thứ tự phiên bản để tránh sự kiện cũ ghi đè owner mới.
+An outbox enables publishing notifications after commit without losing events when a process crashes after changing a case's owner. Workers may receive or emit the same event multiple times, so consumers must deduplicate by `eventId` or the corresponding business key. Projections must handle version ordering so stale events do not overwrite newer owners.
 
-Thông báo và search index có thể cập nhật chậm; chúng không phải nguồn cấp quyền cuối cùng. Trước khi thực hiện hành động nhạy cảm, dịch vụ đọc trạng thái và quyền từ nguồn dữ liệu có thẩm quyền.
+Notifications and search indices can lag; they are not the authoritative source for authorization. Before executing a sensitive action, the service must read state and permissions from the authoritative data store.
 
-## 12. Kiểm thử tình huống tấn công logic
+## 12. Testing Logic Attack Scenarios
 
-Các tình huống sau là tiêu chí thiết kế và gợi ý kiểm thử tích hợp cho chức năng ownership. Chúng không thay thế việc xác định đầy đủ chính sách của sản phẩm.
+The following scenarios serve as design criteria and integration test suggestions for ownership functionality. They do not replace fully defining product policies.
 
-| Tình huống | Kết quả phải quan sát được |
+| Scenario | Observable Expected Outcome |
 | --- | --- |
-| Thay `caseId` bằng ca của tenant khác | Không đọc hoặc đổi được ca; phản hồi không tiết lộ dữ liệu tenant khác |
-| Nhân viên biết ID ca nhưng ngoài phạm vi hàng đợi | Không nhận hoặc chuyển giao được ca |
-| Gửi `actorId`, `ownerId` hoặc `force` vào endpoint sửa nội dung ca | Không sửa được trường được bảo vệ qua mass assignment |
-| Chuyển ca tới nhân viên khác tenant, đã ngừng hoạt động hoặc không đủ quyền | Bị từ chối; owner và phiên bản không đổi |
-| Owner cũ gửi lệnh bằng phiên bản đã lỗi thời sau bàn giao | Không ghi đè owner mới; không tạo sự kiện thành công |
-| Hai nhân viên đồng thời claim một ca | Chính xác một lần nhận ca thành công; chỉ có một owner hiện hành |
-| Hai lệnh transfer khác nhau cùng dùng phiên bản 17 | Tối đa một lệnh thay đổi ca từ phiên bản 17; lệnh còn lại gặp xung đột |
-| Cùng lệnh và idempotency key tới đồng thời | Chỉ một thay đổi nghiệp vụ và một sự kiện audit tương ứng |
-| Dùng lại key nhưng sửa người nhận hoặc lý do | Không chấp nhận key như một lệnh mới trong cùng scope |
-| Dừng tiến trình sau commit nhưng trước phản hồi | Retry trả kết quả đã lưu nếu còn quyền xem, không chuyển giao lần nữa |
-| Gây lỗi khi ghi audit hoặc outbox nội bộ | Transaction rollback; không để owner đã đổi mà thiếu các bản ghi bắt buộc |
-| Chuyển ca đang `CLOSED` bằng endpoint transfer | Bị chặn; muốn xử lý lại phải qua luồng reopen hợp lệ |
-| Thu hồi membership của người nhận đồng thời với transfer | Kết quả tuân theo giao thức phối hợp đã chọn; không âm thầm vi phạm invariant tại commit |
-| Owner cũ khởi tạo hoàn tiền đồng thời với bàn giao | Quyết định quyền tuân theo ranh giới chấp nhận/thực thi đã công bố; không dựa vào snapshot owner lỗi thời |
-| Người đề xuất đổi owner rồi tự phê duyệt yêu cầu của mình | Quy tắc phân tách nhiệm vụ vẫn chặn được |
-| Hết hạn hoặc dùng sai phạm vi grant khẩn cấp | Không thực hiện được hành động ngoài phạm vi grant |
-| Event thông báo bị giao hai lần hoặc sai thứ tự | Không tạo tác dụng phụ trùng; projection không quay về owner cũ |
-| Gọi bulk API hoặc tác vụ nền để thực hiện cùng thao tác trái quyền | Cùng invariant vẫn được áp dụng trên từng ca |
+| Replace `caseId` with a case from another tenant | Cannot read or modify the case; response does not leak other tenant's data |
+| Staff member knows `caseId` but is outside queue scope | Cannot claim or transfer the case |
+| Send `actorId`, `ownerId`, or `force` to case content edit endpoint | Protected fields cannot be modified via mass assignment |
+| Transfer case to staff in another tenant, deactivated, or lacking clearance | Rejected; owner and version remain unchanged |
+| Former owner sends a command with an outdated version after handover | Does not overwrite new owner; does not emit a success event |
+| Two staff members concurrently claim a case | Exactly one claim succeeds; only one active owner exists |
+| Two different transfer commands both use version 17 | At most one command modifies the case from version 17; the other encounters a conflict |
+| Same command and idempotency key arrive concurrently | Only one business change and one corresponding audit event |
+| Reuse key while changing recipient or reason | Key is not accepted as a new command within the same scope |
+| Kill process after commit but before sending response | Retry returns the saved result if view permission still holds; does not transfer again |
+| Inject failure when writing internal audit or outbox | Transaction rolls back; never leaves owner changed without required records |
+| Transfer a `CLOSED` case using the transfer endpoint | Blocked; re-handling must go through a valid reopen flow |
+| Revoke recipient's membership concurrently with transfer | Outcome follows the chosen coordination protocol; never silently violates invariants at commit |
+| Former owner initiates a refund concurrently with handover | Authorization decision follows the published acceptance/execution boundary; never relies on a stale owner snapshot |
+| Proposer of an owner change tries to self-approve their request | Separation-of-duties rule blocks it |
+| Expired or mis-scoped emergency grant | Cannot perform actions outside the grant's scope |
+| Notification event delivered twice or out of order | No duplicate side effects; projection does not revert to previous owner |
+| Call bulk API or background job to perform the same unauthorized action | Same invariants are enforced per case |
 
-Kiểm thử tranh chấp cần cho các transaction thực sự chồng lấn, chẳng hạn dùng barrier để hai client cùng bắt đầu từ một phiên bản. Chạy hai request nối tiếp không đủ chứng minh xử lý đúng race condition. Các kiểm thử khóa, rollback và uniqueness nên chạy với loại cơ sở dữ liệu dùng khi triển khai thay vì chỉ mock repository.
+Contention tests must produce genuinely overlapping transactions, such as using a barrier so two clients start from the same version simultaneously. Running two sequential requests is insufficient to prove correct race-condition handling. Locking, rollback, and uniqueness tests should run against the actual database engine used in deployment rather than only mocked repositories.
 
-Sau mỗi tình huống, kiểm tra cả trạng thái lưu trữ lẫn tác dụng phụ: owner, status, version, số event audit, bản ghi idempotency và outbox. Một mã HTTP đúng chưa đủ chứng minh invariant được giữ.
+After each scenario, verify both persisted state and side effects: owner, status, version, audit event count, idempotency record, and outbox. A correct HTTP status code alone does not prove invariants were preserved.
 
-## 13. Quan sát vận hành và tiêu chí hoàn thành
+## 13. Operational Observability and Completion Criteria
 
-Theo dõi các tín hiệu có khả năng phản ánh lỗi hoặc lạm dụng:
+Monitor signals likely to indicate bugs or abuse:
 
-- Ca đang xử lý nhưng owner bị vô hiệu hóa hoặc không còn thuộc hàng đợi hợp lệ.
-- Số lần chuyển giao cao bất thường, đặc biệt gần hạn SLA hoặc ngay trước hành động nhạy cảm.
-- Tỷ lệ xung đột phiên bản tăng đột biến theo ca, actor hoặc hàng đợi.
-- Nhiều lần dùng lại idempotency key với nội dung khác nhau.
-- Dò nhiều `caseId` ngoài phạm vi, lạm dụng break-glass hoặc chuyển ca qua lại giữa một nhóm nhỏ nhân viên.
-- Outbox tồn đọng, consumer lỗi lặp lại và chênh lệch giữa trạng thái ca với projection hiển thị.
+- In-progress cases whose owner is deactivated or no longer belongs to a valid queue.
+- Unusually high transfer counts, especially near SLA deadlines or immediately before sensitive actions.
+- Spikes in version conflict rates by case, actor, or queue.
+- Repeated reuse of idempotency keys with differing payloads.
+- Probing many out-of-scope `caseId` values, break-glass abuse, or ping-ponging cases among a small group of staff.
+- Outbox backlog, repeated consumer errors, and discrepancies between case state and displayed projections.
 
-Ngưỡng cảnh báo cần dựa trên lưu lượng, lịch trực và quy trình thực tế; nhiều chuyển giao có thể đến từ một đợt đổi ca hợp lệ. Khi điều tra, kết hợp sự kiện ownership với sự kiện phê duyệt và hành động nghiệp vụ liên quan qua `correlationId` hoặc định danh yêu cầu.
+Alert thresholds should reflect real traffic, shift schedules, and operational workflows; many transfers can stem from a legitimate shift change. When investigating, correlate ownership events with approval events and related business actions via `correlationId` or request identifiers.
 
-Một chức năng quản lý ownership đạt yêu cầu khi các câu sau có bằng chứng kiểm chứng được:
+An ownership management feature meets requirements when verifiable evidence supports the following statements:
 
-1. Có thể giải thích vì sao actor được thao tác trên đúng ca, đúng tenant, vào thời điểm đó.
-2. Chỉ có một owner hiện hành, và mọi chuyển tiếp tuân theo trạng thái cùng điều kiện người nhận.
-3. Request đồng thời và retry không làm mất trách nhiệm hoặc lặp tác dụng nghiệp vụ.
-4. Chuyển ca không làm biến mất phê duyệt, hạn mức hay yêu cầu phân tách nhiệm vụ.
-5. Có thể phục hồi trách nhiệm khi nhân viên rời ca trực, bị vô hiệu hóa hoặc hệ thống gặp lỗi.
-6. Audit liên kết được thay đổi đã commit với actor và lệnh gốc mà không lộ dữ liệu vượt nhu cầu.
+1. It can be explained why the actor was allowed to act on that exact case, in that tenant, at that time.
+2. There is only one active owner, and every transition obeys state and recipient eligibility rules.
+3. Concurrent requests and retries never lose accountability or duplicate business effects.
+4. Case transfers never erase approvals, limits, or separation-of-duties requirements.
+5. Accountability can be recovered when staff leave a shift, are deactivated, or the system encounters failures.
+6. Audits link committed changes to the actor and original command without exposing excessive data.
 
-Ownership cần được thực thi xuyên suốt từ API đến transaction và các tác vụ vận hành. Trường `ownerId` chỉ biểu diễn trạng thái hiện tại; tính an toàn đến từ những điều kiện kiểm soát mọi cách làm thay đổi trạng thái đó.
+Ownership must be enforced end-to-end from the API to transactions and operational jobs. The `ownerId` field only represents current state; safety comes from the conditions governing every path that changes that state.

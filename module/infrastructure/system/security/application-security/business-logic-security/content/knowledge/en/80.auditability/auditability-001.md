@@ -1,12 +1,12 @@
 # Critical action taxonomy
 
-## 1. Danh mục hành động trọng yếu là gì?
+## 1. What is a critical action taxonomy?
 
-**Critical action taxonomy** là hệ thống phân loại có quy tắc cho những hành động cần được kiểm soát và truy vết đặc biệt vì có thể làm thay đổi quyền lợi, quyền truy cập, dữ liệu nhạy cảm hoặc các cơ chế bảo vệ của hệ thống. Taxonomy giúp mọi thành phần gọi cùng một hành động bằng cùng một tên, hiểu cùng một ý nghĩa và ghi nhận đúng bằng chứng.
+A **critical action taxonomy** is a rule-based classification system for actions that require special control and traceability because they can alter entitlements, access rights, sensitive data, or the system's protective mechanisms. A taxonomy helps every component refer to the same action by the same name, understand the same meaning, and record the right evidence.
 
-Ví dụ, một dòng access log như `POST /refunds/42 200` chưa cho biết yêu cầu hoàn tiền vừa được tạo, vừa được phê duyệt hay đã thực sự hoàn tiền. Nó cũng chưa cho biết ai khởi tạo, ai thực thi, phiên bản hồ sơ nào được duyệt và quy tắc nào đã cho phép thao tác.
+For example, an access log line such as `POST /refunds/42 200` does not indicate whether a refund request was just created, just approved, or actually refunded. It also does not show who initiated it, who executed it, which record version was approved, or which rule permitted the operation.
 
-Một taxonomy phù hợp có thể phân biệt:
+An appropriate taxonomy can distinguish:
 
 ```text
 PAYMENT.REFUND.REQUEST
@@ -14,61 +14,61 @@ PAYMENT.REFUND.APPROVE
 PAYMENT.REFUND.EXECUTE
 ```
 
-Ba mã thể hiện ba hành động khác nhau, có quyền thực hiện, điều kiện trạng thái và bằng chứng khác nhau. Một response HTTP thành công ở bước phê duyệt không được diễn giải thành tiền đã được hoàn.
+These three codes represent three different actions with different execution permissions, state conditions, and evidence. A successful HTTP response at the approval step must not be interpreted as money having already been refunded.
 
-Trong chương **Auditability** của module bảo vệ logic nghiệp vụ, taxonomy là nền tảng để quan sát các bất biến: không bỏ qua phê duyệt, không sửa giá trái phép, không thao tác sai đối tượng và không tạo quyền lợi trùng khi retry. Nó cũng giúp thiết kế kiểm thử và điều tra có câu hỏi cụ thể, thay vì thu thập nhiều log nhưng không biết bằng chứng nào còn thiếu.
+In the **Auditability** chapter of the business logic security module, the taxonomy serves as the foundation for observing invariants: not bypassing approvals, not modifying prices without authorization, not operating on the wrong object, and not creating duplicate entitlements on retries. It also helps design tests and investigations around concrete questions, rather than collecting large amounts of logs without knowing what evidence is missing.
 
-NIST SP 800-53, nhóm kiểm soát AU-2 và AU-3, đề cập việc chọn loại sự kiện cần ghi và nội dung bản ghi để hỗ trợ kiểm toán. Danh mục trong bài là ví dụ thiết kế cho một ứng dụng, không phải một bộ mã hành động do NIST quy định. Xem [NIST SP 800-53 Rev. 5](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r5.pdf).
+NIST SP 800-53, control family AU-2 and AU-3, addresses selecting the event types to log and the content of audit records to support auditing. The catalog in this lesson is a design example for an application, not a mandatory set of action codes prescribed by NIST. See [NIST SP 800-53 Rev. 5](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r5.pdf).
 
-## 2. Phân biệt hành động, sự kiện, mức trọng yếu và log level
+## 2. Distinguishing action, event, criticality, and log level
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Hành động nghiệp vụ | Điều chủ thể muốn thực hiện | Phê duyệt hoàn tiền |
-| Sự kiện audit | Bản ghi về một điều đã được quan sát ở một giai đoạn | Lần thử bị từ chối do tự phê duyệt |
-| Mức trọng yếu nghiệp vụ | Tác động và yêu cầu bằng chứng của hành động | Thay đổi quyền quản trị có mức trọng yếu cao |
-| Kết quả | Điều đã xảy ra trong giai đoạn được ghi | Bị từ chối, đã commit, nhà cung cấp chưa xác nhận |
-| Log level | Mức ưu tiên vận hành của bản ghi theo quy ước hệ thống | INFO, WARN, ERROR |
-| Cảnh báo | Quy tắc hoặc tín hiệu cần con người hay hệ thống phản ứng | Nhiều lần cố tự phê duyệt cùng một hồ sơ |
+| Business action | What a subject wants to perform | Approving a refund |
+| Audit event | A record of something observed at a specific stage | An attempt rejected due to self-approval |
+| Business criticality | Impact and evidence requirements of the action | Administrative permission changes have high criticality |
+| Outcome | What happened at the recorded stage | Denied, committed, provider not yet confirmed |
+| Log level | Operational priority of a log record by system convention | INFO, WARN, ERROR |
+| Alert | A rule or signal requiring human or system response | Multiple attempts to self-approve the same record |
 
-Một hành động trọng yếu được thực hiện hợp lệ có thể có log level `INFO` theo quy ước. Một lỗi kết nối tạm thời có thể là `ERROR` nhưng không đồng nghĩa có thay đổi quyền lợi. Không dùng log level làm trường duy nhất để phân loại rủi ro nghiệp vụ.
+A valid critical action performed legitimately may have a log level of `INFO` by convention. A temporary connection error may be `ERROR` without implying any change to entitlements. Do not use log level as the sole field for classifying business risk.
 
-Một hành động có thể sinh nhiều sự kiện: lần tiếp nhận, quyết định từ chối, thay đổi trạng thái đã commit hoặc kết quả hiệu ứng bên ngoài. Ngược lại, một request có thể thực hiện nhiều hành động. Việc chỉnh sửa một hồ sơ bằng `PATCH` có thể đồng thời đổi chủ sở hữu và tăng hạn mức; chỉ ghi `UPDATE_PROFILE` sẽ che mất hai thay đổi trọng yếu.
+One action can produce multiple events: request intake, denial decision, committed state transition, or external effect outcome. Conversely, a single request can perform multiple actions. Editing a profile via `PATCH` might simultaneously change the owner and raise a limit; recording only `UPDATE_PROFILE` would obscure two critical changes.
 
-Taxonomy cần mô tả rõ ngữ nghĩa từng sự kiện để người đọc không cộng nhầm số lần thử thành số lần thay đổi, hoặc nhầm một công việc đã vào hàng đợi thành một hiệu ứng đã hoàn tất.
+The taxonomy must clearly describe the semantics of each event so readers do not mistakenly sum attempt counts as change counts, or confuse a queued job with a completed effect.
 
-## 3. Chọn hành động dựa trên tài sản và bất biến
+## 3. Selecting actions based on assets and invariants
 
-Nên bắt đầu từ tài sản và quy tắc cần bảo vệ, rồi xác định các hành động có thể thay đổi chúng.
+Start from the assets and rules that need protection, then identify the actions that can modify them.
 
-| Tài sản hoặc quy tắc | Câu hỏi lựa chọn hành động trọng yếu |
+| Asset or rule | Questions for selecting critical actions |
 |---|---|
-| Tiền, giá, điểm thưởng, quota | Hành động có tạo, chuyển, giảm hoặc giải phóng quyền lợi không? |
-| Quyền truy cập | Hành động có cấp quyền mới, đổi chủ sở hữu hoặc tạo khả năng đại diện không? |
-| Trạng thái workflow | Hành động có chuyển bước, bỏ điều kiện hoặc thay người phê duyệt không? |
-| Dữ liệu nhạy cảm | Hành động có đọc, xuất, chia sẻ, công bố hoặc xóa dữ liệu không? |
-| Lựa chọn và quy tắc riêng tư | Hành động có thay đổi phạm vi được phép sử dụng dữ liệu không? |
-| Cấu hình kiểm soát | Hành động có làm yếu xác thực, hạn mức, chính sách hoặc kiểm toán không? |
-| Tính sẵn sàng | Hành động có thể tạo nhiều công việc hoặc ảnh hưởng diện rộng không? |
-| Bằng chứng | Hành động có thể sửa, xóa hoặc làm gián đoạn nguồn truy vết không? |
+| Money, prices, reward points, quota | Does the action create, transfer, reduce, or release entitlements? |
+| Access rights | Does the action grant new permissions, change ownership, or create delegation capability? |
+| Workflow state | Does the action advance a step, bypass a condition, or replace an approver? |
+| Sensitive data | Does the action read, export, share, publish, or delete data? |
+| Privacy choices and rules | Does the action change the permitted scope for data usage? |
+| Control configuration | Does the action weaken authentication, limits, policies, or auditing? |
+| Availability | Can the action spawn large volumes of work or have broad impact? |
+| Evidence | Can the action modify, delete, or disrupt traceability sources? |
 
-Các yếu tố làm tăng mức trọng yếu gồm phạm vi nhiều đối tượng, giá trị lớn, khó đảo ngược, dữ liệu nhạy cảm hơn, quyền lực cao hơn hoặc khả năng làm suy yếu một kiểm soát khác.
+Factors that increase criticality include broad multi-object scope, high monetary value, low reversibility, higher data sensitivity, higher privilege, or the ability to weaken another control.
 
-Không giới hạn taxonomy ở thao tác của quản trị viên. Khách hàng đổi địa chỉ nhận tiền, rút lại sự đồng ý hoặc yêu cầu xuất dữ liệu cũng có thể thực hiện hành động trọng yếu. Một worker tự động thực thi hoàn tiền vẫn cần phân loại như hành động hoàn tiền dù không có người trực tiếp bấm nút lúc đó.
+Do not limit the taxonomy to administrator actions. Customers changing payout addresses, withdrawing consent, or requesting data exports can also perform critical actions. An automated worker executing a refund must still be classified as a refund action even when no human directly clicks a button at that moment.
 
-Nên dùng cả tình huống lạm dụng để tìm hành động còn thiếu:
+Abuse cases should also be used to uncover missing actions:
 
-- Nếu người gọi bỏ qua bước phê duyệt, cần thấy lần thực thi bị từ chối ở trạng thái nào.
-- Nếu một nhân viên sửa giá sau phê duyệt, cần phân biệt sửa giá với cập nhật ghi chú.
-- Nếu cùng yêu cầu tạo hai quyền lợi, cần liên kết các sự kiện với cùng lệnh nghiệp vụ.
-- Nếu một người đổi chủ sở hữu rồi đọc dữ liệu, cần thấy cả thay đổi quan hệ và lần truy cập nhạy cảm sau đó.
+- If a caller bypasses the approval step, you need to see in which state the execution attempt was denied.
+- If a staff member edits the price after approval, you need to distinguish a price edit from a note update.
+- If the same request creates two entitlements, you need to link the events to the same business command.
+- If someone changes ownership and then reads data, you need to see both the relationship change and the subsequent sensitive access.
 
-## 4. Quy ước đặt mã và ranh giới ngữ nghĩa
+## 4. Naming conventions and semantic boundaries
 
-Có thể dùng dạng ổn định:
+A stable format can be used:
 
 ```text
-NHÓM.ĐỐI_TƯỢNG.HÀNH_ĐỘNG
+GROUP.OBJECT.ACTION
 
 ORDER.PRICE.OVERRIDE
 PAYMENT.REFUND.APPROVE
@@ -78,33 +78,33 @@ PRIVACY.CONSENT.WITHDRAW
 GOVERNANCE.POLICY.PUBLISH
 ```
 
-Mã cần do máy chủ xác định từ thao tác nghiệp vụ thực tế. Không tin `action`, `riskLevel` hoặc `auditRequired` do client gửi. Một route tên `updateNote` nhưng thực sự thay đổi giá vẫn phải bị ngăn vượt quyền và được phân loại theo thay đổi thực tế nếu có đường thao tác hợp lệ.
+Codes must be determined by the server from the actual business operation. Do not trust `action`, `riskLevel`, or `auditRequired` sent by the client. A route named `updateNote` that actually changes the price must still be blocked from privilege bypass and classified according to the actual change if a valid path exists.
 
-Các nguyên tắc đặt mã:
+Naming principles:
 
-1. Dùng một nghĩa cho một mã, có mô tả đầu vào và hiệu ứng cụ thể.
-2. Tránh mã quá chung như `UPDATE`, `ADMIN_ACTION` hoặc `SUCCESS`.
-3. Tách những bước có quyền, trạng thái hoặc hậu quả khác nhau.
-4. Giữ ID tài nguyên, người dùng và giá trị giao dịch trong trường dữ liệu, không nhúng vào mã hành động.
-5. Dùng tập mã có kiểm soát để truy vấn, cảnh báo và metric không phát sinh số loại vô hạn.
-6. Không đổi nghĩa mã cũ khi thay đổi giao diện hoặc đường dẫn API.
+1. Use one meaning per code, with a concrete description of inputs and effects.
+2. Avoid overly generic codes like `UPDATE`, `ADMIN_ACTION`, or `SUCCESS`.
+3. Separate steps that have different permissions, states, or consequences.
+4. Keep resource IDs, user IDs, and transaction amounts in data fields, not embedded in action codes.
+5. Use a controlled set of codes so queries, alerts, and metrics do not generate an unbounded cardinality of types.
+6. Do not change the meaning of an old code when the UI or API path changes.
 
-Ví dụ `PAYMENT.REFUND.APPROVE` có thể được định nghĩa là “ghi nhận phê duyệt một yêu cầu hoàn tiền theo đúng phiên bản đã xem xét”. Nó không bao gồm gửi lệnh cho nhà cung cấp. Nếu cần một thao tác phê duyệt ngoại lệ bỏ qua quy tắc thông thường, phải mô tả riêng điều kiện và bằng chứng của ngoại lệ; không che nó dưới cùng một thông điệp thành công chung.
+For example, `PAYMENT.REFUND.APPROVE` can be defined as "recording approval of a refund request for the exact reviewed version." It does not include sending the command to the provider. If an exceptional approval operation that bypasses normal rules is needed, its exception conditions and evidence must be described separately; do not hide it under the same generic success message.
 
-Nếu một command thực hiện nhiều thay đổi trọng yếu, có thể ghi các hành động con có liên kết với cùng command và transaction, hoặc dùng một hợp đồng sự kiện kết hợp mô tả đầy đủ từng hiệu ứng. Phải tránh vừa đếm một sự kiện tổng vừa đếm các sự kiện con thành nhiều lần thực hiện cùng một quyền lợi.
+If a command performs multiple critical changes, you can record sub-actions linked to the same command and transaction, or use a composite event contract that fully describes each effect. Avoid counting both a summary event and sub-events as multiple executions of the same entitlement.
 
-## 5. Phân tầng mức trọng yếu theo ngữ cảnh
+## 5. Contextual criticality tiering
 
-Bảng sau dùng các mức **C0–C3 tự định nghĩa cho bài học**. Tổ chức có thể dùng cách khác nếu ý nghĩa và yêu cầu bằng chứng rõ ràng.
+The following table uses **self-defined C0–C3 levels for this lesson**. An organization may use a different scheme as long as the meanings and evidence requirements are clear.
 
-| Mức | Ý nghĩa minh họa | Ví dụ | Yêu cầu phân loại |
+| Level | Illustrative meaning | Example | Classification requirement |
 |---|---|---|---|
-| C0 | Hoạt động thông thường, phạm vi nhỏ và ít nhạy cảm theo ngữ cảnh | Xem danh mục công khai | Vẫn có thể cần log vận hành hoặc bảo vệ lưu lượng |
-| C1 | Thay đổi nghiệp vụ cần truy vết, tác động giới hạn | Sửa tùy chọn hiển thị không nhạy cảm | Ghi chủ thể, đối tượng và thay đổi cần thiết |
-| C2 | Tác động đáng kể đến quyền lợi, quyền hoặc dữ liệu | Phê duyệt hoàn tiền, cấp vai trò, xuất hồ sơ cá nhân | Bằng chứng nghiệp vụ và kết quả có cấu trúc |
-| C3 | Phạm vi lớn, đặc quyền cao hoặc làm thay đổi cơ chế bảo vệ | Công bố chính sách toàn hệ thống, vô hiệu kiểm soát, xóa diện rộng | Kiểm soát và bằng chứng tăng cường theo chính sách |
+| C0 | Routine activity, small scope, and low contextual sensitivity | Viewing a public catalog | May still require operational logs or traffic protection |
+| C1 | Business change requiring traceability, limited impact | Editing non-sensitive display preferences | Record subject, target object, and required change |
+| C2 | Significant impact on entitlements, permissions, or data | Approving a refund, granting a role, exporting a personal record | Structured business evidence and outcome |
+| C3 | Broad scope, high privilege, or changes to protective mechanisms | Publishing a system-wide policy, disabling a control, bulk deletion | Enhanced controls and evidence per policy |
 
-Mức cuối cùng có thể là mức nền của mã hành động được nâng lên bởi ngữ cảnh đáng tin:
+The final level can be the action code's baseline level elevated by trusted context:
 
 ```text
 criticality = classify(
@@ -118,48 +118,48 @@ criticality = classify(
 )
 ```
 
-Các giá trị phải lấy từ hồ sơ, chính sách và thay đổi đã xác minh, không lấy nguyên số lượng hay mức nhạy cảm do client khai. Một thao tác bulk bị giới hạn mười phần tử cũng phải ghi nhận số thực tế, không dùng con số client khai để giảm mức.
+Values must come from verified records, policies, and changes—never directly from counts or sensitivity levels declared by the client. Even a bulk operation capped at ten items must record the actual count, rather than using a client-supplied number to lower the tier.
 
-Không dùng một tổng điểm tùy ý để cho phép yếu tố “giá trị nhỏ” bù trừ việc vô hiệu hóa kiểm toán. Có thể có điều kiện bắt buộc đặt mức sàn, chẳng hạn mọi thay đổi chính sách audit đều thuộc một lớp cần bằng chứng tăng cường.
+Do not use an arbitrary total score that lets a "low value" factor offset disabling auditing. Mandatory floor conditions can be applied, such as classifying every audit policy change into a tier requiring enhanced evidence.
 
-Kết quả bị từ chối không tự làm hành động mất tính trọng yếu. Tuy nhiên, chính sách lưu bằng chứng của một lần thử bị chặn có thể khác chính sách của thay đổi đã commit. Cần diễn đạt sự khác biệt đó trong catalog thay vì bỏ cả loại sự kiện.
+A denied outcome does not automatically make an action non-critical. However, the evidence retention policy for a blocked attempt may differ from that of a committed change. Express that distinction in the catalog rather than dropping the event type altogether.
 
-## 6. Catalog mẫu cho bảo vệ logic nghiệp vụ
+## 6. Sample catalog for business logic security
 
-Catalog dưới đây chỉ minh họa một phần ứng dụng bán hàng và quản trị. Mức cụ thể phải được duyệt theo hệ thống thực tế.
+The catalog below only illustrates part of an e-commerce and administration application. Concrete levels must be approved according to the actual system.
 
-| Mã hành động | Bất biến hoặc rủi ro chính | Bằng chứng nghiệp vụ cần thiết |
+| Action code | Key invariant or risk | Required business evidence |
 |---|---|---|
-| `ORDER.PRICE.OVERRIDE` | Không sửa giá ngoài thẩm quyền | Đơn, phiên bản, giá trị trước/sau được phép ghi, tiền tệ, chính sách ngoại lệ |
-| `ORDER.DISCOUNT.APPLY` | Đúng điều kiện, không vượt quyền lợi | Đơn, campaign hoặc coupon tham chiếu an toàn, mức giảm đã tính, revision |
-| `PAYMENT.REFUND.REQUEST` | Chỉ yêu cầu cho khoản thanh toán thuộc phạm vi | Người yêu cầu, khoản thanh toán tham chiếu, số tiền và trạng thái tạo |
-| `PAYMENT.REFUND.APPROVE` | Không tự phê duyệt hoặc duyệt sai phiên bản | Người yêu cầu, người duyệt, phiên bản và quy tắc phân tách nhiệm vụ |
-| `PAYMENT.REFUND.EXECUTE` | Không hoàn vượt hoặc hoàn trùng | Lệnh thực thi, phê duyệt được dùng, số tiền, trạng thái hiệu ứng bên ngoài |
-| `IDENTITY.ROLE.GRANT` | Không leo thang quyền | Người cấp, người nhận, vai trò, phạm vi và chính sách cho phép |
-| `IDENTITY.ACCOUNT.TRANSFER_OWNERSHIP` | Không chiếm quyền sở hữu | Quan hệ trước/sau, bằng chứng xác minh và revision |
-| `DATA.CUSTOMER.EXPORT_REQUEST` | Chỉ xuất đúng chủ thể, mục đích và phạm vi | Người yêu cầu, tác vụ, projection, bộ lọc và đích nhận đã duyệt |
-| `DATA.CUSTOMER.EXPORT_PUBLISH` | Không công bố file trái quyền | Job, artifact, phạm vi kết quả, kiểm tra quyền ở bước công bố |
-| `DATA.ARTIFACT.DOWNLOAD` | Không lấy file qua đường bỏ kiểm tra | Chủ thể tải, artifact, quyết định quyền và lượng dữ liệu được phục vụ |
-| `PRIVACY.CONSENT.GRANT` | Đúng nội dung và lựa chọn | Chủ thể, actor, định nghĩa, artifact, phạm vi và revision |
-| `PRIVACY.CONSENT.WITHDRAW` | Không hồi sinh grant cũ | Phạm vi rút lại, revision và sự kiện liên quan |
-| `GOVERNANCE.POLICY.PUBLISH` | Không bỏ qua phê duyệt hoặc mở quyền ngầm | Người soạn/duyệt, phiên bản, phạm vi hiệu lực và diff được kiểm soát |
-| `SECURITY.LIMIT.OVERRIDE` | Không cấp quota hoặc đường bỏ kiểm soát trái quyền | Chủ thể, đối tượng, giới hạn trước/sau, lý do, hạn ngoại lệ |
-| `AUDIT.RETENTION.CHANGE` | Không làm mất bằng chứng ngoài chính sách | Chính sách trước/sau, người duyệt và phạm vi dữ liệu ảnh hưởng |
-| `AUDIT.RECORD.DELETE` | Không xóa bằng chứng tùy tiện | Công việc xóa hợp lệ, phạm vi, chính sách lưu giữ và kết quả |
+| `ORDER.PRICE.OVERRIDE` | No price modification outside authority | Order, version, allowed before/after values, currency, exception policy |
+| `ORDER.DISCOUNT.APPLY` | Valid conditions, no exceeding entitlements | Order, safely referenced campaign or coupon, calculated discount, revision |
+| `PAYMENT.REFUND.REQUEST` | Request only for payments in scope | Requester, referenced payment, amount, and created state |
+| `PAYMENT.REFUND.APPROVE` | No self-approval or approving wrong version | Requester, approver, version, and separation-of-duties rule |
+| `PAYMENT.REFUND.EXECUTE` | No over-refunding or duplicate refunding | Execution command, approval used, amount, external effect status |
+| `IDENTITY.ROLE.GRANT` | No privilege escalation | Grantor, recipient, role, scope, and authorizing policy |
+| `IDENTITY.ACCOUNT.TRANSFER_OWNERSHIP` | No ownership takeover | Before/after relationship, verification evidence, and revision |
+| `DATA.CUSTOMER.EXPORT_REQUEST` | Export only for authorized subject, purpose, and scope | Requester, job, projection, filter, and approved destination |
+| `DATA.CUSTOMER.EXPORT_PUBLISH` | No unauthorized file publication | Job, artifact, result scope, authorization check at publication step |
+| `DATA.ARTIFACT.DOWNLOAD` | No bypassing checks to fetch files | Downloading subject, artifact, authorization decision, and volume served |
+| `PRIVACY.CONSENT.GRANT` | Accurate content and choice | Subject, actor, definition, artifact, scope, and revision |
+| `PRIVACY.CONSENT.WITHDRAW` | No resurrecting old grants | Withdrawal scope, revision, and related event |
+| `GOVERNANCE.POLICY.PUBLISH` | No bypassing approvals or implicitly opening access | Author/approver, version, effective scope, and controlled diff |
+| `SECURITY.LIMIT.OVERRIDE` | No unauthorized quota or control bypass grants | Subject, target object, before/after limit, reason, exception expiry |
+| `AUDIT.RETENTION.CHANGE` | No loss of evidence outside policy | Before/after policy, approver, and affected data scope |
+| `AUDIT.RECORD.DELETE` | No arbitrary deletion of evidence | Valid deletion job, scope, retention policy, and outcome |
 
-Đọc dữ liệu nhạy cảm cũng cần được đưa vào catalog khi rủi ro yêu cầu; không chỉ những thao tác ghi mới quan trọng. Danh mục export phải bao phủ cả yêu cầu, tạo đầu ra và truy cập đầu ra nếu chúng là các ranh giới quyền khác nhau.
+Reading sensitive data must also be included in the catalog when risk warrants it; not only write operations matter. The export category must cover requesting, generating output, and accessing output if they represent distinct authorization boundaries.
 
-Không sao chép toàn bộ đơn, dữ liệu khách hàng hoặc token vào audit để đáp ứng cột “bằng chứng”. Catalog phải chỉ rõ trường tối thiểu và dữ liệu bị cấm ghi.
+Do not copy entire orders, customer records, or tokens into audit logs just to satisfy the "evidence" column. The catalog must specify minimal required fields and prohibited data.
 
-## 7. Hợp đồng cho từng hành động
+## 7. Contract for each action
 
-Một mục catalog cần đủ cụ thể để đội phát triển có thể triển khai và đội kiểm thử có thể xác minh. Ví dụ sau là cấu hình minh họa nằm trong tài liệu:
+A catalog entry needs to be specific enough for developers to implement and testers to verify. The following example is an illustrative configuration within the documentation:
 
 ```yaml
 actionId: PAYMENT.REFUND.APPROVE
 semanticVersion: 1
 owner: payment-domain
-description: Ghi nhận phê duyệt yêu cầu hoàn tiền theo phiên bản đã thẩm định
+description: Record approval of a refund request for the reviewed version
 minimumCriticality: C2
 targetType: refund-request
 allowedActorKinds:
@@ -185,18 +185,18 @@ prohibitedData:
   - rawRequestBody
 ```
 
-Hợp đồng còn cần mô tả những kết quả hợp lệ, mã lý do, thời điểm ghi, yêu cầu lưu giữ, đối soát và hành vi khi không ghi được bằng chứng bắt buộc. Các tên trong ví dụ không phải yêu cầu phải dùng YAML để triển khai catalog.
+The contract must also describe valid outcomes, reason codes, recording timing, retention requirements, reconciliation, and behavior when required evidence cannot be recorded. The names in the example do not imply that YAML must be used to implement the catalog.
 
-Một trường như `reason` cần được tách rõ:
+A field like `reason` must be cleanly separated:
 
-- `reasonCode` do máy chủ xác định, ví dụ `SEPARATION_OF_DUTIES_VIOLATION`.
-- `userJustification` là nội dung người dùng cung cấp, có độ dài, quyền xem và cách xử lý dữ liệu riêng.
+- `reasonCode` is determined by the server, e.g., `SEPARATION_OF_DUTIES_VIOLATION`.
+- `userJustification` is user-supplied content, with its own length limits, viewing permissions, and data handling rules.
 
-Việc có một lý do tự do không chứng minh người dùng được phép vượt quy tắc. Catalog chỉ mô tả bằng chứng; cơ chế phân quyền và kiểm tra workflow vẫn phải thực thi trước hiệu ứng.
+Having free-text justification does not prove the user is allowed to bypass a rule. The catalog only describes evidence; authorization and workflow checks must still be enforced before any effect.
 
-## 8. Biểu diễn sự kiện để không đánh đồng ý định và hiệu ứng
+## 8. Representing events without conflating intent and effect
 
-Catalog định nghĩa **loại hành động**; mỗi bản ghi audit là một **lần quan sát cụ thể** của loại đó. Nên có một phần dữ liệu chung và phần bằng chứng riêng theo hành động. Ví dụ dưới đây là hợp đồng do bài học đề xuất, không phải schema tiêu chuẩn:
+The catalog defines **action types**; each audit record is a **specific observation** of that type. There should be a common metadata section and an action-specific evidence section. The example below is a contract proposed by this lesson, not a standard schema:
 
 ```json
 {
@@ -231,105 +231,105 @@ Catalog định nghĩa **loại hành động**; mỗi bản ghi audit là một
 }
 ```
 
-`approvedAmountMinor` là số nguyên theo đơn vị nhỏ nhất đã thống nhất cho tiền tệ; trong ví dụ VND này, `250000` biểu diễn 250.000 đồng. Không dùng tên trường giống nhau cho giá trị tính theo đồng và giá trị tính theo đơn vị khác. Đây là bằng chứng của việc phê duyệt trong cơ sở dữ liệu, chưa phải xác nhận nhà cung cấp đã hoàn tiền.
+`approvedAmountMinor` is an integer in the agreed smallest unit for the currency; in this VND example, `250000` represents 250,000 VND. Do not use the same field name for values denominated in main currency units and values denominated in minor units. This is evidence of approval in the database, not confirmation that the provider has refunded the money.
 
-| Nhóm trường | Điều cần quy định trong catalog |
+| Field group | What to specify in the catalog |
 |---|---|
-| Chủ thể | Ai khởi tạo, ai thực thi, có đại diện hoặc ủy quyền cho ai không |
-| Đối tượng | Loại, định danh và tenant đáng tin cậy; không chỉ có URL từ client |
-| Liên kết | Event, command, lần thử và luồng nghiệp vụ liên hệ với nhau thế nào |
-| Kết quả | Giai đoạn được quan sát và kết quả thuộc giai đoạn đó |
-| Quyết định | Phiên bản chính sách, mã lý do và bằng chứng điều kiện nghiệp vụ |
-| Phiên bản | Phiên bản schema, ngữ nghĩa hành động và phiên bản đối tượng liên quan |
+| Subject | Who initiated, who executed, and whether anyone acted on behalf of or delegated to another |
+| Target | Trusted type, identifier, and tenant; not merely a URL from the client |
+| Correlation | How events, commands, attempts, and business flows relate to one another |
+| Outcome | The observed phase and the outcome belonging to that phase |
+| Decision | Policy version, reason code, and business-condition evidence |
+| Versioning | Schema version, action semantics version, and relevant object version |
 
-Chủ thể trong audit phải lấy từ ngữ cảnh xác thực và ủy quyền đã kiểm tra. Worker không được gán khách hàng là người trực tiếp thực thi chỉ vì command chứa `userId` của khách hàng. Với tác vụ được ủy quyền, cần giữ cả người khởi tạo, danh tính dịch vụ thực thi và tham chiếu ủy quyền đã xác minh khi có.
+Subjects in audit records must come from verified authentication and authorization contexts. A worker must not attribute direct execution to the customer merely because the command contains the customer's `userId`. For delegated tasks, preserve the initiator, executing service identity, and verified delegation reference where applicable.
 
-Có thể quy định các cặp `phase`/`outcome` như sau. Đây là tập giá trị minh họa; mỗi hành động chỉ chấp nhận những cặp phù hợp với ngữ nghĩa của nó.
+`phase`/`outcome` pairs can be specified as follows. These are illustrative values; each action only accepts pairs that match its semantics.
 
-| Giai đoạn | Kết quả minh họa | Điều bản ghi khẳng định |
+| Phase | Illustrative outcome | What the record asserts |
 |---|---|---|
-| `DECISION` | `DENIED` | Một lần thử bị chặn bởi kiểm soát cụ thể |
-| `DECISION` | `ALLOWED` | Kiểm tra đã cho phép ở thời điểm quyết định; chưa chứng minh commit |
-| `LOCAL_COMMIT` | `COMMITTED` | Thay đổi cục bộ và bằng chứng tương ứng đã commit |
-| `REPLAY` | `REPLAYED` | Trả lại kết quả command cũ; không tạo thêm thay đổi nghiệp vụ |
-| `EXTERNAL_EFFECT` | `CONFIRMED` | Có bằng chứng nhà cung cấp xác nhận hiệu ứng theo hợp đồng tích hợp |
-| `EXTERNAL_EFFECT` | `UNKNOWN` | Chưa đủ bằng chứng kết luận hiệu ứng bên ngoài đã xảy ra hay chưa |
+| `DECISION` | `DENIED` | An attempt was blocked by a specific control |
+| `DECISION` | `ALLOWED` | Checks permitted the operation at decision time; does not prove commit |
+| `LOCAL_COMMIT` | `COMMITTED` | Local state change and corresponding evidence were committed |
+| `REPLAY` | `REPLAYED` | Returned a previous command result; created no additional business change |
+| `EXTERNAL_EFFECT` | `CONFIRMED` | Evidence exists that the provider confirmed the effect per integration contract |
+| `EXTERNAL_EFFECT` | `UNKNOWN` | Insufficient evidence to conclude whether the external effect occurred |
 
-HTTP timeout sau commit không biến hành động đã commit thành thất bại nghiệp vụ. Ngược lại, đã gửi lệnh ra mạng không đủ để ghi `CONFIRMED`. Catalog cần nói rõ bằng chứng nào cho phép chuyển từ chưa rõ kết quả sang đã xác nhận.
+An HTTP timeout after commit does not turn a committed action into a business failure. Conversely, merely sending a command over the network is not enough to record `CONFIRMED`. The catalog must state clearly what evidence allows transitioning from an unknown outcome to confirmed.
 
-`occurredAt` cũng cần có nghĩa cụ thể. Nếu nó là thời điểm tạo bản ghi trong transaction, không gọi đó là thời điểm commit chính xác. Có thể bổ sung thời điểm nhận vào kho audit để phân biệt trễ truyền. Trong cùng đối tượng, dùng phiên bản trạng thái và liên kết nhân quả để hỗ trợ dựng lại thứ tự; không dựa duy nhất vào đồng hồ giữa các dịch vụ.
+`occurredAt` also needs a specific meaning. If it is the timestamp when the record was created inside the transaction, do not call it the exact commit timestamp. An ingestion timestamp at the audit store can be added to distinguish transmission delay. Within the same object, use state versions and causal links to reconstruct ordering; do not rely solely on clocks across services.
 
-OWASP khuyến nghị log cung cấp đủ thông tin về thời gian, nơi phát sinh, chủ thể và sự kiện, đồng thời dùng định danh tương tác để liên kết các bản ghi. OWASP cũng lưu ý loại bỏ dữ liệu bí mật và xử lý đầu vào để tránh log injection. Xem [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#event-attributes). Schema trong ví dụ là một lựa chọn thiết kế nhằm phục vụ các câu hỏi nghiệp vụ cụ thể của bài.
+OWASP recommends that logs provide sufficient information about when, where, who, and what event occurred, while using interaction identifiers to correlate records. OWASP also notes removing secrets and handling inputs to prevent log injection. See [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#event-attributes). The schema in the example is a design choice tailored to the concrete business questions of this lesson.
 
-### Ghi ít dữ liệu nhưng đủ bằng chứng
+### Record minimal data with sufficient evidence
 
-- Định nghĩa allowlist cho `evidence` của từng `actionId`; không serialize toàn bộ request hay entity.
-- Giới hạn độ dài và mã hóa đúng định dạng đối với lý do do người dùng nhập. Chuỗi chứa xuống dòng không được trở thành một bản ghi audit giả.
-- Không ghi access token, mật khẩu, cookie phiên hoặc khóa bí mật; không dùng việc băm một bí mật làm lý do để thu thập nó tùy tiện.
-- Với lần thử truy cập đối tượng ngoài tenant, có thể ghi định danh mục tiêu được yêu cầu dưới dạng đã kiểm soát, cùng mã từ chối. Không đọc rồi sao chép dữ liệu đối tượng bị cấm chỉ để làm phong phú audit.
-- Giá trước/sau, số tiền và định danh cá nhân chỉ được ghi theo hợp đồng dữ liệu và quyền truy cập kho audit. Một danh mục hành động tốt vẫn cần chính sách bảo vệ bằng chứng.
+- Define an allowlist for `evidence` per `actionId`; do not serialize the entire request or entity.
+- Enforce length limits and proper encoding for user-entered reasons. Strings containing newlines must not become a forged audit record.
+- Do not log access tokens, passwords, session cookies, or secret keys; do not use hashing a secret as an excuse to collect it indiscriminately.
+- For attempts to access cross-tenant objects, you may record the requested target identifier in a controlled manner alongside the denial code. Do not read and copy forbidden object data just to enrich audit logs.
+- Before/after prices, monetary amounts, and personal identifiers may only be recorded according to the data contract and audit store access permissions. A good action taxonomy still requires an evidence protection policy.
 
-## 9. Gắn taxonomy với transaction, state machine và idempotency
+## 9. Tying the taxonomy to transactions, state machines, and idempotency
 
-Taxonomy không tự ngăn được lạm dụng. Giá trị của nó là làm rõ kiểm soát nào phải chạy và bằng chứng nào phải tồn tại khi một hành động đi qua ranh giới nghiệp vụ.
+A taxonomy does not prevent abuse by itself. Its value lies in clarifying which controls must run and what evidence must exist when an action crosses a business boundary.
 
-### 9.1. Đặt điểm ghi tại nơi hiểu quyết định nghiệp vụ
+### 9.1. Place recording points where business decisions are understood
 
-Nếu chỉ ghi ở HTTP filter, hệ thống thường biết route và mã phản hồi nhưng không biết phiên bản hồ sơ, số tiền được duyệt hay bất biến đã chặn thao tác. Nếu chỉ ghi ở giao diện, một API hoặc worker khác có thể bỏ qua hoàn toàn điểm ghi.
+If you only log in an HTTP filter, the system typically knows the route and response code, but not the record version, approved amount, or invariant that blocked the operation. If you only log in the UI, another API or worker can bypass the recording point entirely.
 
-Nên phát sinh bằng chứng trong luồng xử lý nghiệp vụ có đủ ngữ cảnh đáng tin. Các đường vào HTTP, hàng đợi, tác vụ định kỳ và công cụ quản trị cần tuân theo cùng hợp đồng hành động, dù cơ chế tiếp nhận khác nhau. Không cho phép một endpoint cập nhật trạng thái tổng quát đi vòng qua command phê duyệt và điểm ghi tương ứng.
+Evidence should be emitted within the business processing flow where sufficient trusted context is available. HTTP entry points, queues, scheduled jobs, and administrative tools must adhere to the same action contract, even though their intake mechanisms differ. Do not allow a generic status-update endpoint to bypass the approval command and its corresponding recording point.
 
-### 9.2. Lưu bằng chứng thành công cùng thay đổi cục bộ
+### 9.2. Store success evidence together with local changes
 
-Với hành động yêu cầu bằng chứng bền vững, một phương án là ghi trạng thái mới và bản ghi audit trong cùng transaction cơ sở dữ liệu. Nếu cần gửi tiếp sang kho audit tập trung, có thể thêm outbox trong cùng transaction:
+For actions requiring durable evidence, one approach is writing the new state and the audit record in the same database transaction. If forwarding to a centralized audit store is needed, an outbox entry can be added in the same transaction:
 
 ```text
-Trong một transaction:
-  kiểm tra quyền trên đúng đối tượng và tenant
-  kiểm tra trạng thái, phiên bản và bất biến
-  cập nhật trạng thái với cơ chế chống ghi đè đồng thời
-  ghi bằng chứng audit bền vững
-  ghi kết quả command phục vụ idempotency
-  ghi outbox tham chiếu cùng eventId nếu cần chuyển tiếp
+Within one transaction:
+  verify authorization on the exact target object and tenant
+  verify state, version, and invariants
+  update state with concurrency overwrite protection
+  write durable audit evidence
+  write command result for idempotency
+  write outbox referencing the same eventId if forwarding is needed
 COMMIT
 
-Sau commit:
-  relay chuyển sự kiện từ outbox sang kho audit
-  consumer nhận lại cùng eventId thì xử lý trùng theo hợp đồng
+After commit:
+  relay forwards the event from outbox to the audit store
+  consumer receiving the same eventId deduplicates per contract
 ```
 
-Không ghi thông điệp `COMMITTED` vào một hệ thống log độc lập rồi mới thử commit cơ sở dữ liệu: transaction vẫn có thể rollback. Cũng không chỉ gọi logger sau commit rồi mặc định đã có bằng chứng bền vững: tiến trình có thể dừng giữa hai bước.
+Do not write a `COMMITTED` message to an independent logging system before attempting the database commit: the transaction can still roll back. Likewise, do not merely call a logger after commit and assume durable evidence exists: the process can crash between the two steps.
 
-Outbox giúp thu hẹp khoảng trống giữa commit cục bộ và việc chuyển tiếp; nó không tạo transaction nguyên tử với cổng thanh toán. Relay có thể gửi lại cùng sự kiện, nên consumer phải phân biệt bản giao lại với một hành động mới. Kho audit còn cần phân quyền, lưu giữ và bảo vệ tính toàn vẹn; có một bảng audit chưa đồng nghĩa bằng chứng không thể bị sửa.
+An outbox narrows the gap between local commit and forwarding; it does not create an atomic transaction with a payment gateway. The relay may redeliver the same event, so consumers must distinguish redelivery from a new action. The audit store still requires access control, retention, and integrity protection; having an audit table does not by itself mean evidence cannot be altered.
 
-Nếu việc ghi bằng chứng bắt buộc trong transaction thất bại, hành động đó phải rollback theo chính sách đã chọn. Nếu chỉ đích tập trung tạm thời mất kết nối nhưng bản ghi cục bộ và outbox vẫn bền vững, hệ thống có thể tiếp tục theo chính sách và giám sát backlog. Khi bộ đệm bền vững đầy hoặc quá hạn cho phép, cần hành vi suy giảm được định nghĩa trước cho từng nhóm hành động.
+If writing mandatory evidence within the transaction fails, the action must roll back according to the chosen policy. If only the centralized destination temporarily loses connectivity while the local record and outbox remain durable, the system may continue per policy and monitor the backlog. When the durable buffer fills up or exceeds its allowed threshold, predefined degradation behavior is needed per action group.
 
-### 9.3. Giữ bằng chứng từ chối ngoài transaction đã rollback
+### 9.3. Preserve denial evidence outside the rolled-back transaction
 
-Một lần cố tự phê duyệt vẫn đáng ghi dù không có trạng thái nào thay đổi. Nếu audit từ chối nằm trong chính transaction bị rollback vì ngoại lệ, bằng chứng có thể mất theo transaction.
+An attempt at self-approval is still worth recording even though no state changed. If the denial audit sits inside the very transaction that rolls back on exception, the evidence can be lost with the transaction.
 
-Cần một đường ghi phù hợp cho quyết định từ chối, chẳng hạn kênh security audit bền vững riêng hoặc bước ghi sau khi transaction nghiệp vụ đã kết thúc. Không để transaction audit độc lập chờ các khóa mà transaction lỗi đang giữ. Catalog phải quy định dữ liệu tối thiểu, xử lý khi kênh này lỗi và cơ chế phát hiện thiếu bằng chứng.
+An appropriate write path is needed for denial decisions, such as a separate durable security audit channel or a write step after the business transaction has finished. Do not let an independent audit transaction wait on locks held by the failing transaction. The catalog must specify minimal data, error handling when this channel fails, and mechanisms to detect missing evidence.
 
-Dù ghi audit thất bại, quyết định từ chối vẫn phải giữ nguyên. Không chuyển một hành động trái quyền thành được phép để tránh lỗi logging. Đồng thời, giới hạn kích thước bản ghi, bảo vệ dung lượng và cảnh báo lưu lượng bất thường để kẻ tấn công không dùng hàng loạt yêu cầu bị từ chối làm cạn kho audit.
+Even if audit recording fails, the denial decision must stand. Never turn an unauthorized action into an allowed one to avoid a logging failure. At the same time, limit record sizes, protect storage capacity, and alert on anomalous traffic so attackers cannot exhaust the audit store with floods of denied requests.
 
-### 9.4. Phân biệt định danh để hiểu yêu cầu trùng
+### 9.4. Distinguish identifiers to understand duplicate requests
 
-| Định danh | Phạm vi trong ví dụ |
+| Identifier | Scope in the example |
 |---|---|
-| `eventId` | Một sự kiện logic; relay gửi lại vẫn giữ nguyên ID này |
-| `commandId` | Một lệnh nghiệp vụ đã được nhận diện bền vững; nhiều lần retry có thể dùng cùng lệnh |
-| `attemptId` | Một lần gọi hoặc một lần xử lý cụ thể; retry có ID mới |
-| `correlationId` | Luồng lớn hơn, có thể gồm tạo yêu cầu, phê duyệt và thực thi |
+| `eventId` | A logical event; relay redeliveries keep this same ID |
+| `commandId` | A durably identified business command; multiple retries may share the same command |
+| `attemptId` | A specific invocation or processing attempt; retries receive a new ID |
+| `correlationId` | A broader flow, potentially spanning request creation, approval, and execution |
 
-Khóa idempotency từ client phải được ràng buộc vào phạm vi phù hợp, ví dụ tenant, chủ thể, loại thao tác và dấu vân tay nội dung nghiệp vụ đã chuẩn hóa. Cùng khóa nhưng khác nội dung phải được xử lý là xung đột theo hợp đồng. Không ghi nguyên khóa nếu nó có thể chứa dữ liệu nhạy cảm; `commandId` nội bộ thường đủ cho liên kết audit.
+Client idempotency keys must be bound to an appropriate scope, such as tenant, subject, operation type, and a canonical fingerprint of the business payload. The same key with different content must be handled as a conflict per contract. Do not log the raw key if it may contain sensitive data; the internal `commandId` is usually sufficient for audit correlation.
 
-Trước khi trả lại kết quả cũ, vẫn phải xác thực và kiểm tra quyền truy cập hiện tại đối với kết quả đó. Biết một khóa không được trở thành cách đọc hồ sơ của người khác. Ngoài idempotency key, bất biến như không hoàn vượt số tiền đã thu vẫn phải được thực thi: người gọi có thể gửi nhiều khóa khác nhau.
+Before returning a cached result, current authentication and authorization for that result must still be verified. Knowing a key must not become a way to read someone else's record. Beyond idempotency keys, invariants such as never refunding more than the captured amount must still be enforced: a caller can send multiple different keys.
 
-Ví dụ, lần thử A phê duyệt thành công, nhưng response bị mất. Lần thử B gửi lại cùng lệnh hợp lệ nhận kết quả đã lưu. Audit có một sự kiện `LOCAL_COMMIT/COMMITTED` và có thể có thêm sự kiện `REPLAY/REPLAYED` theo catalog, chứ không có hai lần phê duyệt mới. Số lần gọi có thể là hai, số chuyển trạng thái đã commit vẫn là một.
+For example, attempt A succeeds in approving, but the response is lost. Attempt B resends the same valid command and receives the stored result. Audit has one `LOCAL_COMMIT/COMMITTED` event and may also have a `REPLAY/REPLAYED` event per catalog, rather than two new approvals. The call count may be two, while the committed state transition count remains one.
 
-## 10. Ví dụ xử lý phê duyệt theo catalog
+## 10. Example of approval handling based on the catalog
 
-Đoạn dưới là **mã giả theo cú pháp Java**, nhằm minh họa vị trí kiểm soát và tạo bằng chứng. Các API như `transaction.run` hoặc `commands.claimOrReplay` là tên minh họa, không phải thư viện có thể sao chép để chạy ngay.
+The snippet below is **pseudocode in Java syntax**, intended to illustrate control placement and evidence creation. APIs such as `transaction.run` or `commands.claimOrReplay` are illustrative names, not a copy-paste library ready to run.
 
 ```java
 ApprovalResult approve(ApproveRefund cmd, TrustedContext ctx) {
@@ -337,11 +337,11 @@ ApprovalResult approve(ApproveRefund cmd, TrustedContext ctx) {
         return transaction.run(() -> {
             Refund refund = refunds.lockInTenant(ctx.tenantId(), cmd.refundId());
 
-            // Chạy cả khi có khả năng trả kết quả cũ.
+            // Run even when a cached result might be returned.
             authorization.requireCanApprove(ctx.actor(), refund);
 
-            // Phải có lưu trữ, unique constraint và xử lý cạnh tranh thực sự.
-            // Hàm minh họa ràng buộc khóa với scope + fingerprint của lệnh.
+            // Must have real persistence, unique constraints, and concurrency handling.
+            // Illustrates binding the key to scope + command fingerprint.
             CommandSlot slot = commands.claimOrReplay(
                 ctx.tenantId(), ctx.actor().id(),
                 "PAYMENT.REFUND.APPROVE", cmd.idempotencyKey(),
@@ -368,16 +368,16 @@ ApprovalResult approve(ApproveRefund cmd, TrustedContext ctx) {
             AuditEvent event = catalog.committedApproval(
                 evidence, refund.version(), ctx.attemptId()
             );
-            auditRecords.insert(event);       // cùng transaction
-            auditOutbox.insert(event);        // cùng eventId; relay có thể retry
+            auditRecords.insert(event);       // same transaction
+            auditOutbox.insert(event);        // same eventId; relay may retry
 
             ApprovalResult result = ApprovalResult.from(refund);
-            commands.complete(slot, result);  // cùng transaction
+            commands.complete(slot, result);  // same transaction
             return result;
         });
     } catch (BusinessRejection rejected) {
-        // transaction.run đã kết thúc rollback trước khi tới đây.
-        // Không bắt mọi lỗi rồi gán thành "bị từ chối nghiệp vụ".
+        // transaction.run has already rolled back before reaching here.
+        // Do not catch all errors and label them as "business rejections".
         denialAudit.recordWithDefinedFailurePolicy(
             catalog.deniedApproval(ctx, cmd.refundId(), rejected.reasonCode())
         );
@@ -386,82 +386,82 @@ ApprovalResult approve(ApproveRefund cmd, TrustedContext ctx) {
 }
 ```
 
-Ví dụ giả định lớp nghiệp vụ phân loại rõ `BusinessRejection`, lỗi tranh chấp và lỗi hạ tầng. Nếu commit ném lỗi kết nối khiến kết quả chưa xác định, không được tự ghi rằng chắc chắn không có thay đổi. Cần tra cứu kết quả command hoặc đối soát trước khi kết luận.
+The example assumes the business layer cleanly separates `BusinessRejection`, contention errors, and infrastructure failures. If commit throws a connection error leaving the outcome uncertain, do not automatically record that no change occurred. Query the command result or reconcile before concluding.
 
-`lockInTenant` chỉ là một cách minh họa việc tải đúng đối tượng và tuần tự hóa cập nhật. Thiết kế thực tế có thể dùng khóa hoặc cập nhật có điều kiện theo phiên bản, nhưng phải xử lý được cạnh tranh. Trong ví dụ, thay đổi chính sách và bằng chứng của quyết định cũng cần có semantics phiên bản rõ ràng; tên hàm `currentFor` tự nó không giải quyết các cuộc đua khi công bố chính sách.
+`lockInTenant` is simply one way to illustrate loading the right object and serializing updates. Actual designs may use locks or version-conditioned updates, but must handle concurrency. In the example, policy changes and decision evidence also require clear versioning semantics; the function name `currentFor` alone does not solve race conditions during policy publication.
 
-Các điểm taxonomy giúp thể hiện rõ trong luồng này:
+Taxonomy aspects highlighted in this flow:
 
-1. Mã hành động được chọn ở máy chủ và thuộc catalog, không lấy từ request.
-2. Quyền theo đối tượng và tenant được kiểm tra trước khi đọc kết quả idempotency trả cho người gọi.
-3. Bằng chứng dùng số tiền và trạng thái từ hồ sơ đáng tin, cùng chính sách đã áp dụng.
-4. Tự phê duyệt hoặc phiên bản cũ tạo kết quả từ chối cụ thể; không gộp vào `UPDATE_FAILED`.
-5. Sự kiện phê duyệt thành công chỉ tồn tại cùng commit của thay đổi và kết quả command.
-6. Không có lời gọi hoàn tiền bên ngoài trong hành động phê duyệt; đó là hành động `PAYMENT.REFUND.EXECUTE` với hợp đồng riêng.
+1. The action code is chosen on the server from the catalog, not taken from the request.
+2. Object-level and tenant-level authorization is checked before reading an idempotency result to return to the caller.
+3. Evidence uses the amount and state from the authoritative record, together with the applied policy.
+4. Self-approval or stale versions produce specific denial outcomes; they are not lumped into `UPDATE_FAILED`.
+5. The successful approval event exists only alongside the commit of the state change and command result.
+6. There is no external refund call inside the approval action; that belongs to `PAYMENT.REFUND.EXECUTE` with its own contract.
 
-Nếu cần audit cho replay, phải thêm sự kiện thuộc giai đoạn `REPLAY` ở một đường ghi được định nghĩa rõ. Không tạo lại sự kiện `COMMITTED` chỉ vì hàm đang trả về một kết quả thành công đã lưu.
+If replay auditing is needed, an event in the `REPLAY` phase must be added via a well-defined recording path. Do not emit another `COMMITTED` event simply because the function is returning a previously stored success result.
 
-## 11. Từ taxonomy đến tiêu chí kiểm thử
+## 11. From taxonomy to test criteria
 
-Mỗi hành động trong catalog nên có bộ tiêu chí về **quyết định, hiệu ứng và bằng chứng**. Chỉ kiểm tra API trả `403` hoặc `200` không đủ để chứng minh taxonomy đã được triển khai đúng.
+Each action in the catalog should have criteria for **decision, effect, and evidence**. Checking only that the API returns `403` or `200` is insufficient to prove the taxonomy is properly implemented.
 
-| Tình huống | Quyết định và hiệu ứng mong đợi | Bằng chứng cần kiểm tra |
+| Scenario | Expected decision and effect | Evidence to verify |
 |---|---|---|
-| Duyệt yêu cầu hợp lệ | Chuyển đúng phiên bản sang `APPROVED` | Đúng action, chủ thể, số tiền, phiên bản và `LOCAL_COMMIT/COMMITTED` |
-| Người yêu cầu tự phê duyệt | Từ chối, không chuyển trạng thái | Mã lý do phân tách nhiệm vụ; không có commit event |
-| Người có vai trò nhưng sai tenant hoặc ngoài phạm vi đối tượng | Từ chối trước thay đổi | Audit không sao chép dữ liệu bị cấm của tenant khác |
-| Gọi thực thi khi chưa được duyệt | Không tạo lệnh hoàn tiền hợp lệ | Action thực thi và mã lý do sai trạng thái, không giả thành lỗi phê duyệt |
-| Sửa số tiền sau lúc đã được thẩm định | Không dùng phê duyệt cũ cho nội dung mới | Liên kết phiên bản và quyết định kiểm soát tương ứng |
-| Hai người duyệt đồng thời cùng phiên bản | Chỉ một chuyển trạng thái thắng | Một commit event; kết quả lần còn lại được phân loại đúng |
-| Retry sau khi response mất | Trả kết quả command cũ nếu còn quyền | Không thêm commit event; replay event nếu catalog yêu cầu |
-| Cùng idempotency key nhưng đổi số tiền hoặc đối tượng | Từ chối xung đột nội dung | Mã lý do xung đột, không tiết lộ kết quả thuộc scope khác |
-| Lỗi ghi bản audit bắt buộc trong transaction | Rollback thay đổi cục bộ | Không báo thành công; có tín hiệu lỗi hạ tầng phù hợp |
-| Relay gửi lại cùng outbox event | Không tính thành hành động nghiệp vụ mới | Kho nhận nhận diện cùng `eventId` |
-| Nhà cung cấp timeout khi thực thi | Giữ kết quả chưa xác định để đối soát | Không ghi xác nhận hoàn tiền khi chưa đủ bằng chứng |
-| Lý do chứa token hoặc chuỗi tạo dòng giả | Không rò bí mật hoặc chèn bản ghi | Dữ liệu được lọc, giới hạn và mã hóa đúng schema |
-| Thao tác từ job hoặc công cụ quản trị | Vẫn áp dụng hợp đồng tương ứng | Có danh tính thực thi và nguồn khởi tạo đúng ngữ cảnh |
+| Valid approval request | Transitions exact version to `APPROVED` | Correct action, subject, amount, version, and `LOCAL_COMMIT/COMMITTED` |
+| Requester attempts self-approval | Denied, no state transition | Separation-of-duties reason code; no commit event |
+| User has role but wrong tenant or out-of-scope object | Denied before change | Audit does not copy forbidden cross-tenant data |
+| Execution called before approval | No valid refund command created | Execution action and invalid-state reason code, not disguised as approval failure |
+| Amount modified after review | Old approval not reused for new content | Version linkage and corresponding control decision |
+| Two concurrent approvers on same version | Only one transition wins | One commit event; the other attempt's outcome properly classified |
+| Retry after lost response | Returns old command result if still authorized | No extra commit event; replay event if required by catalog |
+| Same idempotency key with changed amount or target | Content conflict rejected | Conflict reason code, without leaking results from another scope |
+| Mandatory audit write fails in transaction | Local change rolls back | No success reported; appropriate infrastructure error signal |
+| Relay redelivers same outbox event | Not counted as a new business action | Receiving store recognizes same `eventId` |
+| Provider times out during execution | Keep outcome unknown for reconciliation | No refund confirmation recorded without sufficient evidence |
+| Reason contains token or newline spoofing string | No secret leak or forged record injection | Data filtered, bounded, and encoded per schema |
+| Operation from job or admin tool | Corresponding contract still applies | Execution identity and initiation source match context |
 
-Đây là các tiêu chí thiết kế cho bài học. Khi triển khai trong hệ thống, nên kiểm tra trên biên transaction và kho dữ liệu thật phù hợp với phạm vi kiểm thử; một mock logger chỉ chứng minh hàm đã được gọi, chưa chứng minh audit và thay đổi commit cùng nhau.
+These are design criteria for the lesson. When implementing in a real system, test against real transaction boundaries and data stores appropriate to the test scope; a mock logger only proves a method was called, not that the audit record and state change committed together.
 
-Một truy vấn điều tra cũng có thể là tiêu chí chấp nhận: với `refund-42`, người vận hành có dựng lại được ai yêu cầu, ai phê duyệt phiên bản nào, command nào thực thi và bằng chứng nào xác nhận hiệu ứng bên ngoài hay không? Nếu cần đoán từ một chuỗi thông điệp tự do, catalog hoặc schema vẫn thiếu thông tin.
+An investigative query can also serve as an acceptance criterion: for `refund-42`, can an operator reconstruct who requested it, who approved which version, which command executed it, and what evidence confirmed the external effect? If one must guess from a free-form message string, the catalog or schema is still missing information.
 
-## 12. Quản lý thay đổi của taxonomy
+## 12. Managing taxonomy changes
 
-Taxonomy cần được quản lý như hợp đồng giữa ứng dụng, kho audit, đội phát hiện sự cố và người điều tra. Mỗi mục nên có người chịu trách nhiệm nghiệp vụ, người chịu trách nhiệm triển khai, phạm vi dữ liệu và các bên tiêu thụ đã biết.
+The taxonomy must be managed as a contract between the application, audit store, incident detection team, and investigators. Each entry should have a business owner, an implementation owner, a data scope, and known consumers.
 
-Phân biệt hai loại phiên bản:
+Distinguish two types of versioning:
 
-- **Phiên bản schema** thay đổi khi cấu trúc hoặc cách biểu diễn bản ghi thay đổi. Thêm trường tùy chọn có thể tương thích với consumer hiện có; đổi kiểu trường có thể không tương thích.
-- **Phiên bản ngữ nghĩa hành động** thay đổi khi nghĩa nghiệp vụ thay đổi. Nếu `APPROVE` trước đây chỉ phê duyệt nhưng nay còn thực thi hoàn tiền, không được âm thầm giữ nguyên nghĩa cũ. Cần tách mã hoặc chuyển đổi hợp đồng có công bố rõ.
+- **Schema version** changes when the structure or representation of the record changes. Adding an optional field may remain compatible with existing consumers; changing a field type may be incompatible.
+- **Action semantic version** changes when the business meaning changes. If `APPROVE` previously only approved but now also executes the refund, you must not silently keep the old meaning. Split the code or perform a clearly announced contract migration.
 
-Khi thêm đường thao tác mới, có thể đi theo các bước:
+When adding a new operation path, follow these steps:
 
-1. Xác định tài sản, bất biến và hiệu ứng của command; kiểm tra mã hiện có có cùng nghĩa hay không.
-2. Chọn mã, mức trọng yếu nền và các điều kiện nâng mức từ ngữ cảnh đáng tin.
-3. Khai báo quyền, trạng thái, kết quả, trường bằng chứng, dữ liệu cấm và hành vi khi không ghi được.
-4. Xác định điểm commit, đường audit từ chối, idempotency và cách liên kết các hiệu ứng bên ngoài nếu có.
-5. Cập nhật producer, consumer, quy tắc truy vấn và tiêu chí kiểm thử trước khi đưa đường mới vào sử dụng.
+1. Identify assets, invariants, and command effects; check whether an existing code shares the same meaning.
+2. Choose the code, baseline criticality, and elevation conditions from trusted context.
+3. Declare permissions, states, outcomes, evidence fields, prohibited data, and failure behavior.
+4. Define the commit point, denial audit path, idempotency, and how external effects are linked if applicable.
+5. Update producers, consumers, query rules, and test criteria before putting the new path into use.
 
-Không viết lại lịch sử chỉ để các bản ghi cũ mang tên mới. Nếu cần chuẩn hóa cho truy vấn, giữ bản gốc và thêm ánh xạ có phiên bản để người điều tra biết bản ghi ban đầu có nghĩa gì.
+Do not rewrite history just so old records carry new names. If normalization is needed for queries, preserve the original record and add a versioned mapping so investigators know what the original record meant.
 
-Mã hành động chưa được đăng ký, trường bắt buộc thiếu hoặc cặp giai đoạn/kết quả không hợp lệ phải được phát hiện. Với thay đổi bắt buộc có audit, đường xử lý cần kiểm tra hợp đồng trước hiệu ứng hoặc rollback nếu không lưu được bằng chứng hợp lệ; không âm thầm biến hành động đó thành `OTHER` rồi bỏ các điều kiện kiểm soát.
+Unregistered action codes, missing required fields, or invalid phase/outcome pairs must be detected. For changes where auditing is mandatory, the processing path must validate the contract before the effect or roll back if valid evidence cannot be stored; never silently turn the action into `OTHER` and bypass controls.
 
-Các tín hiệu vận hành có ích gồm số mã chưa biết, bản ghi bị từ chối bởi schema, độ trễ outbox, thiếu liên kết command, thiếu bằng chứng của thay đổi đã commit và số lần replay. Phải giám sát cả sức khỏe đường audit. Không mặc định im lặng đồng nghĩa không có hành động trọng yếu.
+Useful operational signals include unknown code counts, schema-rejected records, outbox lag, missing command links, missing evidence for committed changes, and replay counts. Monitor the health of the audit pipeline itself. Never assume silence means no critical actions occurred.
 
-Đối soát nên dựa trên phạm vi có thể xác minh, ví dụ mọi bản ghi phê duyệt đã commit trong sổ nghiệp vụ đều có bằng chứng theo command và phiên bản tương ứng. So sánh hai tổng số log bằng nhau không chứng minh từng đối tượng đều đủ bằng chứng.
+Reconciliation should rely on verifiable scopes, such as ensuring every committed approval record in the business ledger has matching evidence by command and version. Comparing two equal total log counts does not prove every individual object has complete evidence.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common design mistakes
 
-| Lỗi | Hệ quả | Cách sửa theo taxonomy |
+| Mistake | Consequence | Fix according to taxonomy |
 |---|---|---|
-| Dùng tên endpoint làm toàn bộ phân loại | Đổi route làm đứt truy vấn; nhiều hiệu ứng bị gộp | Dùng mã theo hành động nghiệp vụ ổn định |
-| Chỉ ghi thao tác của admin | Bỏ sót hành động trọng yếu của khách hàng và worker | Chọn theo tài sản, quyền lợi và bất biến |
-| Dùng `SUCCESS` cho mọi giai đoạn | Nhầm nhận yêu cầu với commit hoặc hiệu ứng bên ngoài | Khai báo riêng giai đoạn và kết quả có nghĩa rõ |
-| Cho client chọn mức trọng yếu hoặc tắt audit | Người gọi có thể che dấu hành động rủi ro | Phân loại từ phía máy chủ với ngữ cảnh đã kiểm tra |
-| Đếm mọi event như một lần thực hiện | Retry và giao lại outbox làm tăng giả số quyền lợi | Quy định đơn vị đếm, command và event phù hợp |
-| Ghi audit trước commit vào logger độc lập | Có bằng chứng thành công cho thay đổi đã rollback | Gắn bằng chứng thành công với commit bền vững |
-| Chỉ ghi sau commit vào logger thông thường | Dừng tiến trình có thể tạo khoảng trống bằng chứng | Dùng bản ghi cùng transaction và đường chuyển tiếp có phục hồi |
-| Lưu toàn bộ request để tiện điều tra | Rò bí mật, dữ liệu thừa và nguy cơ log injection | Allowlist bằng chứng, giới hạn dữ liệu và quyền đọc |
-| Coi sự hiện diện của audit là kiểm soát quyền | Có log của một hành động trái phép nhưng thiệt hại đã xảy ra | Thực thi quyền, trạng thái và bất biến trước hiệu ứng |
+| Using endpoint names as the entire classification | Route changes break queries; multiple effects get lumped together | Use stable business-action codes |
+| Logging only admin operations | Misses critical actions by customers and workers | Select actions based on assets, entitlements, and invariants |
+| Using `SUCCESS` for every stage | Confuses request intake with commit or external effect | Explicitly declare phases and meaningful outcomes |
+| Letting clients choose criticality or disable audit | Callers can hide risky actions | Classify server-side using verified context |
+| Counting every event as one execution | Retries and outbox redeliveries inflate entitlement counts | Define proper counting units, commands, and events |
+| Writing audit before commit to an independent logger | Produces success evidence for rolled-back changes | Bind success evidence to durable commit |
+| Writing only after commit to a standard logger | Process crash can leave evidence gaps | Use same-transaction records and recoverable forwarding |
+| Storing entire requests for investigative convenience | Leaks secrets, excess data, and risks log injection | Evidence allowlists, data limits, and read access controls |
+| Treating audit presence as an access control | Logs exist for an unauthorized action, yet the damage is already done | Enforce permissions, states, and invariants before effects |
 
-Một mục taxonomy có thể coi là đủ rõ để bắt đầu triển khai khi người đọc trả lời được: hành động thay đổi điều gì; ai được làm trên đối tượng nào; điều kiện trạng thái và phiên bản là gì; cần ghi bằng chứng ở giai đoạn nào; retry được hiểu thế nào; và điều tra có phân biệt được ý định, quyết định, commit cùng hiệu ứng bên ngoài hay không.
+A taxonomy entry can be considered clear enough to begin implementation when readers can answer: what the action changes; who is allowed to perform it on which target; what the state and version preconditions are; at which phase evidence must be recorded; how retries are interpreted; and whether an investigation can distinguish intent, decision, commit, and external effect.

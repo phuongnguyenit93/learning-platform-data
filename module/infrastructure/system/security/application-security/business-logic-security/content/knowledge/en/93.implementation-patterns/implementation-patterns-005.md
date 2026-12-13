@@ -1,122 +1,122 @@
-# Domain service pattern
+# Domain Service Pattern
 
-## 1. Domain service giải quyết vấn đề gì?
+## 1. What Problem Does a Domain Service Solve?
 
-Domain service biểu diễn một thao tác hoặc quyết định nghiệp vụ không thuộc về một entity hay value object riêng lẻ một cách tự nhiên. Nó dùng ngôn ngữ của miền và phối hợp các khái niệm miền để thực hiện một quy tắc có ý nghĩa đối với người làm nghiệp vụ. Định nghĩa này xuất phát từ cách mô tả service trong DDD; không phải mọi lớp có hậu tố `Service` đều là domain service. [DDD Reference của Eric Evans](https://www.domainlanguage.com/wp-content/uploads/2016/05/DDD_Reference_2015-03.pdf).
+A domain service expresses a business operation or decision that does not naturally belong to a single entity or value object. It speaks the language of the domain and coordinates domain concepts to enforce a rule meaningful to domain stakeholders. This definition comes from how services are described in DDD; not every class ending in `Service` is a domain service. [Eric Evans's DDD Reference](https://www.domainlanguage.com/wp-content/uploads/2016/05/DDD_Reference_2015-03.pdf).
 
-Trong module bảo mật logic nghiệp vụ, pattern này hữu ích khi quyền thực hiện hành động phụ thuộc đồng thời vào đối tượng, người thực hiện, hạn mức, trạng thái và chính sách hiện hành. Ví dụ, việc phê duyệt một đơn mua hàng cần kết hợp đơn với thẩm quyền phê duyệt của người gọi; một kiểm tra role ở controller không diễn đạt hết quyết định đó.
+In the business logic security module, this pattern is useful when permission to perform an action depends simultaneously on the target object, the actor, limits, state, and active policies. For example, approving a purchase order requires combining the order with the caller's approval authority; a role check in a controller does not capture that full decision.
 
-Domain service thường không lưu trạng thái hội thoại hay trạng thái riêng của từng request trong các field. Nó có thể giữ dependency bất biến, nhận dữ kiện làm tham số và thay đổi aggregate thông qua hành vi hợp lệ. “Stateless” ở đây không có nghĩa là nghiệp vụ không làm thay đổi dữ liệu.
+A domain service typically does not hold conversational or per-request state in its fields. It may hold immutable dependencies, receive facts as parameters, and mutate aggregates through valid behavior. “Stateless” here does not mean the business operation makes no data changes.
 
-Các khái niệm cần phân biệt:
+Concepts to distinguish:
 
-- **Domain service** là một thành phần trong mô hình nghiệp vụ.
-- **Application service** điều phối một use case: xác lập người gọi, tải dữ liệu, mở transaction, gọi mô hình miền và lưu kết quả.
-- **Infrastructure service** cung cấp khả năng kỹ thuật như truy cập database, gửi email hoặc gọi hệ thống ngoài.
-- **Microservice** là một đơn vị triển khai/giao tiếp. Một domain service có thể chỉ là một đối tượng Java trong một ứng dụng duy nhất.
-- `@Service` của Spring đánh dấu một bean; annotation đó không tự xác định trách nhiệm của lớp là domain hay application.
+- **Domain service** is a component within the domain model.
+- **Application service** orchestrates a use case: establishes the caller, loads data, opens a transaction, invokes the domain model, and persists results.
+- **Infrastructure service** provides technical capabilities such as database access, sending emails, or calling external systems.
+- **Microservice** is a deployment/communication unit. A domain service can simply be a Java object inside a single application.
+- Spring's `@Service` marks a bean; that annotation does not determine whether a class's responsibility is domain or application logic.
 
-Mục tiêu học bài này là biết đặt quy tắc đúng nơi, tạo một đường thực hiện nghiệp vụ khó bị bỏ qua và nhận diện những bảo đảm mà pattern này cần transaction, idempotency hoặc database hỗ trợ thêm.
+The goal of this lesson is knowing how to place rules in the right layer, create a business execution path that is hard to bypass, and recognize where this pattern needs transactions, idempotency, or database support.
 
-## 2. Phân chia trách nhiệm với entity và application service
+## 2. Dividing Responsibilities With Entities and Application Services
 
-Không nên lấy toàn bộ hành vi ra khỏi entity rồi đặt vào một lớp service lớn. Aggregate vẫn cần bảo vệ những invariant mà nó có đủ dữ liệu để quyết định. Mô hình miền nên giữ các quy tắc cốt lõi độc lập với tầng trình bày và điều phối ứng dụng. [Tài liệu thiết kế các tầng DDD của Microsoft](https://learn.microsoft.com/en-us/dotnet/architecture/microservices/microservice-ddd-cqrs-patterns/ddd-oriented-microservice).
+You should not strip all behavior out of entities and dump it into a giant service class. Aggregates must still protect invariants for which they hold sufficient data. The domain model should keep core rules independent of presentation and application orchestration layers. [Microsoft's DDD Layered Design Guide](https://learn.microsoft.com/en-us/dotnet/architecture/microservices/microservice-ddd-cqrs-patterns/ddd-oriented-microservice).
 
-| Thành phần | Câu hỏi chính | Ví dụ trong phê duyệt đơn |
+| Component | Primary Question | Example in Order Approval |
 |---|---|---|
-| Value object | Giá trị này hợp lệ và được so sánh như thế nào? | Số tiền không âm, có loại tiền, so sánh đúng loại tiền |
-| Entity/aggregate | Đối tượng này có thể thay đổi như thế nào? | Chỉ đơn `SUBMITTED` được duyệt; người tạo không tự duyệt |
-| Domain service | Kết hợp nhiều khái niệm miền để quyết định ra sao? | Thẩm quyền của người gọi có áp dụng cho tenant và số tiền của đơn không? |
-| Application service | Thực hiện use case trong hệ thống bằng các bước nào? | Lấy người gọi đáng tin cậy, tải đơn, gọi domain service, lưu đơn và outbox |
-| Adapter hạ tầng | Thực thi cổng kỹ thuật như thế nào? | Khóa hàng, ánh xạ dữ liệu, ghi outbox trong database |
-| Controller/consumer | Biến giao thức thành lệnh ứng dụng như thế nào? | Chuyển path parameter thành `ApproveOrderCommand` |
+| Value object | How is this value valid and compared? | Non-negative amount, carries currency, compares only matching currencies |
+| Entity/aggregate | How can this object change? | Only `SUBMITTED` orders may be approved; creator cannot self-approve |
+| Domain service | How are multiple domain concepts combined to decide? | Does the caller's authority apply to this order's tenant and amount? |
+| Application service | What steps execute the use case in the system? | Resolve trustworthy caller, load order, call domain service, save order and outbox |
+| Infrastructure adapter | How are technical ports implemented? | Lock rows, map data, write outbox rows in the database |
+| Controller/consumer | How is a protocol turned into an application command? | Convert path parameter into `ApproveOrderCommand` |
 
-Ranh giới này là một lựa chọn thiết kế cần được giải thích bằng dữ liệu và ngôn ngữ nghiệp vụ. Một quy tắc có thể chuyển về aggregate khi mô hình thay đổi và aggregate đã có đủ thông tin. Không cần tạo domain service chỉ để bọc một lời gọi `order.submit()`.
+This boundary is a design choice that should be justified by data and business language. A rule may move back into an aggregate as the model evolves and the aggregate holds enough information. There is no need to create a domain service merely to wrap `order.submit()`.
 
-Ví dụ này đặt quy tắc trạng thái, thời hạn của đơn và không tự duyệt trong `PurchaseOrder`. Domain service kiểm tra thẩm quyền phê duyệt: còn hiệu lực, đúng tenant, có quyền tương ứng và đủ hạn mức. Application service không tự tính lại những quy tắc đó bằng các nhánh `if` riêng.
+This example places order state rules, order deadline, and no-self-approval inside `PurchaseOrder`. The domain service checks approval authority: active status, matching tenant, required capability, and sufficient limit. The application service does not recalculate those rules with separate `if` branches.
 
-## 3. Vấn đề bảo mật khi quy tắc nằm rải rác
+## 3. Security Problems When Rules Are Scattered
 
-Một cách triển khai dễ bị lạm dụng:
+An implementation vulnerable to abuse:
 
 ```java
-// Ví dụ có vấn đề, không phải mã nên áp dụng.
+// Problematic example, not code to adopt.
 if (currentUser.hasRole("MANAGER")) {
     order.setStatus(APPROVED);
     repository.save(order);
 }
 ```
 
-Đoạn này không trả lời các câu hỏi:
+This snippet fails to answer:
 
-- Manager có quyền với tenant chứa đơn không?
-- Manager có phải người tạo đơn không?
-- Đơn đã gửi duyệt hay vẫn là bản nháp?
-- Số tiền có vượt hạn mức hoặc dùng loại tiền khác không?
-- Hai request cùng đọc trạng thái cũ sẽ được xử lý ra sao?
-- Một API cập nhật chung có thể gán thẳng `status = APPROVED` không?
+- Does the manager have authority for the tenant owning the order?
+- Is the manager the creator of the order?
+- Has the order been submitted for approval, or is it still a draft?
+- Does the amount exceed the limit or use a different currency?
+- How will two requests reading the same stale state concurrently be handled?
+- Can a generic update API assign `status = APPROVED` directly?
 
-Nếu controller đã kiểm tra đủ nhưng consumer hàng đợi hoặc batch job cập nhật trực tiếp trạng thái, cùng một invariant vẫn có thể bị bỏ qua. Vì vậy, việc tập trung quyết định ở mô hình miền chỉ hữu ích khi các đường ghi liên quan thực sự đi qua mô hình đó.
+If a controller checks everything properly while a queue consumer or batch job updates status directly, the same invariant can still be bypassed. Therefore, centralizing decisions in the domain model only helps when all relevant write paths actually go through that model.
 
-Kiểm tra quyền phải bao gồm tài nguyên và quan hệ cụ thể, được áp dụng ở các điểm truy cập thích hợp; một role tổng quát không thay thế quyết định quyền theo đối tượng. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+Authorization checks must cover specific resources and relationships and be enforced at appropriate access points; a coarse role does not replace object-level permission decisions. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-## 4. Quy tắc và nguồn dữ kiện của ví dụ
+## 4. Rules and Fact Sources in the Example
 
-Xét chức năng phê duyệt đơn mua hàng:
+Consider the purchase-order approval feature:
 
 ```http
 POST /purchase-orders/{orderId}/approve
 ```
 
-Các invariant trong mô hình minh họa:
+Invariants in the illustrative model:
 
-| Invariant | Thành phần chịu trách nhiệm chính |
+| Invariant | Primarily Responsible Component |
 |---|---|
-| Người thực hiện có thẩm quyền đang hoạt động và chưa hết hạn | Domain service |
-| Thẩm quyền có capability `purchase-order:approve` | Domain service |
-| Tenant của thẩm quyền trùng tenant của đơn | Domain service |
-| Loại tiền của đơn trùng loại tiền của hạn mức | Value object và domain service |
-| Tổng tiền không vượt hạn mức cho mỗi đơn | Domain service |
-| Đơn đang ở `SUBMITTED` | Aggregate |
-| Người thực hiện khác người tạo | Aggregate |
-| Thời điểm phê duyệt trước hạn cuối của đơn | Aggregate |
-| Không có trạng thái duyệt đã commit mà thiếu sự kiện outbox bắt buộc | Application service và transaction |
-| Request cạnh tranh không tạo hai lần chuyển trạng thái | Repository và cơ chế đồng bộ của database |
+| Actor holds an active, unexpired authority | Domain service |
+| Authority includes the `purchase-order:approve` capability | Domain service |
+| Authority's tenant matches the order's tenant | Domain service |
+| Order currency matches the limit's currency | Value object and domain service |
+| Order total does not exceed the per-order limit | Domain service |
+| Order is in `SUBMITTED` state | Aggregate |
+| Actor differs from the creator | Aggregate |
+| Approval timestamp is before the order's deadline | Aggregate |
+| No committed approved state without the mandatory outbox event | Application service and transaction |
+| Concurrent requests do not produce two state transitions | Repository and database concurrency mechanism |
 
-Hạn mức trong bài là **hạn mức cho một đơn**, không phải tổng ngân sách ngày. Hai khái niệm đó có cơ chế đồng bộ khác nhau. Nếu cần giới hạn tổng ngày, phải mô hình hóa số đã dùng và việc đặt chỗ hạn mức; so sánh mỗi đơn riêng lẻ không bảo vệ được tổng ngân sách.
+The limit in this lesson is a **per-order limit**, not a daily total budget. Those two concepts require different synchronization mechanisms. If a daily aggregate cap is required, you must model consumed totals and limit reservations; comparing each order in isolation cannot protect an aggregate budget.
 
-Nguồn dữ kiện cần rõ ràng:
+Fact sources must be explicit:
 
-- `orderId` là lựa chọn tài nguyên của client; bản thân nó không chứng minh quyền truy cập.
-- Actor và tenant đang hoạt động được xác lập từ ngữ cảnh xác thực và quan hệ thành viên đã kiểm tra.
-- Capability, hạn mức và thời hạn của thẩm quyền được tải từ nguồn do server quản lý.
-- Tổng tiền được lấy từ đơn đã được server chốt theo chính sách giá.
-- Thời điểm quyết định được lấy từ `Clock` phía server.
+- `orderId` is the client's resource selection; by itself it does not prove access rights.
+- Active actor and tenant are established from verified authentication context and checked membership relationships.
+- Capabilities, limits, and authority expiration are loaded from server-managed sources.
+- Order total comes from the order already finalized under server pricing policy.
+- Decision timestamp comes from a server-side `Clock`.
 
-Không cho client tự gửi một `ApprovalAuthority` rồi coi nó là chứng cứ. Đây là giá trị miền nội bộ, không phải credential hoặc capability token có thể tự xác minh.
+Never allow the client to submit an `ApprovalAuthority` and treat it as proof. It is an internal domain value, not a self-verifiable credential or capability token.
 
-## 5. Thiết kế đường đi của một lệnh
+## 5. Designing the Path of a Command
 
 ```mermaid
 flowchart TD
-    A[Controller hoặc consumer] --> B[Application service]
-    B --> C[Xác lập actor và tenant đáng tin cậy]
-    C --> D[Tải thẩm quyền và đơn trong phạm vi phù hợp]
-    D --> E[Domain service kiểm tra thẩm quyền]
-    E --> F[Aggregate kiểm tra và chuyển trạng thái]
-    F --> G[Lưu đơn và outbox trong cùng transaction]
-    G --> H[Commit và trả kết quả]
+    A[Controller or consumer] --> B[Application service]
+    B --> C[Establish trustworthy actor and tenant]
+    C --> D[Load authority and order within proper scope]
+    D --> E[Domain service verifies authority]
+    E --> F[Aggregate checks and transitions state]
+    F --> G[Save order and outbox in the same transaction]
+    G --> H[Commit and return result]
 ```
 
-Một lớp bảo vệ HTTP có thể kiểm tra quyền gọi chức năng ở mức tổng quát. Domain service tiếp tục kiểm tra điều kiện nghiệp vụ theo đơn cụ thể. Khi lỗi xảy ra, application service để giao dịch kết thúc theo chính sách rollback; controller chỉ ánh xạ kết quả sang giao thức.
+An HTTP guard layer may check coarse permission to invoke the feature. The domain service continues checking business conditions against the specific order. When errors occur, the application service lets the transaction terminate per rollback policy; the controller merely maps outcomes to the protocol.
 
-Kiểm tra trước trên UI, chẳng hạn hiển thị nút “Duyệt”, chỉ phục vụ trải nghiệm. Thẩm quyền và trạng thái có thể thay đổi trước lúc gửi lệnh; đường thực thi phải kiểm tra lại bằng dữ kiện đủ mới.
+Pre-checks in the UI—such as showing an “Approve” button—serve user experience only. Authority and order state can change before submission; the execution path must re-check using sufficiently fresh facts.
 
-## 6. Mô hình Java: thẩm quyền, aggregate và domain service
+## 6. Java Model: Authority, Aggregate, and Domain Service
 
-Mã dưới đây dùng Java 17 trở lên. Để tập trung vào mô hình, các kiểu được đặt trong một lớp chứa `ApprovalDomain`; trong dự án thực có thể tách thành các tệp theo cùng bounded context.
+The code below uses Java 17 or later. To keep focus on the model, types are nested in a container class `ApprovalDomain`; in a real project, they can be split into separate files within the same bounded context.
 
-Đây là mô hình nghiệp vụ không phụ thuộc Spring, HTTP hoặc JPA. Nó chưa có adapter lưu trữ. Domain service không làm I/O, nhưng có chủ đích gọi hành vi làm thay đổi aggregate được truyền vào.
+This is a domain model independent of Spring, HTTP, or JPA. It contains no persistence adapters. The domain service performs no I/O, yet intentionally invokes mutating behavior on the aggregate passed into it.
 
 ```java
 package example.approval.domain;
@@ -164,7 +164,7 @@ public final class ApprovalDomain {
             Objects.requireNonNull(amount);
             Objects.requireNonNull(currency);
             if (amount.signum() < 0) {
-                throw new IllegalArgumentException("Số tiền không được âm");
+                throw new IllegalArgumentException("Amount must not be negative");
             }
         }
 
@@ -177,7 +177,7 @@ public final class ApprovalDomain {
         }
     }
 
-    // Snapshot được tạo từ dữ liệu tin cậy phía server.
+    // Snapshot constructed from trustworthy server-side data.
     public record ApprovalAuthority(
             String actorId,
             String tenantId,
@@ -249,7 +249,7 @@ public final class ApprovalDomain {
             state = OrderState.CANCELLED;
         }
 
-        // Chỉ thành phần miền trong ví dụ mới gọi được hành vi này.
+        // Only domain components in this example may invoke this behavior.
         private OrderApproved approveBy(String actorId, Instant now) {
             actorId = requiredText(actorId);
             Objects.requireNonNull(now);
@@ -312,36 +312,36 @@ public final class ApprovalDomain {
 
     private static String requiredText(String value) {
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("Thiếu định danh");
+            throw new IllegalArgumentException("Missing identifier");
         }
         return value;
     }
 }
 ```
 
-### 6.1. Vì sao đây là domain service?
+### 6.1. Why Is This a Domain Service?
 
-`ApprovalDomainService` kết hợp một đơn và một thẩm quyền phê duyệt. Quy tắc “thẩm quyền này có áp dụng cho đơn này không?” có ý nghĩa nghiệp vụ, không phải thao tác kỹ thuật lưu dữ liệu. Lớp không nhận `HttpServletRequest`, JWT thô hay repository JPA cụ thể.
+`ApprovalDomainService` combines an order and an approval authority. The rule “does this authority apply to this order?” carries domain meaning, not technical persistence logic. The class takes no `HttpServletRequest`, raw JWT, or concrete JPA repository.
 
-Lớp cũng không tự chứa các field như `currentOrder`, `currentActor` hoặc `lastDecision`. Mỗi lần gọi nhận dữ kiện riêng, tránh việc hai request dùng chung bean làm lẫn trạng thái người gọi.
+The class also holds no fields such as `currentOrder`, `currentActor`, or `lastDecision`. Each call receives its own facts, preventing two concurrent requests sharing the bean from mixing caller state.
 
-Các quy tắc mà aggregate đủ thông tin vẫn ở aggregate. `approveBy` kiểm tra trạng thái, người tạo và hạn cuối trước khi thay đổi bất kỳ field nào. Một lần bị từ chối không để lại đối tượng đã bị sửa một phần trong mô hình này.
+Rules for which the aggregate holds enough information stay on the aggregate. `approveBy` checks state, creator, and deadline before mutating any field. A rejected invocation leaves no partially modified object in this model.
 
-### 6.2. Những quyết định cần đọc kỹ
+### 6.2. Decisions to Read Carefully
 
-- `now == validUntil` hoặc `now == approvalDeadline` đều bị từ chối; cửa sổ hợp lệ không bao gồm thời điểm kết thúc.
-- Tổng tiền bằng hạn mức được phép; chỉ lớn hơn mới bị từ chối.
-- So sánh tiền dùng `BigDecimal.compareTo`, tránh coi khác scale như `100.0` và `100.00` là khác giá trị số khi kiểm tra hạn mức.
-- Khác loại tiền bị từ chối. Ví dụ không tự quy đổi bằng tỷ giá client gửi lên.
-- Tiền không âm là quy tắc của mô hình mua hàng này; một miền khác có bút toán âm cần mô hình giá trị phù hợp riêng.
-- `OrderApproved` là kết quả miền chưa được công bố. Tạo đối tượng event không có nghĩa transaction đã commit hoặc message đã tới broker.
-- Modifier `private` trong các lớp lồng giúp minh họa đường gọi. Nếu tách tệp, có thể tổ chức package/module để giới hạn API chuyển trạng thái; phạm vi truy cập Java không thay thế kiểm soát quyền truy cập dữ liệu.
+- `now == validUntil` or `now == approvalDeadline` are both rejected; valid windows exclude the end instant.
+- Totals equal to the limit are allowed; only strictly greater amounts are rejected.
+- Money comparison uses `BigDecimal.compareTo`, avoiding treating scale differences like `100.0` and `100.00` as unequal numeric values during limit checks.
+- Mismatched currencies are rejected. The example does not convert currencies using a client-supplied exchange rate.
+- Non-negative money is a rule of this purchasing model; another domain with negative ledger entries needs a dedicated value model.
+- `OrderApproved` is an unpublished domain outcome. Constructing the event object does not mean the transaction has committed or a message reached a broker.
+- `private` modifiers inside nested classes help illustrate the intended call path. When split into separate files, packages or modules can restrict state-transition APIs; Java visibility does not replace data access controls.
 
-Trong sản phẩm, adapter lưu trữ còn cần cơ chế tái tạo aggregate từ trạng thái hợp lệ đã lưu. Không mở một API cập nhật trạng thái tùy ý cho client chỉ để tiện ánh xạ dữ liệu.
+In production, the persistence adapter also needs a mechanism to reconstitute aggregates from persisted valid states. Never open an arbitrary client-facing state-update API merely for data-mapping convenience.
 
-## 7. Application service: đưa dữ kiện đáng tin cậy vào mô hình
+## 7. Application Service: Feeding Trustworthy Facts Into the Model
 
-Lớp sau minh họa cổng ứng dụng cho thao tác phê duyệt. Nó cần bean cho domain service, `Clock` và các adapter triển khai những interface bên dưới; đây không phải một ứng dụng Spring có đầy đủ persistence mapping và cấu hình xác thực.
+The class below illustrates the application port for the approval operation. It requires beans for the domain service, `Clock`, and adapters implementing the interfaces below; this is not a full Spring application with complete persistence mappings and authentication configuration.
 
 ```java
 package example.approval.application;
@@ -387,10 +387,10 @@ public class ApproveOrderHandler {
         ApprovalAuthority authority = authorities.requireFor(
                 actor.actorId(), actor.tenantId());
 
-        // Kiểm tra binding giữa ngữ cảnh người gọi và dữ kiện được tải.
+        // Verify binding between caller context and loaded facts.
         if (!actor.actorId().equals(authority.actorId())
                 || !actor.tenantId().equals(authority.tenantId())) {
-            throw new SecurityException("Authority không khớp người gọi");
+            throw new SecurityException("Authority does not match caller");
         }
 
         PurchaseOrder order = orders.findForUpdate(
@@ -408,7 +408,7 @@ public class ApproveOrderHandler {
     public record ApproveOrderCommand(String orderId) {
         public ApproveOrderCommand {
             if (orderId == null || orderId.isBlank()) {
-                throw new IllegalArgumentException("Thiếu orderId");
+                throw new IllegalArgumentException("Missing orderId");
             }
         }
     }
@@ -422,30 +422,30 @@ public class ApproveOrderHandler {
         public Actor {
             if (actorId == null || actorId.isBlank()
                     || tenantId == null || tenantId.isBlank()) {
-                throw new IllegalArgumentException("Thiếu ngữ cảnh người gọi");
+                throw new IllegalArgumentException("Missing caller context");
             }
         }
     }
 
     public interface CurrentActor {
-        // Phải xác thực danh tính và quyền chọn tenant đang hoạt động.
+        // Must verify identity and permission to select the active tenant.
         Actor requireAuthenticated();
     }
 
     public interface AuthorityRepository {
-        // Dữ liệu phía server; không lấy capability/hạn mức từ body request.
+        // Server-side data; never take capabilities/limits from the request body.
         ApprovalAuthority requireFor(String actorId, String tenantId);
     }
 
     public interface OrderRepository {
-        // Adapter phải khóa bản ghi phù hợp cho tới hết transaction hiện tại.
+        // Adapter must lock the relevant record until the end of the current transaction.
         Optional<PurchaseOrder> findForUpdate(String tenantId, String orderId);
 
         void save(PurchaseOrder order);
     }
 
     public interface Outbox {
-        // Ghi vào cùng database/transaction với thay đổi của đơn.
+        // Persist in the same database/transaction as the order mutation.
         void append(UUID eventId, OrderApproved event);
     }
 
@@ -453,101 +453,101 @@ public class ApproveOrderHandler {
 }
 ```
 
-Các quyết định bảo mật nằm ở ranh giới dữ kiện:
+Security decisions sit at the fact boundaries:
 
-- Command không có `actorId`, `tenantId`, `approvedBy`, `limit` hay `total` do client tự khai.
-- `CurrentActor` phải từ chối danh tính anonymous hoặc ngữ cảnh tenant không hợp lệ. Nếu dùng JWT, adapter phải dựa trên token đã được xác minh và chính sách chọn tenant, không chỉ giải mã chuỗi JSON.
-- Authority được tải đúng actor và tenant. Việc kiểm tra binding ngăn lỗi ánh xạ hoặc cache trả thẩm quyền của người khác bị dùng tiếp.
-- Truy vấn đơn có tenant trong điều kiện. Domain service vẫn kiểm tra tenant để bảo vệ invariant khi được gọi từ một đường khác.
-- `Outbox` phải tham gia cùng transaction; một implementation chỉ gửi message trực tiếp không thỏa hợp đồng này.
+- The command carries no client-asserted `actorId`, `tenantId`, `approvedBy`, `limit`, or `total`.
+- `CurrentActor` must reject anonymous identities or invalid tenant contexts. If using JWTs, the adapter must rely on verified tokens and tenant-selection policies, not merely decoding a JSON string.
+- Authorities are loaded for the exact actor and tenant. The binding check prevents mapping or cache bugs from allowing someone else's authority to be used.
+- Order queries include tenant in the filter condition. The domain service still checks tenant to preserve invariants if invoked from another path.
+- `Outbox` must participate in the same transaction; an implementation that publishes directly does not satisfy this contract.
 
-Domain service có thể đăng ký làm Spring bean bằng phương thức `@Bean` trả về `new ApprovalDomainService()`. Dùng `Clock.systemUTC()` cho môi trường chạy và clock cố định trong test. Không cần đưa annotation transaction vào domain service chỉ để nó được tiêm dependency.
+The domain service can be registered as a Spring bean via a `@Bean` method returning `new ApprovalDomainService()`. Use `Clock.systemUTC()` in runtime environments and a fixed clock in tests. Do not put transaction annotations on the domain service just to make it injectable.
 
-Với consumer hàng đợi, `CurrentActor` cần nguồn danh tính và ủy quyền phù hợp giao thức đó. Đừng tự gán actor toàn quyền cho mọi message để tái sử dụng handler; một tác nhân hệ thống cũng cần scope và chính sách rõ ràng.
+For queue consumers, `CurrentActor` needs an identity and delegation source matching that protocol. Never assign a superuser actor to every message just to reuse a handler; system actors also need explicit scope and policy.
 
-## 8. Transaction không được suy ra từ tên pattern
+## 8. Transactions Are Not Inferred From Pattern Names
 
-Trong mã minh họa, `@Transactional` được đặt trên application service vì thao tác cần lưu đơn và outbox như một đơn vị. Domain service tự nó không mở transaction và không bảo đảm database rollback.
+In the sample code, `@Transactional` is placed on the application service because the operation must save the order and outbox as one unit. A domain service does not open transactions or guarantee database rollbacks on its own.
 
-Với chế độ proxy thông thường của Spring, lời gọi phải đi qua bean được quản lý; tự gọi một method có `@Transactional` bằng `this` không tạo thêm ranh giới giao dịch như nhiều người mong đợi. Cần nạp cấu hình transaction phù hợp và gọi handler từ bên ngoài proxy. [Tài liệu `@Transactional`](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
+In Spring's standard proxy mode, calls must pass through the managed bean; calling a `@Transactional` method on `this` does not create a transaction boundary as many expect. Load proper transaction configuration and invoke handlers from outside the proxy. [Documentation on `@Transactional`](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
 
-Nếu `orders.save` thành công nhưng `outbox.append` lỗi, toàn bộ thay đổi phải rollback. `DomainViolation` trong ví dụ là `RuntimeException`, phù hợp với cơ chế rollback mặc định thông dụng của Spring. Nếu ứng dụng dùng checked exception hoặc thay đổi rollback rules, cần cấu hình và kiểm thử tương ứng. Không bắt lỗi rồi trả một kết quả “thất bại” bình thường khi transaction vẫn có thể commit. [Tài liệu rollback của Spring](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html).
+If `orders.save` succeeds but `outbox.append` fails, all changes must roll back. `DomainViolation` in the example is a `RuntimeException`, aligning with Spring's typical default rollback behavior. If an application uses checked exceptions or customizes rollback rules, configure and test accordingly. Never catch errors and return a normal “failed” result while letting the transaction commit. [Spring Rollback Documentation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html).
 
-Rollback dữ liệu lưu trữ cũng không tự đưa mọi đối tượng Java đã thay đổi về giá trị cũ. Aggregate của một transaction thất bại nên được bỏ khỏi phạm vi sử dụng, không đưa vào cache dùng chung hoặc tái dùng cho request kế tiếp.
+Storage rollbacks also do not automatically revert in-memory mutations on Java objects. Aggregates from failed transactions should be discarded from scope rather than cached or reused in subsequent requests.
 
-Event miền chỉ nên được chuyển thành tác dụng bên ngoài qua một cơ chế giao nhận phù hợp. Transactional outbox lưu sự kiện cùng thay đổi nghiệp vụ rồi có tiến trình riêng chuyển tiếp; tiến trình đó vẫn có thể gửi trùng, nên phía nhận cần xử lý idempotent. [Mô tả pattern Transactional Outbox](https://microservices.io/patterns/data/transactional-outbox.html).
+Domain events should become external effects only through an appropriate delivery mechanism. A transactional outbox persists events alongside business updates and relies on a separate process to relay them; that relay can still deliver duplicates, so consumers must be idempotent. [Transactional Outbox Pattern Description](https://microservices.io/patterns/data/transactional-outbox.html).
 
-Audit của lần bị từ chối cần thiết kế riêng về độ bền. Nếu ghi audit vào cùng transaction rồi rollback, bản ghi audit cũng có thể biến mất. Việc giữ dấu vết từ chối không được làm phát sinh một sự kiện “đã phê duyệt”.
+Auditing rejected attempts requires separate durability planning. If an audit row is written inside a transaction that rolls back, that audit row may vanish as well. Preserving denial trails must never emit an “approved” event.
 
-## 9. Bảo vệ khoảng cách giữa kiểm tra và ghi
+## 9. Protecting the Gap Between Checking and Writing
 
-Giả sử hai request cùng tải đơn `SUBMITTED`, cùng vượt qua domain service, rồi cùng lưu `APPROVED`. Mỗi đối tượng Java có thể hợp lệ riêng, nhưng hệ thống đã tạo hai event cho một chuyển trạng thái.
+Suppose two requests concurrently load a `SUBMITTED` order, both pass the domain service, and both save `APPROVED`. Each Java object looks valid in isolation, yet the system emitted two events for a single transition.
 
-Vì vậy, cần liên kết quyết định với trạng thái dữ liệu mà nó dựa vào:
+Therefore, bind decisions to the state of the data they depended on:
 
-| Cơ chế | Điều cần thực hiện | Giới hạn cần hiểu |
+| Mechanism | What Must Be Done | Limitations to Understand |
 |---|---|---|
-| Khóa bi quan | Đọc đơn với khóa ghi, giữ khóa tới commit, kiểm tra trên dữ liệu sau khi giành khóa | Có chờ khóa, timeout và deadlock; cần thứ tự khóa nhất quán |
-| Khóa lạc quan | Tải version, ghi có điều kiện theo version, rollback khi xung đột | Không được bỏ qua lỗi version hoặc phát tác dụng ngoài trước commit |
-| Cập nhật có điều kiện | `UPDATE` chỉ thành công khi trạng thái/version còn phù hợp, kiểm tra số hàng sửa | Điều kiện SQL không tự thay thế mọi quyết định nghiệp vụ |
-| Constraint | Cấm trùng một bản ghi nghiệp vụ theo khóa đúng phạm vi | Không tự diễn đạt toàn bộ quyền và trạng thái |
+| Pessimistic locking | Read order with write lock, hold until commit, check data after acquiring lock | Introduces lock waits, timeouts, and deadlocks; requires consistent lock ordering |
+| Optimistic locking | Load version, write conditionally on version, roll back on conflict | Never ignore version errors or emit external effects before commit |
+| Conditional update | `UPDATE` succeeds only while state/version remain valid; check affected row count | SQL predicates alone do not replace full business decisions |
+| Constraints | Prevent duplicate business records over properly scoped keys | Cannot express full authorization and state rules alone |
 
-Jakarta Persistence có cơ chế optimistic locking qua version và các lock mode cho pessimistic locking. Adapter cần hiện thực đúng chiến lược đã chọn; tên `findForUpdate` của interface không tự tạo khóa. [Đặc tả Jakarta Persistence, phần Locking and Concurrency](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2).
+Jakarta Persistence supports optimistic locking via version attributes and lock modes for pessimistic locking. The adapter must implement the chosen strategy properly; naming an interface method `findForUpdate` does not acquire a lock automatically. [Jakarta Persistence Specification, Locking and Concurrency](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2).
 
-Ví dụ handler dùng hợp đồng khóa bi quan cho **đơn**. Nó chưa khóa bản ghi thẩm quyền. Nếu quản trị viên thu hồi quyền đồng thời, cần xác định chính sách: chấp nhận snapshot tại lúc giải quyết lệnh hay bắt buộc việc thu hồi có hiệu lực trước mọi commit sau đó. Chính sách nghiêm ngặt hơn có thể cần khóa, kiểm tra revision hoặc cơ chế đồng bộ liên quan đến cả thẩm quyền, không chỉ hàng đơn.
+The sample handler specifies a pessimistic locking contract for **the order**. It does not lock the authority record. If an administrator revokes permissions concurrently, define the policy: accept the snapshot at command resolution time or require revocations to take effect before any subsequent commit. Stricter policies may require locking, revision checks, or synchronization spanning authority records as well, not just the order row.
 
-Tương tự, nếu phải bảo đảm tổng duyệt trong ngày không vượt ngân sách, việc khóa từng đơn khác nhau không khóa chung ngân sách. Hạn mức tổng cần một aggregate/ledger/đặt chỗ có ranh giới đồng bộ phù hợp.
+Likewise, if daily approval totals must not exceed a budget, locking individual orders does not lock the shared budget. Aggregate limits need an aggregate/ledger/reservation with an appropriate synchronization boundary.
 
-Không retry bằng cách giữ nguyên aggregate và một kết quả `allowed = true` từ lần trước. Khi retry toàn bộ transaction do xung đột, cần tải lại trạng thái và đánh giá lại các điều kiện có thể thay đổi.
+Never retry by keeping the old aggregate and a prior `allowed = true` result. When retrying an entire transaction after a conflict, reload state and re-evaluate conditions that may have changed.
 
-## 10. Idempotency và state machine là hai phần phối hợp
+## 10. Idempotency and State Machines Work Together
 
-Trong mô hình trên, lần phê duyệt thứ hai bị từ chối vì đơn đã ở `APPROVED`. Điều đó bảo vệ chuyển trạng thái khi dữ liệu được đồng bộ đúng, nhưng chưa cung cấp trải nghiệm trả lại kết quả cũ cho client bị mất response.
+In the model above, a second approval attempt fails because the order is already `APPROVED`. That protects state transitions under proper synchronization, yet it does not return the original result to a client whose response was lost.
 
-Nếu API hỗ trợ idempotency key, application service cần thêm một giao thức xử lý lệnh. Ví dụ:
+If the API supports idempotency keys, the application service needs an additional command-handling protocol. For example:
 
 ```text
-Xác thực actor và quyền trong phạm vi liên quan
-  -> xác định phạm vi key và fingerprint lệnh
-  -> giành quyền xử lý key bằng cơ chế atomic
-  -> tải lại dữ liệu, gọi domain service
-  -> lưu đơn, outbox và kết quả lệnh trong ranh giới nhất quán
+Authenticate actor and permissions within relevant scope
+  -> determine key scope and command fingerprint
+  -> claim key ownership atomically
+  -> reload data, invoke domain service
+  -> persist order, outbox, and command result in consistent boundary
   -> commit
 ```
 
-Các tình huống phải định nghĩa:
+Scenarios that must be defined:
 
-- Cùng key và cùng nội dung trong cùng phạm vi: trả lại kết quả đã ghi theo hợp đồng.
-- Cùng key nhưng khác `orderId` hoặc khác nội dung có ý nghĩa: từ chối xung đột.
-- Hai request cùng key: chỉ một request được thực hiện tác vụ nghiệp vụ.
-- Cùng chuỗi key ở tenant khác: không đọc nhầm kết quả của tenant trước.
-- Actor mất quyền trước lần retry: quyền xem kết quả cũ vẫn phải tuân theo chính sách đã chọn.
+- Same key and same payload within the same scope: return the recorded result per contract.
+- Same key with a different `orderId` or different meaningful payload: reject as conflict.
+- Two concurrent requests with the same key: at most one executes the business work.
+- Same key string in another tenant: never read the prior tenant's result.
+- Actor loses permission before retrying: access to prior results must still obey the chosen policy.
 
-Đây là phần bổ sung, chưa được triển khai trong `ApproveOrderHandler` ở trên. Không được tuyên bố handler đã có idempotency chỉ vì nó gọi một domain service hoặc kiểm tra `SUBMITTED`.
+This capability is an extension not yet implemented in `ApproveOrderHandler` above. Never claim a handler is idempotent merely because it calls a domain service or checks `SUBMITTED`.
 
-Một kết quả idempotency còn hạn không phải giấy phép vượt quyền đối tượng. Khi lấy kết quả cũ, cần kiểm tra scope và quyền hiện tại theo hợp đồng; không dùng key do client biết làm bằng chứng truy cập.
+An unexpired idempotency record is not a license to bypass object-level authorization. When retrieving prior results, verify current scope and permissions per contract; never treat client knowledge of a key as proof of access.
 
-## 11. Khi domain service cần dữ liệu bên ngoài
+## 11. When a Domain Service Needs External Data
 
-Ví dụ chọn cách application service tải dữ kiện rồi truyền vào domain service để giữ quyết định dễ kiểm thử. Đây không phải luật cấm domain service có dependency.
+The example has the application service load facts and pass them into the domain service to keep decisions easy to test. That is not a ban on domain services having dependencies.
 
-Một domain service có thể phụ thuộc vào một interface biểu diễn khái niệm miền, chẳng hạn `ExchangeRatePolicy` hoặc `CreditExposure`. Implementation truy cập mạng/database nằm ở hạ tầng. Cần cân nhắc:
+A domain service can depend on an interface representing a domain concept, such as `ExchangeRatePolicy` or `CreditExposure`. Implementations hitting networks or databases live in infrastructure. Consider:
 
-- Quyết định đang dựa trên snapshot tại thời điểm nào?
-- Dữ liệu thiếu hoặc quá hạn được xử lý ra sao?
-- Timeout có bị coi nhầm là đồng ý không?
-- Một lời gọi bị retry có làm trùng tác dụng phụ không?
-- Dữ kiện có thể được bảo đảm nhất quán với transaction hiện tại không?
+- Which point-in-time snapshot does the decision rely on?
+- How are missing or stale facts handled?
+- Could a timeout accidentally be treated as approval?
+- Will retrying a call duplicate side effects?
+- Can the facts be kept consistent with the current transaction?
 
-Nếu đối tác tính điểm rủi ro hoặc kiểm tra thẩm quyền không phản hồi, không tự chuyển thành “được phép” chỉ để luồng xử lý tiếp tục. Có thể từ chối, trả trạng thái chờ hoặc đưa vào bước thẩm định; lựa chọn nào cũng cần một trạng thái nghiệp vụ rõ ràng.
+If a risk-scoring or authority-checking partner fails to respond, never default to “permitted” just to keep the flow moving. You may deny, return a pending state, or route to manual review; any choice needs an explicit business state.
 
-Khi kiểm tra cần gọi một hệ thống từ xa, giữ khóa database trong thời gian chờ mạng có thể làm tăng tranh chấp. Một lựa chọn là lấy dữ kiện có revision/thời hạn trước, sau đó kiểm tra tính áp dụng khi thực hiện lệnh. Nếu cần quy trình nhiều bước lâu dài, hãy mô hình hóa trạng thái chờ và cơ chế đặt chỗ/hoàn tác phù hợp thay vì coi một transaction cục bộ bao trùm mọi hệ thống.
+When checks require calling a remote system, holding database locks across network waits increases contention. One option is pre-fetching revisioned/time-bounded facts and verifying binding/version/expiry at command execution. For long-running multi-step workflows, model pending states and appropriate reservation/compensation mechanisms rather than assuming one local transaction spans every system.
 
-Cache quyết định theo mỗi `actorId` thường không đủ. Một quyết định còn phụ thuộc tenant, tài nguyên, phiên bản trạng thái, hành động, số tiền, chính sách và thời điểm. Kết quả kiểm tra để hiển thị UI không nên được tái sử dụng vô điều kiện làm quyết định ghi dữ liệu.
+Caching decisions per `actorId` alone is usually insufficient. Decisions also depend on tenant, resource, state version, action, amount, policy, and timestamp. Checks evaluated for UI rendering should never be reused unconditionally as write-time authorization decisions.
 
-## 12. Kiểm thử domain service bằng invariant
+## 12. Testing the Domain Service Against Invariants
 
-Vì domain service trong ví dụ không làm I/O, có thể kiểm thử bằng JUnit mà không khởi động Spring. Đoạn sau đặt trong `ApprovalDomainServiceTest.java`; đây là mã học tập, không phải báo cáo các test đã được chạy.
+Because the sample domain service performs no I/O, it can be tested with JUnit without booting Spring. The snippet below lives in `ApprovalDomainServiceTest.java`; this is instructional code, not a report of executed tests.
 
 ```java
 package example.approval.domain;
@@ -670,65 +670,65 @@ class ApprovalDomainServiceTest {
 }
 ```
 
-Khi kiểm thử một điều kiện bị từ chối, giữ các điều kiện còn lại hợp lệ. Ví dụ test hết hạn đơn phải dùng thẩm quyền còn hạn; nếu thẩm quyền cũng đã hết hạn thì test có thể bị chặn ở một quy tắc khác.
+When testing a rejection condition, keep all other conditions valid. For instance, an order-expiration test must use an unexpired authority; if the authority is also expired, the test may stop at a different rule.
 
-Các tình huống nên bổ sung gồm thẩm quyền không hoạt động, thiếu capability, đúng thời điểm thẩm quyền hết hạn, khác loại tiền, đơn `DRAFT`, đơn `CANCELLED`, và số tiền ngay dưới/trên hạn mức. Có thể dùng kiểm thử tham số hóa cho các biên, hoặc sinh chuỗi hành động để xác nhận không có đường chuyển trạng thái cấm.
+Additional scenarios to add include inactive authority, missing capability, exact authority expiration instant, mismatched currency, `DRAFT` order, `CANCELLED` order, and amounts right below/above the limit. Parameterized tests work well for boundary values, or action-sequence generation can confirm no forbidden transition paths exist.
 
-## 13. Kiểm thử tích hợp để chứng minh đường ghi được bảo vệ
+## 13. Integration Testing to Prove Write Paths Are Protected
 
-Unit test của domain service chỉ chứng minh quy tắc trên dữ kiện được truyền vào. Cần các bài kiểm thử tích hợp riêng cho những giả định ở application service và adapter:
+Unit tests for a domain service only prove rules over passed-in facts. Separate integration tests are needed for assumptions in the application service and adapters:
 
-| Tình huống | Bằng chứng cần quan sát |
+| Scenario | Evidence to Observe |
 |---|---|
-| Client thêm `actorId`, `tenantId`, `limit`, `status` vào request | Các trường đặc quyền không thay đổi danh tính, thẩm quyền hay trạng thái ngoài hợp đồng |
-| Thay `orderId` sang tenant khác | Không đọc/sửa được đơn đó và không tạo outbox phê duyệt |
-| Repository authority trả dữ liệu lệch binding | Handler dừng trước khi thực hiện thay đổi |
-| Ghi outbox thất bại sau thao tác lưu đơn | Không có đơn đã duyệt được commit riêng lẻ |
-| Hai transaction cùng duyệt một đơn | Chỉ một chuyển trạng thái và đúng số bản ghi/event sau commit |
-| Retry sau khi mất response | Hành vi theo hợp đồng idempotency, không thêm tác dụng nghiệp vụ |
-| Gọi qua consumer hoặc batch | Không bỏ qua các điều kiện mà API phải tuân thủ |
+| Client adds `actorId`, `tenantId`, `limit`, `status` to request | Privileged fields do not alter identity, authority, or state outside contract |
+| Change `orderId` to another tenant's order | Cannot read or modify that order and emits no approval outbox event |
+| Authority repository returns mismatched binding data | Handler stops before mutating state |
+| Outbox write fails after order save | No approved order is committed on its own |
+| Two transactions approve the same order concurrently | Only one transition and matching record/event count after commit |
+| Retry after lost response | Follows idempotency contract with no extra business effects |
+| Invoked via consumer or batch | Cannot bypass conditions enforced on the API |
 
-Với tranh chấp, tạo fixture đã commit và hai transaction độc lập; phối hợp bằng latch/barrier ở vị trí phù hợp chiến lược khóa. Đọc lại kết quả sau khi cả hai kết thúc trong một transaction mới. Một test dùng repository giả trong bộ nhớ không chứng minh hành vi khóa của database.
+For contention tests, prepare a committed fixture and two independent transactions; synchronize via latches/barriers at points matching the locking strategy. Re-read results after both finish in a fresh transaction. Tests using in-memory fake repositories do not prove database locking behavior.
 
-Ngoài phản hồi HTTP hoặc exception, hãy quan sát trạng thái đơn, người duyệt, số event/outbox và những dữ liệu tiền liên quan. Bảo mật logic quan tâm đến việc gì đã xảy ra trong hệ thống, không chỉ nội dung phản hồi.
+Beyond HTTP responses or exceptions, inspect order state, approver, event/outbox counts, and related monetary data. Logic security cares about what actually happened in the system, not just response payloads.
 
-Các mã lỗi miền có thể được ánh xạ thành `403`, `404`, `409` hoặc hợp đồng khác ở adapter giao thức. Chẳng hạn, đơn khác tenant có thể dùng cùng phản hồi với đơn không tồn tại để hạn chế tiết lộ thông tin. Không để domain service phụ thuộc trực tiếp `HttpStatus` chỉ để tiện trả lỗi.
+Domain error codes can map to `403`, `404`, `409`, or other contracts in protocol adapters. For instance, a cross-tenant order may return the same response as a nonexistent order to limit information disclosure. Never couple the domain service directly to `HttpStatus` merely for error-mapping convenience.
 
-## 14. Những cách dùng sai thường gặp
+## 14. Common Misuses
 
-| Cách dùng sai | Hậu quả | Hướng điều chỉnh |
+| Misuse | Consequence | Corrective Direction |
 |---|---|---|
-| Domain service chỉ gọi `repository.save` | Không tập trung được quy tắc miền nào | Xác định quyết định nghiệp vụ thực sự hoặc bỏ lớp bọc không cần thiết |
-| Dồn mọi hành vi vào một `BusinessService` | Entity chỉ còn setter, trách nhiệm khó theo dõi | Đưa invariant cục bộ về aggregate và chia theo khái niệm miền |
-| Nhận `isAdmin`, hạn mức hoặc `approvedBy` từ client | Client tự cung cấp căn cứ để vượt quyền | Giải quyết dữ kiện từ nguồn đáng tin cậy phía server |
-| Chỉ trả `boolean allowed` rồi ghi ở một nơi khác | Dữ kiện thay đổi giữa kiểm tra và ghi | Gắn kiểm tra với ranh giới thực hiện và kiểm soát version/khóa |
-| Cho API cập nhật chung sửa `status` | Vượt qua domain service | Dùng command theo hành động và giới hạn đường ghi |
-| Lưu current actor vào field của singleton | Request này có thể dùng trạng thái của request khác | Truyền dữ kiện theo lời gọi, giữ dependency bất biến |
-| Gọi hệ thống thanh toán ngay trong domain service | Khó rollback và dễ tạo tác dụng phụ trùng | Mô hình hóa kết quả miền và ranh giới giao nhận đáng tin cậy |
-| Coi `@Transactional` là khóa mọi dữ liệu đã đọc | Quyết định dựa trên snapshot có thể cũ | Chọn isolation/khóa/điều kiện ghi phù hợp invariant |
-| Retry sau lỗi bằng kết quả cho phép cũ | Vượt trạng thái hoặc chính sách mới | Tải lại và đánh giá lại trong lần thử mới |
-| Thiết kế domain service như API quản trị toàn quyền | Batch/consumer trở thành đường bỏ qua chính sách | Xác định actor hệ thống và scope rõ ràng |
+| Domain service only calls `repository.save` | Centralizes no domain rules | Identify genuine business decisions or remove unnecessary wrapper |
+| Cramming all behavior into one `BusinessService` | Entities degrade to setters; responsibilities obscure | Move local invariants back to aggregates and split by domain concept |
+| Accepting `isAdmin`, limits, or `approvedBy` from client | Client supplies grounds to bypass permissions | Resolve facts from trustworthy server-side sources |
+| Returning only `boolean allowed` then writing elsewhere | Facts change between check and write | Bind checks to execution boundary and enforce versions/locks |
+| Allowing a generic update API to edit `status` | Bypasses the domain service | Use action-specific commands and restrict write paths |
+| Storing current actor in a singleton field | One request may use another request's state | Pass facts per invocation; keep dependencies immutable |
+| Calling payment gateway directly inside domain service | Hard to roll back and prone to duplicate side effects | Model domain outcomes and reliable delivery boundaries |
+| Treating `@Transactional` as locking all read data | Decisions may rest on stale snapshots | Choose isolation/locking/conditional writes matching invariants |
+| Retrying after errors with old permit results | Bypasses changed state or updated policy | Reload and re-evaluate inside the fresh attempt |
+| Designing domain service as a full-privilege admin API | Batches/consumers become policy bypasses | Define explicit system actors and scopes |
 
-Domain service cũng không sửa được việc có các đường ghi SQL trực tiếp khác bỏ qua mô hình. Cần rà soát các tác nhân có quyền ghi: ứng dụng, job, script quản trị, import và tích hợp cũ. Constraint, quyền database và quy trình vận hành bổ sung cho ranh giới mã nguồn.
+Domain services also cannot fix direct SQL write paths that bypass the model. Audit every writer with database write privileges: applications, jobs, admin scripts, imports, and legacy integrations. Constraints, database permissions, and operational procedures reinforce source-code boundaries.
 
-## 15. Khi nào nên dùng, khi nào nên giữ thiết kế đơn giản?
+## 15. When to Use vs. Keep Designs Simple?
 
-Nên cân nhắc domain service khi có một quyết định nghiệp vụ cần kết hợp nhiều giá trị hoặc đối tượng mà không có một chủ sở hữu tự nhiên; cùng quyết định được nhiều use case dùng lại; hoặc quy tắc cần được kiểm thử độc lập với framework và nguồn dữ liệu.
+Consider a domain service when a business decision combines multiple values or objects with no single natural owner, when the same decision is reused across multiple use cases, or when rules must be tested independently of frameworks and data sources.
 
-Giữ hành vi trong entity khi nó chỉ dựa vào dữ liệu và vòng đời của entity. Giữ ở application service những bước điều phối như tải dữ liệu, gọi mô hình, lưu kết quả và xử lý giao thức transaction. Một use case CRUD ít quy tắc không tự nhiên trở nên an toàn hơn chỉ nhờ thêm nhiều lớp.
+Keep behavior inside an entity when it relies solely on that entity's own data and lifecycle. Keep orchestration steps—loading data, invoking the model, saving results, and handling transaction boundaries—in the application service. A simple CRUD use case with few rules does not automatically become safer by adding more layers.
 
-Không bắt buộc mỗi domain service phải có interface riêng. Interface hữu ích khi nó biểu diễn một cổng miền hoặc có nhiều chính sách triển khai; một class cụ thể nhỏ có thể đủ khi chỉ có một quyết định. Tên nên thể hiện khái niệm như `ApprovalPolicy`, `TransferPolicy` hoặc `OrderApproval`, thay vì một tập tiện ích chung không rõ trách nhiệm.
+Every domain service does not need its own interface. Interfaces help when modeling a domain port or supporting multiple policy implementations; a small concrete class suffices when there is one decision. Names should reflect domain concepts such as `ApprovalPolicy`, `TransferPolicy`, or `OrderApproval`, rather than a vague utility bag with unclear responsibility.
 
-Khi quy tắc phát triển, hãy xem lại ranh giới aggregate. Nếu một domain service liên tục thao tác sâu vào nhiều entity và phải tự giữ mọi invariant, đó có thể là dấu hiệu mô hình cần được tổ chức lại, không chỉ cần chia nhỏ method.
+As rules evolve, revisit aggregate boundaries. If a domain service continually reaches deep into multiple entities and enforces all invariants itself, that may signal the model needs restructuring rather than merely splitting methods.
 
-## 16. Bài tập áp dụng và tiêu chí tự đánh giá
+## 16. Applied Exercises and Self-Evaluation Criteria
 
-Các bài tập mở rộng từ mô hình:
+Exercises extending the model:
 
-1. Thêm yêu cầu hai người phê duyệt độc lập cho đơn vượt một ngưỡng. Xác định nơi lưu các lần duyệt, điều kiện không trùng người và trạng thái hoàn tất.
-2. Thêm ngân sách theo ngày. Chỉ ra dữ liệu cần đặt chỗ/khóa chung để hai đơn khác nhau không cùng vượt tổng hạn mức.
-3. Cho phép thay đổi giá sau khi gửi duyệt. Xác định cần hủy hiệu lực phê duyệt cũ hay tạo phiên bản đơn mới; kiểm tra việc client phát lại lệnh trên phiên bản cũ.
-4. Triển khai idempotency cho handler, bao gồm cùng key khác nội dung, key ở tenant khác và retry sau commit.
-5. Thay authority snapshot bằng dữ liệu có revision, rồi mô tả chính sách thu hồi quyền đồng thời với phê duyệt.
+1. Require two independent approvers for orders above a threshold. Specify where approvals are stored, non-duplicate person rules, and completion state.
+2. Add a daily budget. Identify the shared reservation/locking data needed so two separate orders cannot jointly exceed the total limit.
+3. Allow price changes after submission. Specify whether prior approvals are invalidated or a new order revision is created; test clients replaying commands against old versions.
+4. Implement idempotency for the handler, covering same key with different content, same key across tenants, and post-commit retries.
+5. Replace the authority snapshot with revisioned data, and specify a policy for permission revocation occurring concurrently with approval.
 
-Khi hoàn thành một thiết kế, hãy chỉ ra được: nguồn dữ kiện nào đáng tin cậy; aggregate giữ invariant nào; domain service quyết định điều gì; application service mở ranh giới transaction ở đâu; adapter ngăn tranh chấp bằng cách nào; và kiểm thử nào chứng minh request bị từ chối không làm thay đổi nghiệp vụ.
+When completing a design, clearly identify: which fact sources are trustworthy; which invariants the aggregate holds; what the domain service decides; where the application service opens transaction boundaries; how adapters prevent races; and which tests prove rejected requests make no business state changes.

@@ -1,41 +1,41 @@
 # Regional rule variation
 
-## 1. Quy tắc nghiệp vụ thay đổi theo vùng như thế nào?
+## 1. How do business rules vary by region?
 
-**Regional rule variation** là việc cùng một thao tác nghiệp vụ phải áp dụng tập điều kiện khác nhau tùy phạm vi thị trường, chủ thể kinh doanh, nơi cung cấp dịch vụ hoặc các yếu tố liên quan đã được xác định. Trong chương **Compliance**, vấn đề không chỉ là có nhiều bộ cấu hình, mà là chứng minh hệ thống chọn đúng bộ quy tắc và không cho người dùng tự chuyển sang bộ dễ hơn.
+**Regional rule variation** is the requirement for the same business operation to apply different sets of conditions depending on market scope, business entity, service delivery location, or other defined factors. In the **Compliance** chapter, the challenge is not merely supporting multiple configuration sets, but proving the system selects the right rule set and prevents users from switching themselves into a laxer one.
 
-Ví dụ, một sản phẩm có thể đặt thời hạn hủy đơn và ngưỡng phê duyệt hoàn tiền khác nhau giữa các thị trường. Nếu máy chủ chọn quy tắc từ header `X-Region` do client gửi, người dùng có thể đổi header để xin hạn mức cao hơn, bỏ qua phê duyệt hoặc mở lại một thao tác đã hết thời hạn.
+For example, a product may set different order-cancellation deadlines and refund-approval thresholds across markets. If the server selects rules from a client-supplied `X-Region` header, a user could change the header to gain a higher limit, skip approval, or reopen an expired action.
 
-Trong bảo mật logic nghiệp vụ, cần bảo vệ đồng thời:
+In business logic security, you must protect all of the following simultaneously:
 
-- **Tính đúng của phạm vi áp dụng:** quyết định dựa trên ngữ cảnh nghiệp vụ đáng tin cậy.
-- **Tính đúng của quy tắc:** dùng phiên bản, mốc thời gian và cách kết hợp đã được xác nhận.
-- **Tính nhất quán khi thực thi:** API, worker, công cụ quản trị và đường retry áp dụng cùng quyết định phù hợp.
-- **Các invariant xuyên vùng:** phân quyền theo đối tượng, giới hạn tiền, chuyển trạng thái và chống lặp vẫn được giữ.
+- **Correctness of applicability scope:** decisions rely on trusted business context.
+- **Correctness of rules:** use confirmed versions, timestamps, and combination rules.
+- **Enforcement consistency:** APIs, workers, admin tools, and retry paths apply the exact matching decision.
+- **Cross-regional invariants:** object-level authorization, monetary limits, state transitions, and deduplication still hold.
 
-Bài học dùng hai thị trường giả định `MKT-A` và `MKT-B`. Các thời hạn, ngưỡng tiền và mã policy đều là **chính sách thương mại minh họa của một sản phẩm**, không mô tả luật của quốc gia nào. Khi triển khai yêu cầu bên ngoài, tổ chức cần xác nhận nguồn, phiên bản, phạm vi và cách diễn giải trước khi chuyển thành quy tắc kỹ thuật.
+This lesson uses two hypothetical markets, `MKT-A` and `MKT-B`. All deadlines, monetary thresholds, and policy codes are **illustrative commercial policies of a product**, not descriptions of any country's laws. When implementing external requirements, organizations must confirm the source, version, scope, and interpretation before translating them into technical rules.
 
-## 2. Phân biệt thị trường, thẩm quyền áp dụng và vùng hạ tầng
+## 2. Distinguishing market, governing jurisdiction, and infrastructure region
 
-Một trường `region` duy nhất thường không đủ diễn tả ngữ cảnh cần thiết:
+A single `region` field rarely captures the full context required:
 
-| Khái niệm | Vai trò | Điều không nên suy luận tự động |
+| Concept | Role | What must not be inferred automatically |
 | --- | --- | --- |
-| Business market | Thị trường hoặc kênh bán mà giao dịch được thiết lập | Không nhất thiết trùng nơi người dùng đang truy cập |
-| Merchant entity | Pháp nhân hoặc đơn vị bán hàng chịu trách nhiệm giao dịch | Không được đổi chỉ bằng lựa chọn ngôn ngữ |
-| Customer jurisdiction context | Thông tin khách hàng có liên quan đến phạm vi quy tắc | Không được xác định chắc chắn chỉ từ IP |
-| Delivery/service location | Nơi giao hàng hoặc cung cấp dịch vụ theo dữ liệu đã xác minh | Không phải lúc nào cũng quyết định mọi quy tắc của giao dịch |
-| Deployment region | Vùng máy chủ, database hoặc worker đang chạy | Không tự quyết định quyền hủy đơn hay hạn mức hoàn tiền |
-| Locale | Ngôn ngữ, định dạng ngày hoặc cách hiển thị số | Không phải căn cứ cấp thêm quyền nghiệp vụ |
-| Currency | Đơn vị tiền tệ của giao dịch | Không đủ để xác định thị trường hoặc bộ yêu cầu áp dụng |
+| Business market | Market or sales channel where the transaction was established | Does not necessarily match where the user is currently accessing from |
+| Merchant entity | Legal entity or selling unit responsible for the transaction | Must not change merely through language selection |
+| Customer jurisdiction context | Customer details relevant to rule applicability | Cannot be determined reliably from IP alone |
+| Delivery/service location | Where goods are delivered or services rendered per verified data | Does not always govern every rule of the transaction |
+| Deployment region | Region where servers, databases, or workers run | Does not determine cancellation rights or refund approval limits |
+| Locale | Language, date formatting, or number display | Not grounds for granting additional business permissions |
+| Currency | Transaction currency unit | Insufficient to identify the market or applicable requirement set |
 
-Một đơn có thể được bán bởi một merchant entity, giao tới nơi khác và được xử lý ở một cụm máy chủ thứ ba. Bộ phận nghiệp vụ có trách nhiệm xác định yếu tố nào quyết định từng nhóm quy tắc; kỹ thuật không nên tự đặt một thứ tự chung cho mọi tình huống.
+An order may be sold by one merchant entity, delivered elsewhere, and processed in a third server cluster. Business owners are responsible for defining which factors govern each rule group; engineering should not invent a universal precedence order for every situation.
 
-### 2.1. Phân loại độ tin cậy của dữ liệu
+### 2.1. Classifying data trustworthiness
 
-Ngữ cảnh do máy chủ lưu khi tạo đơn, tài khoản merchant đã cấu hình và thông tin đã được kiểm chứng là nguồn khác với query parameter, cookie, locale hoặc địa chỉ do client vừa nhập. Dữ liệu client có thể là đầu vào cần xác minh, nhưng không tự trở thành kết luận về phạm vi áp dụng.
+Server-persisted context from order creation, configured merchant accounts, and verified information belong to a different trust class than query parameters, cookies, locales, or newly typed client addresses. Client data may be an input requiring verification, but never becomes the conclusion on applicability scope by itself.
 
-Ví dụ client gửi:
+For example, a client sends:
 
 ```http
 POST /orders/O-731/refunds
@@ -45,153 +45,153 @@ Accept-Language: vi-VN
 {"amount": 1200000, "currency": "VND"}
 ```
 
-Nếu đơn `O-731` có ngữ cảnh đã xác nhận thuộc `MKT-B`, header trên không được làm máy chủ đổi sang policy của `MKT-A`. Máy chủ vẫn phải xác thực actor, kiểm tra quyền trên đơn và sử dụng dữ liệu tiền của giao dịch đã lưu.
+If order `O-731` has verified context belonging to `MKT-B`, that header must not make the server switch to `MKT-A` policy. The server must still authenticate the actor, verify authorization on the order, and use stored transaction monetary data.
 
-### 2.2. Ngữ cảnh phải có lịch sử thay đổi
+### 2.2. Context must preserve change history
 
-Một snapshot hữu ích có thể gồm `merchant_entity_id`, `sales_market`, thông tin địa điểm cần thiết, loại sản phẩm, currency, mốc hợp đồng và tham chiếu bằng chứng xác minh. Lưu thêm `context_version` cùng nguồn của các thuộc tính quan trọng.
+A useful snapshot might include `merchant_entity_id`, `sales_market`, necessary location fields, product type, currency, contract milestones, and verification evidence references. Also store `context_version` and the provenance of critical attributes.
 
-Không phải mọi thuộc tính đều bất biến vĩnh viễn. Khi cho phép đổi nơi giao hàng hoặc merchant entity, phải có quy trình xác thực, phân quyền, kiểm tra trạng thái và đánh giá lại quy tắc liên quan. Không âm thầm ghi đè ngữ cảnh khiến một đơn cũ được hưởng policy mới chỉ vì người dùng sửa hồ sơ hiện tại.
+Not all attributes are permanently immutable. When delivery destination or merchant entity changes are permitted, enforce authentication, authorization, state checks, and re-evaluation of affected rules. Never silently overwrite context so an older order inherits a newer policy merely because a user edited their current profile.
 
-## 3. Tách invariant chung khỏi điều kiện theo thị trường
+## 3. Separating shared invariants from market-specific conditions
 
-Giả sử sản phẩm cho phép hủy đơn đã thanh toán nhưng chưa giao, rồi hoàn tiền theo một ý định có định danh riêng. Chính sách minh họa là:
+Suppose the product allows canceling paid but undelivered orders and refunding via an identified intent. The illustrative policy is:
 
-| Thuộc tính | `MKT-A` | `MKT-B` |
+| Attribute | `MKT-A` | `MKT-B` |
 | --- | --- | --- |
-| Thời lượng tiếp nhận yêu cầu hủy kể từ `paid_at` | 60 phút | 30 phút |
-| Ngưỡng hoàn tiền cần quản lý độc lập duyệt | Trên 2.000.000 VND | Trên 1.000.000 VND |
-| Đồng tiền hỗ trợ trong ví dụ | VND | VND |
-| Trạng thái đơn cho phép hủy | Đã thanh toán, chưa giao, chưa hủy | Đã thanh toán, chưa giao, chưa hủy |
+| Cancellation intake window from `paid_at` | 60 minutes | 30 minutes |
+| Refund threshold requiring independent manager approval | Above 2,000,000 VND | Above 1,000,000 VND |
+| Supported currency in example | VND | VND |
+| Order states eligible for cancellation | Paid, undelivered, uncanceled | Paid, undelivered, uncanceled |
 
-Hai thị trường cùng dùng VND có chủ đích: currency không phải khóa suy ra thị trường. Quy tắc thời gian ở đây dùng thời lượng thực, với điều kiện `request_received_at < paid_at + cancellation_duration`; request đúng thời điểm kết thúc đã nằm ngoài cửa sổ của chính sách minh họa này.
+Both markets intentionally use VND: currency is not a key to infer market. The time rule here uses elapsed duration with condition `request_received_at < paid_at + cancellation_duration`; a request arriving at the exact end boundary already falls outside this illustrative policy's window.
 
-Với khoản hoàn 1.200.000 VND, `MKT-A` không yêu cầu quản lý duyệt theo ngưỡng trên, còn `MKT-B` có yêu cầu. Dù ở đâu, những invariant sau không được bỏ qua:
+For a 1,200,000 VND refund, `MKT-A` does not require manager approval under this threshold, whereas `MKT-B` does. Regardless of location, these invariants cannot be skipped:
 
-1. Actor có quyền trên đúng đơn, payment và tenant liên quan.
-2. Số tiền lấy từ nguồn máy chủ, có currency hợp lệ và không vượt phần tiền có thể hoàn.
-3. Trạng thái nghiệp vụ cho phép thao tác; không gọi thẳng bước cuối để bỏ qua điều kiện.
-4. Phê duyệt bắt buộc, nếu có, đến từ người có quyền và gắn với đúng payload/version.
-5. Cùng một ý định không tạo hai khoản hoàn khi retry, đổi tuyến hoặc chạy lại worker.
-6. Kết quả chưa rõ sau timeout được đối soát, không bị coi là thất bại dứt khoát để mở khoản hoàn cạnh tranh.
+1. The actor holds authorization on the exact order, payment, and relevant tenant.
+2. Amount comes from server sources, has a valid currency, and stays within refundable funds.
+3. Business state permits the operation; callers cannot jump straight to the final step to bypass conditions.
+4. Mandatory approval, if required, comes from an authorized person and binds to the exact payload/version.
+5. The same intent does not create two refunds across retries, route changes, or worker restarts.
+6. Unknown outcomes after timeouts are reconciled rather than treated as terminal failures to open competing refunds.
 
-“Không cần quản lý duyệt theo ngưỡng” không có nghĩa là không cần phân quyền hoặc không cần kiểm tra giới hạn tiền. Regional policy chỉ quyết định những điều kiện thuộc phạm vi của nó.
+“No threshold-based manager approval required” does not mean no authorization or no monetary limit checks. Regional policy governs only the conditions within its scope.
 
-## 4. Xác định tập quy tắc áp dụng
+## 4. Determining the applicable rule set
 
-### 4.1. Resolve từ ngữ cảnh nghiệp vụ, không từ tuyến mạng
+### 4.1. Resolve from business context, not network route
 
-Resolver nên nhận đối tượng đã được máy chủ xác định, loại thao tác và ngữ cảnh có phiên bản. Kết quả cần ghi rõ policy nào áp dụng, tại sao và còn thiếu dữ liệu gì.
+The resolver should accept a server-identified object, operation type, and versioned context. Outputs must state which policy applied, why, and what data if any is missing.
 
 ```text
-Đối tượng + loại thao tác + ngữ cảnh đã xác minh
-  -> tiêu chí xác định phạm vi
-  -> tập policy và phiên bản cần áp dụng
-  -> quyết định cùng nghĩa vụ bổ sung
+Object + operation type + verified context
+  -> scope-determining criteria
+  -> applicable policy set and version
+  -> decision and supplemental obligations
 ```
 
-Một request được cân bằng tải sang cụm khác không nên tự đổi thị trường của đơn. Nếu có dịch vụ xác định policy dùng chung, cần bảo vệ cả API của dịch vụ đó và dữ liệu đầu vào; không cho downstream worker ghi đè kết luận bằng một header chưa kiểm chứng.
+A request load-balanced to another cluster must not alter the order's market. If a shared policy-resolution service exists, protect both its API and its inputs; never let a downstream worker override the conclusion using an unverified header.
 
-### 4.2. Không dùng quy tắc “luôn chọn chặt nhất” một cách máy móc
+### 4.2. Do not mechanically apply a “strictest rule always wins” heuristic
 
-Một số điều kiện là giới hạn, một số là quyền của khách hàng, một số là nghĩa vụ phải thực hiện. Thời hạn ngắn hơn hoặc từ chối nhiều hơn không tự bảo đảm đáp ứng yêu cầu. Một policy có thể yêu cầu cung cấp một quyền lợi rộng hơn thay vì hạn chế thêm.
+Some conditions are limits, some are customer entitlements, and some are mandatory obligations. Shorter windows or more denials do not automatically ensure compliance. A policy may require offering a broader entitlement rather than tighter restrictions.
 
-Khi có nhiều bộ quy tắc liên quan, cần một cách kết hợp đã được xác nhận: quy tắc nào áp dụng cho khía cạnh nào, có ưu tiên nào, trường hợp xung đột xử lý ra sao. Không dùng `min(window)` hoặc `max(approval_level)` làm lời giải mặc định cho mọi sự khác biệt.
+When multiple rule sets intersect, define a confirmed combination method: which rule governs which aspect, what precedence applies, and how conflicts are resolved. Never use `min(window)` or `max(approval_level)` as a default answer for all differences.
 
-Ví dụ, ngưỡng duyệt nội bộ và điều kiện tiếp nhận hủy có thể là hai quyết định riêng. Quyền hủy được chấp nhận không tự bỏ yêu cầu kiểm soát việc thực hiện hoàn tiền; đồng thời quy trình duyệt nội bộ không nên làm mất dấu thời điểm khách hàng đã gửi yêu cầu hợp lệ.
+For instance, internal approval thresholds and cancellation eligibility criteria may be two separate decisions. An accepted cancellation entitlement does not remove internal refund execution controls; conversely, internal approval workflows must not erase the timestamp proving the customer submitted a valid request on time.
 
-### 4.3. Dữ liệu thiếu hoặc xung đột phải có trạng thái rõ ràng
+### 4.3. Missing or conflicting data must have explicit states
 
-| Tình huống | Hành vi thiết kế phù hợp |
+| Situation | Appropriate design behavior |
 | --- | --- |
-| Có ngữ cảnh và policy hợp lệ, nhất quán | Đánh giá theo tập quy tắc đã xác định |
-| Client tự khai thị trường khác với đơn | Không đổi phạm vi chỉ vì dữ liệu tự khai; ghi nhận sai lệch nếu cần |
-| Thiếu thuộc tính bắt buộc để xác định policy | Chuyển trạng thái cần làm rõ, không dùng mặc định dễ hơn |
-| Nhiều policy xung đột mà chưa có cách kết hợp | Chuyển rà soát có trách nhiệm, không chọn tùy thứ tự cấu hình |
-| Policy service không khả dụng | Dùng snapshot/cache đã được cho phép theo thiết kế hoặc hoãn bước nhạy cảm; không tự nới điều kiện |
+| Valid, consistent context and policy | Evaluate per resolved rule set |
+| Client self-declares a market different from the order | Do not change scope based on self-declared data; log mismatch if needed |
+| Required attribute missing to resolve policy | Transition to a clarification-needed state; do not fall back to a laxer default |
+| Multiple policies conflict with no combination rule | Route to accountable review; never pick by arbitrary config order |
+| Policy service unavailable | Use design-approved snapshot/cache or defer sensitive steps; never auto-relax conditions |
 
-Khi cần hoãn, hãy lưu yêu cầu và thời điểm tiếp nhận đáng tin cậy, trả trạng thái dễ hiểu và có thời hạn xử lý nội bộ. Chặn side effect chưa đủ điều kiện không có nghĩa phải làm mất yêu cầu hoặc tự coi khách hàng chưa từng gửi yêu cầu. Nhánh rà soát phải có người chịu trách nhiệm và đường hoàn tất.
+When deferring, store the request and trusted receipt timestamp, return a clear status, and set an internal SLA. Blocking an unready side effect does not mean dropping the request or pretending the customer never submitted it. Review branches must have accountable owners and completion paths.
 
-## 5. Phiên bản policy và mốc thời gian áp dụng
+## 5. Policy versions and applicable timestamps
 
-### 5.1. Phân biệt thời điểm chọn policy với thời điểm đánh giá điều kiện
+### 5.1. Distinguish policy selection time from condition evaluation time
 
-Một quyết định thường có nhiều mốc:
+A decision often involves multiple milestones:
 
-- `contract_at`: thời điểm hình thành giao dịch theo định nghĩa của sản phẩm.
-- `paid_at`: mốc thanh toán đáng tin cậy dùng cho cửa sổ hủy trong ví dụ.
-- `request_received_at`: thời điểm máy chủ tiếp nhận yêu cầu hợp lệ.
-- `decision_at`: thời điểm hệ thống đưa ra quyết định.
-- `execution_at`: thời điểm worker thực hiện hoặc gửi lệnh ra ngoài.
+- `contract_at`: time the transaction formed per product definition.
+- `paid_at`: trusted payment timestamp used for the cancellation window in this example.
+- `request_received_at`: time the server received a valid request.
+- `decision_at`: time the system rendered the decision.
+- `execution_at`: time a worker executed or dispatched externally.
 
-Trong ví dụ, chính sách thương mại có thể được chọn theo mốc giao dịch của đơn, còn điều kiện còn hạn hủy được tính bằng `request_received_at` so với `paid_at`. Nếu queue chậm mười phút, dùng thời điểm worker chạy thay cho thời điểm tiếp nhận sẽ cho kết quả khác dù khách hàng đã gửi yêu cầu đúng hạn.
+In the example, commercial policy may be selected based on the order's transaction milestone, whereas cancellation window eligibility compares `request_received_at` against `paid_at`. If a queue lags by ten minutes, evaluating against worker execution time instead of receipt time yields a different answer even though the customer submitted on time.
 
-Không mặc định mọi quy tắc đều được đóng băng theo lúc tạo đơn. Cũng không mặc định mọi quy tắc đều dùng phiên bản mới nhất lúc worker chạy. Cần định nghĩa cơ sở thời gian cho từng nhóm yêu cầu, bao gồm quy tắc về các lệnh đang chờ khi có thay đổi cần áp dụng ngay.
+Do not assume every rule freezes at order creation. Nor assume every rule uses the latest version active when a worker runs. Define the time basis per requirement group, including transition rules for pending commands when urgent changes take effect immediately.
 
-Lưu version hoặc digest của policy thực sự đã được đánh giá, phiên bản ngữ cảnh, dữ liệu đầu vào cần thiết và lý do quyết định. Giữ khả năng tái hiện quyết định cũ bằng đúng phiên bản đó thay vì chỉ đọc cấu hình hiện tại.
+Persist the policy version or digest actually evaluated, context version, necessary input fields, and decision rationale. Preserve the ability to reproduce historical decisions using that exact version rather than merely reading current config.
 
-### 5.2. Thay đổi policy cần có quy tắc chuyển tiếp
+### 5.2. Policy changes require transition rules
 
-Giả sử ngưỡng duyệt `MKT-B` thay đổi trong khi có refund đã tạo nhưng chưa thực hiện. Thiết kế phải trả lời:
+Suppose the `MKT-B` approval threshold changes while created refunds await execution. Design must answer:
 
-- Yêu cầu nào giữ quyết định cũ, yêu cầu nào phải đánh giá lại?
-- Approval cũ còn hợp lệ với payload và phiên bản quyết định mới không?
-- Outbox đã commit nhưng chưa gửi được xử lý thế nào?
-- Refund đang `UNKNOWN` sau khi có thể đã gửi có được thay đổi không?
+- Which requests retain the old decision, and which require re-evaluation?
+- Are old approvals still valid against payloads and new decision versions?
+- How are committed yet unsent outbox items handled?
+- Can an `UNKNOWN` refund possibly already sent be modified?
 
-Nếu cần đánh giá lại, tạo dấu vết chuyển tiếp rõ ràng và giữ nguyên liên kết operation. Không biến việc cập nhật policy thành một lệnh hoàn tiền mới. Khi provider có thể đã thực hiện, ưu tiên xác minh kết quả; không gửi lệnh thay thế theo bộ quy tắc mới trong lúc kết quả cũ chưa rõ.
+If re-evaluation is required, create a clear transition trail while keeping the operation link stable. Never turn a policy update into a new refund command. When the provider may already have executed, prioritize outcome verification; never dispatch a replacement command under the new rule set while the old outcome remains unknown.
 
-### 5.3. Thời lượng, ngày địa phương và tiền tệ
+### 5.3. Durations, local calendar days, and currencies
 
-“Trong 24 giờ” và “đến cuối ngày làm việc tiếp theo” là hai quy tắc khác nhau. Quy tắc theo ngày địa phương cần múi giờ được cấu hình, lịch làm việc nếu có và cách xử lý thời điểm nhập nhằng. Đừng thay bằng một UTC offset cố định hoặc tự nhân số ngày với 24 giờ cho mọi trường hợp.
+“Within 24 hours” and “by end of next business day” are two different rules. Local-calendar rules require configured timezones, business calendars if applicable, and ambiguity handling (e.g., DST). Never substitute a fixed UTC offset or blindly multiply days by 24 hours for all cases.
 
-Với thời lượng của ví dụ, lưu timestamp chuẩn và dùng đồng hồ máy chủ được kiểm soát. Timestamp do client gửi không được tự thay thế thời điểm tiếp nhận. Nếu cho phép người dùng bổ sung bằng chứng thời gian, đó phải là quy trình xác minh riêng.
+For the example's elapsed durations, store canonical timestamps and use a controlled server clock. Client-supplied timestamps must not replace receipt time. If users are permitted to submit supplemental timing evidence, that must be a separate verification workflow.
 
-Ngưỡng tiền phải chỉ rõ currency và đơn vị. Không so sánh số minor unit của VND với số của một đồng tiền khác. Nếu sản phẩm dùng chuyển đổi tiền tệ để xét ngưỡng, phải định nghĩa nguồn tỷ giá, mốc chốt, cách làm tròn và phiên bản dữ liệu; nếu chưa đủ thông tin thì không tự coi hai số là tương đương.
+Monetary thresholds must specify currency and unit. Never compare VND minor units directly against numbers from another currency. If a product converts currencies for threshold evaluation, define the rate source, valuation timestamp, rounding mode, and data version; if information is incomplete, never assume two figures are equivalent.
 
-## 6. Kiến trúc thực thi nhất quán
+## 6. Consistent enforcement architecture
 
-### 6.1. Tách quyết định policy khỏi quyền thực hiện
+### 6.1. Separate policy decisions from execution authority
 
-Một policy engine có thể trả về:
+A policy engine may return:
 
-| Kết quả | Ý nghĩa trong thiết kế minh họa |
+| Outcome | Meaning in illustrative design |
 | --- | --- |
-| `ALLOW` | Điều kiện vùng đã thỏa mãn trong phạm vi đánh giá |
-| `NEEDS_APPROVAL` | Cần phê duyệt phù hợp trước khi chấp nhận lệnh thực hiện |
-| `DENY` | Điều kiện đã xác định không cho phép thao tác này |
-| `REVIEW` | Thiếu dữ liệu, policy xung đột hoặc chưa đủ căn cứ tự quyết định |
+| `ALLOW` | Regional conditions satisfied within evaluation scope |
+| `NEEDS_APPROVAL` | Appropriate approval required before accepting execution command |
+| `DENY` | Confirmed conditions forbid this operation |
+| `REVIEW` | Missing data, conflicting policies, or insufficient grounds to decide automatically |
 
-`ALLOW` của bộ quy tắc vùng không cấp quyền truy cập đối tượng. Chỉ thực hiện nghiệp vụ sau khi quyền, trạng thái, ngân sách, approval và các điều kiện chung đều thỏa mãn. Trạng thái xử lý của workflow cũng cần tách khỏi kết quả policy: yêu cầu đang chờ duyệt chưa phải refund đã thực hiện.
+An `ALLOW` from regional rules does not grant object access permission. Execute business actions only after authorization, state, budget, approvals, and global preconditions all pass. Workflow processing state must also remain distinct from policy outcome: a request awaiting approval is not an executed refund.
 
-### 6.2. Kiểm soát ranh giới transaction
+### 6.2. Controlling transaction boundaries
 
-Một luồng thực thi có thể tổ chức như sau:
+An execution flow can be structured as:
 
-1. Xác thực actor và giới hạn truy cập theo tenant; resolve đối tượng rồi kiểm tra quyền theo đối tượng.
-2. Xác định ngữ cảnh nghiệp vụ có phiên bản và tập policy có thể áp dụng. Có thể chuẩn bị snapshot policy trước transaction để tránh gọi mạng trong lúc giữ khóa.
-3. Trong transaction ngắn, khóa hoặc kiểm soát phiên bản đơn/payment. Nếu dữ liệu đã đổi so với snapshot dùng để resolve, dừng quyết định cũ và đánh giá lại.
-4. Tính số tiền phía máy chủ, kiểm tra trạng thái, đánh giá policy, kiểm tra approval cần thiết và xử lý request key.
-5. Ghi quyết định cùng phiên bản và thời điểm tiếp nhận. Nếu chưa đủ điều kiện, tạo trạng thái chờ phù hợp. Khi chấp nhận lệnh thực hiện refund, giữ chỗ tiền nguyên tử và ghi outbox cùng transaction.
-6. Worker thực hiện lệnh đã lưu, gọi provider ngoài transaction cơ sở dữ liệu và áp dụng kết quả với cơ chế chống lặp.
+1. Authenticate actor and enforce tenant isolation; resolve object and check object-level authorization.
+2. Determine versioned business context and applicable policy set. Policy snapshots may be prepared before the transaction to avoid network calls while holding locks.
+3. Inside a short transaction, lock or version-check the order/payment. If data changed relative to the snapshot used for resolution, abort the stale decision and re-evaluate.
+4. Compute monetary amounts server-side, check state, evaluate policies, verify required approvals, and process the request key.
+5. Persist the decision alongside version and receipt timestamp. If conditions are not yet met, write an appropriate pending state. When accepting the refund execution command, reserve funds atomically and write the outbox in the same transaction.
+6. Workers execute stored commands, call the provider outside the database transaction, and apply outcomes with deduplication.
 
-Chính sách kích hoạt phiên bản mới phải phối hợp với cơ sở thời gian đã định nghĩa. Nếu có một thay đổi bắt buộc ảnh hưởng các quyết định mới, cần cơ chế kiểm tra phiên bản hoặc mốc kích hoạt đủ mạnh trước khi commit. Không chỉ dựa vào giả định mọi cache ở mọi instance đã cập nhật đồng thời.
+New-version activation policies must align with the defined time basis. If a mandatory change affects new decisions, use strong version checks or activation milestones prior to commit rather than assuming caches across all instances update simultaneously.
 
-Không giữ transaction cơ sở dữ liệu trong suốt lần gọi provider rồi cho rằng rollback sẽ hủy khoản hoàn ở bên ngoài. Sau lỗi mạng hoặc tiến trình chết, phục hồi bằng operation đã lưu, định danh provider và đối soát.
+Never hold a database transaction open across a provider call assuming a rollback cancels external refunds. After network errors or process crashes, recover using stored operations, provider identifiers, and reconciliation.
 
-### 6.3. Quyết định có thể chuyển tuyến, ý định nghiệp vụ phải ổn định
+### 6.3. Decisions may reroute; business intents must stay stable
 
-Khóa idempotency ở API cần scope rõ ràng, chẳng hạn tenant, principal, loại thao tác và request key. Fingerprint phải gắn với đối tượng cùng dữ liệu có ý nghĩa. Nếu client giữ key nhưng đổi payload, hệ thống phát hiện xung đột thay vì sửa operation cũ.
+API idempotency keys need clear scope—such as tenant, principal, operation type, and request key. Fingerprints must bind to the object and meaningful fields. If a client reuses a key while changing the payload, detect the conflict instead of mutating the old operation.
 
-Không dùng vùng do client chọn để chia namespace chống lặp theo cách cho phép cùng ý định tạo lại ở vùng khác. Đổi `X-Region`, locale hoặc điểm truy cập không được trở thành cách tạo refund độc lập thứ hai.
+Never use a client-selected region to partition deduplication namespaces in a way that lets the same intent recreate elsewhere. Changing `X-Region`, locale, or ingress endpoint must not become a way to spawn a second independent refund.
 
-Khi gọi provider, lưu cả khóa ổn định, account, môi trường và định danh giao dịch cần thiết. Nếu khóa chỉ được provider bảo vệ trong một account, chuyển sang account hoặc provider khác sau timeout có thể tạo khoản hoàn mới. Chuyển tuyến hạ tầng không tự mở rộng phạm vi bảo vệ của khóa.
+When calling providers, persist stable keys, accounts, environments, and required transaction identifiers. If a key is only deduplicated by the provider within one account, failing over to another account or provider after a timeout can create a new refund. Infrastructure rerouting does not widen a key's protection scope.
 
-Giới hạn tiền cũng phải có nguồn quyết định nhất quán theo payment. Nếu hai vùng mỗi nơi tự giữ một bộ đếm riêng cho cùng khoản thu, cả hai có thể cùng thấy đủ số dư và hoàn vượt ngân sách. Cần authority hoặc cơ chế đồng bộ bảo vệ invariant đã được thiết kế rõ ràng; một bản sao dữ liệu trễ không đủ để cấp ngân sách độc lập.
+Monetary limits must also have a consistent decision authority per payment. If two regions maintain separate counters for the same capture, both could see sufficient balance and over-refund. Design an explicit authority or synchronization mechanism protecting the invariant; a lagged replica is insufficient to allocate budget independently.
 
-## 7. Ví dụ cấu hình và quản trị policy
+## 7. Example configuration and policy governance
 
-YAML sau chỉ minh họa cấu trúc của bộ quy tắc thương mại giả định. Nó không phải metadata của bài học hoặc mô tả yêu cầu pháp lý thực tế.
+The YAML below only illustrates the structure of a hypothetical commercial rule set. It is not lesson metadata or a specification of real legal obligations.
 
 ```yaml
 policy_id: cancellation-refund-demo
@@ -218,21 +218,21 @@ markets:
       independent_approval_if_amount_greater_than_minor: 1000000
 ```
 
-Bộ cấu hình này chỉ chứa điều kiện theo thị trường. Phân quyền, state machine, ngân sách và chống lặp vẫn thuộc kiểm soát chung. Không suy ra rằng một thuộc tính vắng mặt trong YAML có nghĩa kiểm soát tương ứng đã bị tắt.
+This configuration holds only market-specific conditions. Authorization, state machines, budgets, and deduplication remain part of shared controls. Never infer that an attribute absent from this YAML means the corresponding control is disabled.
 
-Policy cần được quản trị như một thay đổi có thể tác động đến tiền và quyền người dùng:
+Policies must be governed as changes capable of impacting money and user rights:
 
-- Kiểm tra schema, kiểu dữ liệu, thị trường được hỗ trợ, giá trị âm, currency và các thuộc tính bắt buộc.
-- Phát hiện khoảng hiệu lực chồng lấn, thiếu phiên bản hoặc trường hợp không có quy tắc phù hợp.
-- Rà soát nghiệp vụ và kỹ thuật theo trách nhiệm; ghi người đề xuất, người phê duyệt và lý do thay đổi.
-- Liên kết yêu cầu nguồn, phạm vi và bộ test liên quan; giữ lịch sử phiên bản đã phát hành.
-- Kiểm soát quyền sửa, kích hoạt và rollback; theo dõi digest policy trên các instance.
+- Validate schemas, types, supported markets, negative values, currencies, and mandatory fields.
+- Detect overlapping effective windows, missing versions, or unmapped gaps.
+- Conduct business and technical reviews per accountability; record proposer, approver, and change rationale.
+- Link source requirements, scope, and relevant test suites; retain history of published versions.
+- Control permissions to edit, activate, and roll back; monitor policy digests across running instances.
 
-Chữ ký hoặc hash của gói policy giúp xác minh tính toàn vẹn theo cơ chế đã thiết kế, nhưng không chứng minh nội dung chính sách đã được diễn giải đúng. Một cấu hình sai được ký hợp lệ vẫn có thể gây lỗi nghiệp vụ.
+Signatures or hashes on policy bundles verify integrity within their design, but do not prove policy content was interpreted correctly. A validly signed wrong configuration still causes business errors.
 
-## 8. Mã giả đánh giá một phần điều kiện vùng
+## 8. Pseudocode evaluating part of regional conditions
 
-Đoạn Java sau chỉ minh họa hàm đánh giá cửa sổ hủy và ngưỡng duyệt của ví dụ. Ngữ cảnh, amount và timestamp được máy chủ chuẩn bị từ dữ liệu đáng tin cậy. Các lớp và hàm là mã giả, không phải triển khai đầy đủ.
+The Java snippet below illustrates only the cancellation-window and approval-threshold evaluator for the example. Context, amount, and timestamps are prepared by the server from trusted data. Classes and methods are pseudocode, not a complete implementation.
 
 ```java
 RegionalDecision evaluateRegionalConditions(
@@ -267,133 +267,133 @@ RegionalDecision evaluateRegionalConditions(
 }
 ```
 
-Đường gọi hàm vẫn phải kiểm tra amount dương, ngân sách hoàn, quyền trên đối tượng, trạng thái đơn và sự hợp lệ của approval. Khi kết quả là `NEEDS_APPROVAL`, việc người dùng truyền thêm `approved=true` không đáp ứng nghĩa vụ; phải xác minh bản ghi phê duyệt do máy chủ quản lý, người duyệt và payload/version liên quan.
+The caller path must still verify positive amounts, refund budgets, object-level authorization, order state, and approval validity. When the result is `NEEDS_APPROVAL`, a client passing `approved=true` does not satisfy the obligation; the server must verify a server-managed approval record, approver, and matching payload/version.
 
-Hàm được dùng cho một chính sách minh họa có cửa sổ hủy đơn giản. Sản phẩm có ngoại lệ hoặc tập quy tắc phức tạp cần resolver và mô hình quyết định tương ứng, không được coi nhánh `DENY` ở đây là lời giải chung cho mọi yêu cầu hủy.
+This function serves a simple illustrative cancellation-window policy. Products with exceptions or complex rule sets need appropriate resolvers and decision models; never treat the `DENY` branch here as a universal answer for every cancellation request.
 
-## 9. Các đường lách quy tắc thường gặp
+## 9. Common rule-bypass vectors
 
-### 9.1. Chọn vùng bằng thuộc tính hiển thị
+### 9.1. Selecting region from display attributes
 
-Nếu backend dùng locale, domain giao diện hoặc cookie để chọn ngưỡng duyệt, actor có thể chuyển giao diện rồi gửi lại request. Kiểm soát đúng là resolve policy từ đối tượng nghiệp vụ và dữ liệu đã xác nhận; thuộc tính hiển thị chỉ phục vụ trải nghiệm theo phạm vi được cho phép.
+If the backend uses locale, UI domain, or cookies to pick approval thresholds, an actor can switch UI views and resubmit. The right control resolves policies from the business object and verified data; display attributes serve presentation only within permitted scope.
 
-### 9.2. Sửa hồ sơ để đổi quy tắc cho giao dịch cũ
+### 9.2. Editing profile to switch rules on old orders
 
-Người dùng đổi địa chỉ tài khoản ngay trước khi hoàn tiền. Nếu hệ thống đọc địa chỉ hiện tại mà bỏ snapshot của đơn, giao dịch có thể bị áp dụng policy khác. Cần phân biệt dữ liệu liên hệ hiện tại với ngữ cảnh có hiệu lực của giao dịch và đánh giá mọi thay đổi ngữ cảnh qua quy trình phù hợp.
+A user updates their account address right before requesting a refund. If the system reads the current address and ignores the order snapshot, the transaction may get evaluated under a different policy. Separate current contact info from effective transaction context, and route any context updates through proper verification.
 
-### 9.3. Gọi đường có policy cũ hoặc bị bỏ qua
+### 9.3. Calling paths with stale or bypassed policies
 
-API chính có thể áp dụng policy mới nhưng endpoint cũ, script hỗ trợ hoặc worker đối soát vẫn dùng hằng số cũ. Kẻ tấn công hoặc người vận hành thiếu thông tin có thể đi qua đường này. Rà soát mọi nơi tạo cùng hiệu ứng và bảo đảm chúng có quyết định hợp lệ, đúng phiên bản, đúng phạm vi trách nhiệm.
+The primary API may enforce the new policy while a legacy endpoint, support script, or reconciliation worker still embeds old constants. Attackers or uninformed operators can hit that path. Inventory all places producing the same effect and ensure they enforce valid, properly versioned, properly scoped decisions.
 
-Việc dùng chung thư viện không đủ nếu một đường truyền `skipRegionalChecks=true` hoặc tự gán thị trường mặc định. Các ngoại lệ cần được định nghĩa, phân quyền và kiểm chứng riêng.
+Sharing a library is insufficient if one path passes `skipRegionalChecks=true` or supplies a hardcoded default market. Exceptions must be defined, authorized, and verified separately.
 
-### 9.4. Chuyển vùng để làm mất dấu chống lặp
+### 9.4. Switching regions to evade deduplication
 
-Một operation đã gửi tại cụm A bị timeout, sau đó request được gửi sang cụm B. Nếu B không tìm thấy operation vì dữ liệu phân mảnh theo vùng truy cập, nó có thể tạo refund mới. Cần ánh xạ request về authority của đối tượng hoặc cơ chế nhất quán phù hợp; không coi “không thấy trong bản sao cục bộ” là bằng chứng operation chưa tồn tại.
+An operation sent to cluster A times out, then the request is sent to cluster B. If B cannot find the operation because data is partitioned by ingress region, it might create a new refund. Map requests to the object's authority or use an appropriate consistency mechanism; never treat “not found in local replica” as proof an operation does not exist.
 
-Không chuyển provider/account để thử lại khoản tiền chưa rõ kết quả chỉ vì nhà cung cấp ở vùng khác đang khả dụng. Trước hết phải giải quyết trạng thái của ý định đã gửi.
+Never fail over to another provider/account to retry an unknown monetary outcome simply because another region's provider is healthy. Resolve the status of the already-sent intent first.
 
-### 9.5. Dùng policy để bỏ qua kiểm soát chung
+### 9.5. Using policy to bypass shared controls
 
-Một implementation có thể viết `if (region == MKT_A) allowRefund()` rồi bỏ toàn bộ state guard, quyền và giới hạn tiền. Nhánh vùng phải trả về điều kiện hoặc nghĩa vụ trong phạm vi của nó; command handler cuối cùng vẫn duy trì các invariant chung.
+An implementation might write `if (region == MKT_A) allowRefund()` and skip all state guards, authorization, and monetary limits. Regional branches must return conditions or obligations within their scope; the final command handler still enforces shared invariants.
 
-Tương tự, phê duyệt theo vùng không cho phép người duyệt thao tác tenant khác, cũng không hợp thức hóa khoản hoàn vượt phần tiền còn lại. Mỗi điều kiện có mục đích riêng và phải được kiểm tra ở đúng điểm thực thi.
+Similarly, regional approval does not authorize an approver to act on another tenant, nor legitimize refunds exceeding remaining funds. Every condition serves its own purpose and must be checked at the right enforcement point.
 
-## 10. Kiểm thử ranh giới, lạm dụng và thay đổi cấu hình
+## 10. Boundary, abuse, and configuration-change testing
 
-### 10.1. Ma trận kiểm thử tối thiểu
+### 10.1. Minimal test matrix
 
-| Nhóm kiểm thử | Tình huống | Điều cần chứng minh |
+| Test group | Scenario | What must be proven |
 | --- | --- | --- |
-| Chống giả mạo vùng | Đơn thuộc `MKT-B`, client gửi header/locale của `MKT-A` | Policy vẫn resolve từ ngữ cảnh đơn; khoản 1.200.000 VND vẫn cần duyệt |
-| Phân quyền theo đối tượng | Actor biết order ID của tenant khác | Không được đổi ngữ cảnh, tạo refund hoặc đọc dữ liệu ngoài quyền |
-| Biên thời gian | Gửi ngay trước, đúng và ngay sau deadline | Kết quả đúng quy ước biên đã công bố; dùng timestamp tiếp nhận đáng tin cậy |
-| Queue chậm | Nhận request còn hạn, worker chạy sau deadline | Không tự đổi mốc đánh giá thành thời điểm worker chạy; các điều kiện trạng thái khác vẫn được kiểm tra |
-| Biên số tiền | Amount đúng ngưỡng và lớn hơn ngưỡng một minor unit | Điều kiện `>` được áp dụng đúng; không sai do kiểu số hoặc làm tròn |
-| Currency khác | Đơn hoặc refund dùng currency không được cấu hình | Không so sánh mù với threshold VND; chuyển kết quả theo thiết kế đã xác định |
-| Thiếu ngữ cảnh | Không đủ dữ liệu hoặc policy không xác định | Không dùng mặc định dễ hơn; yêu cầu được giữ để làm rõ |
-| Thay đổi hồ sơ | Đổi địa chỉ tài khoản rồi yêu cầu refund đơn cũ | Không âm thầm thay policy của đơn bằng hồ sơ hiện tại |
-| Đua thay đổi ngữ cảnh | Context version đổi giữa resolve và commit | Quyết định dựa trên snapshot cũ không được commit như còn hợp lệ |
-| Thay policy | Một yêu cầu đang chờ duyệt qua mốc kích hoạt mới | Áp dụng đúng quy tắc chuyển tiếp, giữ lịch sử và kiểm tra approval liên quan |
-| Retry qua cụm khác | Gửi lại cùng operation sau timeout và chuyển tuyến | Không tạo refund độc lập thứ hai; khoản chưa rõ vẫn được đối soát |
-| Đường quản trị và batch | Thực hiện cùng nghiệp vụ qua công cụ khác API chính | Cùng invariant được bảo vệ; ngoại lệ có phạm vi và quyền rõ ràng |
-| Sự kiện trùng/sai thứ tự | Provider gửi kết quả lặp hoặc pending đến muộn | Không ghi sổ hai lần hoặc mở lại operation đã hoàn tất |
-| Policy service lỗi | Mất kết nối hoặc cache không đủ phiên bản | Hành vi dự phòng đúng thiết kế; không tự nới điều kiện và không làm mất yêu cầu |
+| Anti-region-spoofing | Order belongs to `MKT-B`; client sends `MKT-A` header/locale | Policy still resolves from order context; 1,200,000 VND still requires approval |
+| Object-level authorization | Actor knows another tenant's order ID | Cannot change context, create refund, or read out-of-scope data |
+| Time boundary | Submit just before, exactly at, and just after deadline | Matches published boundary convention; uses trusted receipt timestamp |
+| Slow queue | Request received in time; worker runs after deadline | Does not shift evaluation milestone to worker execution time; other state preconditions still checked |
+| Amount boundary | Amount equal to threshold and one minor unit above | `>` condition applies accurately; no numeric-type or rounding errors |
+| Alternate currency | Order or refund uses unconfigured currency | Does not blindly compare against VND thresholds; routes per design |
+| Missing context | Insufficient data or unresolved policy | Never defaults to laxer rule; request held for clarification |
+| Profile change | Edit account address then request refund on old order | Does not silently swap order's policy to current profile |
+| Concurrent context race | Context version changes between resolve and commit | Stale-snapshot decision cannot commit as valid |
+| Policy change | Pending-approval request crosses new activation milestone | Applies transition rules properly, preserves history, and checks related approvals |
+| Cross-cluster retry | Resend same operation after timeout and reroute | No second independent refund; unknown item still reconciled |
+| Admin and batch paths | Perform same operation via non-primary tools | Same invariants enforced; exceptions have clear scope and authz |
+| Duplicate / out-of-order events | Provider sends duplicate outcomes or late pending | Never double-posts or reopens completed operations |
+| Policy service outage | Lost connectivity or cache missing versions | Fallback behaves per design; never relaxes rules or drops requests |
 
-Khi kiểm thử thời gian, dùng đồng hồ điều khiển được. Khi kiểm thử cạnh tranh, dùng barrier hoặc cơ chế đồng bộ rõ ràng. Các kiểm tra transaction, giữ chỗ và ràng buộc dữ liệu cần bằng chứng với cơ sở dữ liệu phù hợp; kiểm tra refund trùng cần quan sát cả sổ provider/fake provider và dữ liệu nội bộ.
+Use controllable clocks for time tests. Use barriers or explicit synchronization for concurrency tests. Transaction, reservation, and constraint tests need evidence against an appropriate database; duplicate-refund tests must inspect both provider/fake-provider ledgers and internal data.
 
-Không chỉ kiểm tra mã HTTP. Với request bị chặn, xác nhận không có refund hoặc outbox ngoài điều kiện cho phép. Với request đang rà soát, xác nhận ý định và thời điểm tiếp nhận đã được lưu nhưng side effect chưa đủ điều kiện chưa được thực hiện.
+Never assert only HTTP codes. For blocked requests, confirm zero disallowed refunds or outbox entries. For requests under review, confirm intent and receipt time were saved without executing unready side effects.
 
-### 10.2. Các thuộc tính cần giữ trên nhiều bộ dữ liệu
+### 10.2. Properties to hold across datasets
 
-Ngoài test từng ví dụ, có thể kiểm tra các thuộc tính:
+Beyond individual examples, test properties such as:
 
-- Với cùng ngữ cảnh chuẩn và cùng phiên bản policy, đổi locale hoặc tuyến hạ tầng không đổi quyết định nghiệp vụ.
-- Mọi thị trường đều giữ quyền theo đối tượng, giới hạn tiền và chống lặp.
-- Cùng một operation được giao lại nhiều lần vẫn chỉ có hiệu ứng được phép một lần.
-- Thiếu dữ liệu bắt buộc không tự tạo một quyết định `ALLOW` không có căn cứ.
-- Một quyết định đã lưu có thể tái hiện từ policy, context và input snapshot tương ứng.
+- Given the same canonical context and policy version, changing locale or infrastructure route does not change the business decision.
+- All markets preserve object-level authorization, monetary limits, and deduplication.
+- Redelivering the same operation still yields at most one permitted effect.
+- Missing required data never fabricates an ungrounded `ALLOW` decision.
+- Any persisted decision can be reproduced from its corresponding policy, context, and input snapshot.
 
-Không dùng thuộc tính “policy mới luôn nghiêm hơn policy cũ” làm quy tắc chung. Chính sách hợp lệ có thể mở rộng quyền lợi hoặc thay cách đánh giá; cần kiểm tra chênh lệch theo mục tiêu và nguồn thay đổi cụ thể.
+Never use “newer policy is always stricter than older policy” as a universal rule. Valid policies may expand entitlements or alter evaluation criteria; inspect diffs against specific objectives and change sources.
 
-### 10.3. Đánh giá thay đổi mà không tạo side effect kép
+### 10.3. Evaluating changes without double side effects
 
-Trước khi kích hoạt, có thể chạy bộ dữ liệu đại diện qua policy cũ và mới để xem quyết định nào thay đổi. Nếu dùng shadow evaluation, nhánh shadow chỉ tính quyết định, không phát lệnh refund, giao hàng hoặc gửi thông báo nghiệp vụ như luồng chính.
+Before activation, run a representative dataset through old and new policies to see which decisions change. If using shadow evaluation, the shadow branch must only compute decisions—never issue refunds, trigger shipments, or send business notifications like the primary flow.
 
-Phân tích chênh lệch theo thị trường, loại thao tác, currency, thời điểm và lý do. Mỗi chênh lệch phải có giải thích mong đợi hoặc được xử lý như một vấn đề cần xem xét. Tỷ lệ quyết định giống nhau cao không tự chứng minh đúng nếu phần khác biệt rơi vào nhóm rủi ro quan trọng.
+Analyze diffs by market, operation type, currency, timestamp, and reason. Every diff must have an expected explanation or be triaged as an issue. A high match rate does not by itself prove correctness if the differences land in high-risk cohorts.
 
-## 11. Bằng chứng cho compliance và khả năng giải thích quyết định
+## 11. Compliance evidence and decision explainability
 
-Một bản ghi quyết định nên liên kết được ít nhất:
+A decision record should link at least:
 
-| Nhóm thông tin | Nội dung cần lưu hoặc tham chiếu |
+| Info group | Contents to store or reference |
 | --- | --- |
-| Đối tượng và danh tính | Operation, order/payment, actor, tenant; không dùng ID do client khai báo mà chưa resolve |
-| Ngữ cảnh áp dụng | Market, merchant entity, thuộc tính cần thiết, context version và nguồn xác minh |
-| Policy | Policy ID/version/digest, cơ sở chọn phiên bản và các rule liên quan |
-| Thời gian | Mốc giao dịch, thanh toán, tiếp nhận, quyết định và thực hiện theo nhu cầu tái hiện |
-| Điều kiện | Amount/currency từ máy chủ, trạng thái, approval hoặc nghĩa vụ chưa hoàn tất |
-| Kết quả | `ALLOW`, `DENY`, `NEEDS_APPROVAL` hoặc `REVIEW`, cùng reason code và giới hạn |
-| Hiệu ứng | Outbox, provider reference, trạng thái tiền tệ, lịch sử đối soát và khôi phục |
+| Object and identity | Operation, order/payment, actor, tenant; never trust unresolved client-declared IDs |
+| Applicable context | Market, merchant entity, necessary attributes, context version, and verification source |
+| Policy | Policy ID/version/digest, selection basis, and relevant rules |
+| Timing | Transaction, payment, receipt, decision, and execution milestones needed for reproduction |
+| Conditions | Server-side amount/currency, state, approvals, or unresolved obligations |
+| Outcome | `ALLOW`, `DENY`, `NEEDS_APPROVAL`, or `REVIEW`, with reason code and limitations |
+| Effect | Outbox, provider reference, monetary state, reconciliation and recovery history |
 
-Ví dụ có thể giải thích: “Operation R-92 thuộc đơn có context version 4 của `MKT-B`; policy `demo-v3` yêu cầu quản lý duyệt vì số tiền 1.200.000 VND vượt 1.000.000 VND; yêu cầu được nhận trong cửa sổ hủy; chưa có approval phù hợp nên chưa gửi lệnh refund.” Kết luận đó cụ thể hơn một dòng log `region=B, rejected` và phân biệt rõ điều kiện thời gian với nghĩa vụ duyệt còn thiếu.
+Explainable example: “Operation R-92 belongs to an order with `MKT-B` context version 4; policy `demo-v3` requires manager approval because 1,200,000 VND exceeds 1,000,000 VND; request arrived within the cancellation window; no valid approval exists yet so no refund command was dispatched.” That conclusion is far more specific than a log saying `region=B, rejected` and cleanly separates timing preconditions from the missing approval obligation.
 
-Nếu policy bắt nguồn từ yêu cầu bên ngoài, hồ sơ ánh xạ cần nối nguồn đã xác nhận tới mục tiêu, rule kỹ thuật, test và bằng chứng hoạt động. Một reason code hoặc cấu hình tồn tại chưa tự chứng minh sản phẩm đáp ứng toàn bộ yêu cầu đó.
+If a policy stems from external requirements, mapping records must connect the confirmed source to objectives, technical rules, tests, and operational evidence. A reason code or config existing does not by itself prove the product satisfies the full requirement.
 
-Giới hạn dữ liệu trong log theo nhu cầu giải thích. Có thể lưu reference tới ngữ cảnh được bảo vệ thay vì sao chép địa chỉ, giấy tờ hoặc thông tin thanh toán vào mọi sự kiện. Phân quyền truy cập, bảo vệ lịch sử và áp dụng thời hạn lưu phù hợp với chính sách dữ liệu đã xác nhận; không tự coi một thời hạn chung là đúng cho mọi thị trường.
+Minimize logged data to what explainability needs. Store references to protected context rather than copying addresses, identity documents, or payment details into every event. Enforce access control, protect history, and apply retention periods aligned with confirmed data policies; never assume one retention period fits every market.
 
-Khi đánh giá theo kỳ, ghi phạm vi triển khai, phiên bản dịch vụ, policy digest và thời gian có dữ liệu. Kết quả test ở một cụm chưa chứng minh cụm khác chạy cùng policy; ảnh chụp cấu hình cuối kỳ chưa mô tả được mọi phiên bản từng hoạt động trong kỳ.
+When assessing a period, record deployment scope, service versions, policy digests, and data coverage windows. Test results from one cluster do not prove another cluster ran the same policy; an end-of-period config snapshot cannot describe every version active throughout the period.
 
-## 12. Vận hành, xử lý sai lệch và bài thực hành
+## 12. Operations, discrepancy handling, and hands-on exercise
 
-### 12.1. Vận hành policy như một phần của hệ thống nghiệp vụ
+### 12.1. Operating policies as part of the business system
 
-Theo dõi số quyết định theo market và reason code, tỷ lệ `REVIEW`, độ trễ giải quyết yêu cầu, instance dùng sai digest, operation chưa rõ kết quả và chênh lệch đối soát. Thay đổi đột ngột có thể là lỗi cấu hình, nguồn dữ liệu hỏng hoặc hành vi lạm dụng; cần phân tích bằng chứng thay vì kết luận chỉ từ một chỉ số.
+Monitor decision counts by market and reason code, `REVIEW` rates, request-resolution latency, instances running mismatched digests, unknown-outcome operations, and reconciliation discrepancies. Sudden shifts may indicate misconfiguration, broken data sources, or abuse; analyze evidence rather than concluding from a single metric.
 
-Nếu phát hiện policy sai, quy trình xử lý cần xác định:
+If a flawed policy is discovered, remediation must determine:
 
-1. Phiên bản, khoảng thời gian, market và entry point bị ảnh hưởng.
-2. Các operation đã được chấp nhận, bị từ chối, chờ duyệt hoặc chờ làm rõ theo phiên bản đó.
-3. Hiệu ứng thực tế đã xảy ra ở database và hệ thống bên ngoài.
-4. Yêu cầu nào cần đánh giá lại hoặc khắc phục, với operation ID được giữ ổn định.
-5. Bằng chứng và người chịu trách nhiệm cho quyết định chuyển tiếp.
+1. Affected versions, time windows, markets, and entry points.
+2. Operations accepted, denied, awaiting approval, or awaiting clarification under that version.
+3. Actual effects that occurred in the database and external systems.
+4. Which requests require re-evaluation or remediation while keeping operation IDs stable.
+5. Evidence and accountable owner for transition decisions.
 
-Rollback policy không tự hoàn tác refund đã thực hiện, không khôi phục một quyền lợi đã bị từ chối sai và không chứng minh các operation đang bay đã dừng. Khắc phục phải theo trạng thái thực tế, có kiểm soát lặp và có đường đối soát.
+Policy rollback does not undo already-executed refunds, restore wrongly denied entitlements, or prove in-flight operations stopped. Remediation must follow actual state, maintain deduplication, and include reconciliation.
 
-Phân công rõ người chịu trách nhiệm xác nhận nội dung policy, người triển khai enforcement và người vận hành nhánh ngoại lệ. Quyền sửa policy, quyền duyệt refund và quyền thực hiện nghiệp vụ là các quyền cần được quản lý theo phạm vi, không gộp mặc nhiên thành một vai trò toàn năng.
+Clearly assign accountability for confirming policy content, implementing enforcement, and operating exception branches. Permission to edit policies, approve refunds, and execute business actions must be scoped and governed rather than bundled into an all-powerful role by default.
 
-### 12.2. Bài thực hành tự chứa
+### 12.2. Self-contained hands-on exercise
 
-Giả sử một đơn thuộc `MKT-B` được thanh toán lúc 10:00 UTC. Máy chủ nhận yêu cầu hủy và hoàn 1.200.000 VND lúc 10:25 UTC; worker chỉ xử lý lúc 10:35 UTC. Client gửi header `X-Region: MKT-A`. Đơn chưa giao, actor có quyền, tiền còn đủ để hoàn và chưa có approval quản lý.
+Suppose an order belonging to `MKT-B` was paid at 10:00 UTC. The server receives a cancellation and 1,200,000 VND refund request at 10:25 UTC; the worker processes it only at 10:35 UTC. The client sends header `X-Region: MKT-A`. The order is undelivered, the actor is authorized, refundable balance is sufficient, and no manager approval exists yet.
 
-Theo chính sách minh họa của bài:
+Under the lesson's illustrative policy:
 
-- Dùng ngữ cảnh `MKT-B` của đơn, giữ phiên bản policy phù hợp; header không đổi phạm vi.
-- Đánh giá cửa sổ bằng mốc tiếp nhận 10:25, nên điều kiện 30 phút vẫn thỏa mãn.
-- Khoản 1.200.000 VND vượt ngưỡng `MKT-B`, nên yêu cầu cần approval độc lập trước bước thực hiện.
-- Chưa gửi refund khi nghĩa vụ duyệt chưa hoàn tất; giữ yêu cầu và các mốc thời gian đã lưu.
-- Nếu client gửi lại cùng ý định lúc 10:45, trả tiến trình của operation cũ theo hợp đồng idempotency; không tự tạo ý định mới hoặc thay mốc tiếp nhận gốc.
+- Use the order's `MKT-B` context and retain the appropriate policy version; the header does not change scope.
+- Evaluate the window using receipt time 10:25, so the 30-minute condition still holds.
+- 1,200,000 VND exceeds the `MKT-B` threshold, so the request requires independent approval before execution.
+- Do not dispatch the refund while approval remains incomplete; preserve the request and saved timestamps.
+- If the client resends the same intent at 10:45, return the progress of the original operation per the idempotency contract; do not create a new intent or replace the original receipt timestamp.
 
-Hãy bổ sung các biến thể: request đầu tiên đến đúng 10:30; amount đúng 1.000.000 VND; thiếu context version; đơn đã giao trước bước chấp nhận thực hiện; policy đổi trong khi chờ duyệt; provider hoàn tiền rồi timeout và request được chuyển sang cụm khác. Với mỗi trường hợp, chỉ rõ kết quả policy, trạng thái workflow và side effect được phép.
+Add these variants: first request arrives at exactly 10:30; amount equals 1,000,000 VND; context version is missing; order gets delivered before execution acceptance; policy changes while awaiting approval; provider refunds then times out and the request reroutes to another cluster. For each case, specify the policy outcome, workflow state, and permitted side effects.
 
-Bài thực hành hoàn tất khi có thể chứng minh nguồn xác định vùng, phiên bản và mốc thời gian áp dụng, các invariant chung, đường xử lý dữ liệu thiếu, chống lặp xuyên tuyến và bằng chứng giải thích quyết định. Mọi ngoại lệ hoặc khoảng chưa biết phải hiện rõ trong kết quả thay vì được che bằng một cấu hình mặc định.
+The exercise is complete when you can demonstrate the region-resolution source, applicable versions and timestamps, shared invariants, missing-data paths, cross-route deduplication, and decision-explanation evidence. All exceptions or unknowns must surface explicitly in outcomes rather than being masked behind a default configuration.

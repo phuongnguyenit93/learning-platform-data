@@ -1,127 +1,127 @@
-# Allocation release — Giải phóng tài nguyên an toàn
+# Allocation release — Safe Resource Release
 
-## 1. Bài toán: giải phóng cũng là một thao tác nhạy cảm
+## 1. The problem: releasing is also a sensitive operation
 
-Trong chương **Resource Allocation**, allocation là bản ghi quyền chiếm dụng một lượng tài nguyên cho một chủ thể và một mục đích nghiệp vụ. Ví dụ: giữ hai ghế cho một đơn hàng, giữ một máy ảo cho một tác vụ, giữ dung lượng lưu trữ cho một tenant, hoặc giữ một suất xử lý trong hàng đợi có giới hạn.
+In the **Resource Allocation** chapter, an allocation is a record of the right to occupy an amount of resources for a subject and a business purpose. For example: reserving two seats for an order, reserving a virtual machine for a job, reserving storage capacity for a tenant, or reserving an execution slot in a bounded queue.
 
-**Allocation release** là quá trình chấm dứt quyền chiếm dụng đó và đưa tài nguyên về trạng thái có thể được cấp lại, khi các điều kiện nghiệp vụ cho phép. Đối tượng của bài này là quyền chiếm dụng tài nguyên trong hệ thống nghiệp vụ, không phải thao tác giải phóng bộ nhớ của ngôn ngữ lập trình.
+**Allocation release** is the process of terminating that right of occupancy and returning the resource to a state where it can be allocated again, when business conditions allow. The subject of this lesson is the right to occupy resources in a business system, not memory deallocation operations in a programming language.
 
-Trong phạm vi bảo mật logic nghiệp vụ, release phải trả lời được những câu hỏi sau:
+Within the scope of business-logic security, release must answer the following questions:
 
-- Ai được phép giải phóng allocation cụ thể này?
-- Allocation đang ở trạng thái nào và có được phép giải phóng ở thời điểm hiện tại không?
-- Lượng tài nguyên nào thực sự được trả lại? Hệ thống lấy con số đó từ đâu?
-- Nếu cùng yêu cầu được gửi hai lần, hoặc timeout rồi retry, tài nguyên có bị cộng lại hai lần không?
-- Nếu tác vụ vẫn còn sử dụng tài nguyên, việc cấp lại có khiến hai tác vụ cùng sử dụng một đơn vị tài nguyên không?
+- Who is allowed to release this specific allocation?
+- What state is the allocation in, and is release allowed at the current time?
+- How much resource is actually returned? Where does the system get that number from?
+- If the same request is sent twice, or times out and retries, is the resource added back twice?
+- If the task is still using the resource, could re-allocating cause two tasks to use the same unit of resource simultaneously?
 
-Một endpoint có đăng nhập và chỉ nhận phương thức `POST` vẫn có thể sai hoàn toàn ở các câu hỏi trên. Lỗi thường nằm ở việc hệ thống tin dữ liệu từ client, bỏ qua trạng thái trung gian, hoặc tách cập nhật trạng thái khỏi cập nhật sức chứa.
+An authenticated endpoint that only accepts the `POST` method can still be completely wrong on the questions above. Bugs often lie in the system trusting data from the client, skipping intermediate states, or separating state updates from capacity updates.
 
-### Ví dụ xuyên suốt
+### Running example
 
-Một nền tảng cấp phát các slot chạy tác vụ. Mỗi pool thuộc một tenant, có sức chứa cố định. Tác vụ có thể giữ nhiều slot, sau đó sử dụng chúng để chạy. Khi hủy hoặc hoàn tất tác vụ, các slot được trả về pool.
+A platform allocates slots to run jobs. Each pool belongs to one tenant and has a fixed capacity. A job can reserve multiple slots, then use them to run. When the job is cancelled or completed, the slots are returned to the pool.
 
-Nếu người dùng gửi lại yêu cầu hủy để làm tăng số slot khả dụng, hoặc giải phóng allocation của tenant khác, họ có thể vượt hạn mức, làm gián đoạn tác vụ hoặc gây cấp phát trùng. Bài học này xây dựng các quy tắc để ngăn những tình huống đó.
+If a user resends a cancellation request to inflate the number of available slots, or releases another tenant's allocation, they can exceed quotas, disrupt jobs, or cause duplicate allocations. This lesson establishes rules to prevent those scenarios.
 
-## 2. Phân biệt các thao tác liên quan
+## 2. Distinguishing related operations
 
-Không nên gom mọi hành động kết thúc vào một thao tác `delete allocation`.
+Do not lump every termination action into a single `delete allocation` operation.
 
-| Thao tác | Ý nghĩa | Điều kiện cần kiểm tra |
+| Operation | Meaning | Conditions to check |
 |---|---|---|
-| Cancel reservation | Hủy phần giữ chỗ chưa đưa vào sử dụng | Người gọi có quyền hủy; chưa có tác vụ sử dụng phần giữ chỗ |
-| Release allocation | Chấm dứt quyền chiếm dụng và trả tài nguyên | Trạng thái cho phép; lượng trả lại lấy từ dữ liệu tin cậy |
-| Request release | Yêu cầu kết thúc việc sử dụng tài nguyên | Có thể mới bắt đầu quá trình dừng tác vụ; chưa chắc trả được sức chứa |
-| Expire reservation | Hết thời gian giữ chỗ | Đã đến hạn theo đồng hồ có thẩm quyền; chưa được xác nhận sử dụng |
-| Revoke allocation | Thu hồi cưỡng chế bởi hệ thống hoặc người quản trị | Quyền thu hồi; chính sách phê duyệt nếu có; cơ chế dừng hoặc vô hiệu hóa bên sử dụng |
-| Refund | Hoàn tiền hoặc khôi phục một quyền lợi tài chính | Quy tắc thanh toán riêng; không suy ra trực tiếp từ việc trả slot |
-| Delete record | Xóa dữ liệu allocation theo chính sách lưu trữ | Allocation đã kết thúc; không còn phụ thuộc kiểm toán, đối soát hoặc retry |
+| Cancel reservation | Cancel a reservation not yet put into use | Caller has permission to cancel; no job is using the reservation yet |
+| Release allocation | Terminate the right of occupancy and return resources | State allows it; returned quantity is taken from authoritative data |
+| Request release | Request to end resource usage | May only start the process of stopping the job; not yet guaranteed to return capacity |
+| Expire reservation | Reservation time has elapsed | Due according to the authoritative clock; usage has not been confirmed |
+| Revoke allocation | Forced revocation by the system or an administrator | Revocation permission; approval policy if applicable; mechanism to stop or disable the consumer |
+| Refund | Refund money or restore a financial entitlement | Separate billing rules; not inferred directly from returning slots |
+| Delete record | Delete allocation data per retention policy | Allocation has ended; no longer depended on for auditing, reconciliation, or retries |
 
-Ví dụ, hủy một tác vụ đang chạy có thể chỉ chuyển allocation sang `RELEASE_PENDING`. Hệ thống phải xác nhận tác vụ đã dừng hoặc không còn khả năng truy cập tài nguyên trước khi chuyển sang `RELEASED` và cấp lại slot.
+For example, cancelling a running job may only transition the allocation to `RELEASE_PENDING`. The system must confirm that the job has stopped or no longer has access to the resource before transitioning to `RELEASED` and re-allocating the slots.
 
-Việc trả slot cũng không tự động xóa lịch sử sử dụng, hoàn tiền hay khôi phục giới hạn số lần yêu cầu trong ngày. Mỗi loại giới hạn và quyền lợi cần quy tắc riêng.
+Returning slots also does not automatically erase usage history, issue a refund, or restore daily request-count limits. Each type of limit and entitlement requires its own rules.
 
-## 3. Xác định business invariants trước khi viết endpoint
+## 3. Defining business invariants before writing the endpoint
 
-Business invariant là điều kiện luôn phải đúng tại các ranh giới giao dịch đã commit. Để minh họa, giả sử hệ thống không overcommit và mỗi pool có sức chứa cố định `C`.
+A business invariant is a condition that must always hold true at committed transaction boundaries. To illustrate, assume the system does not overcommit and each pool has a fixed capacity `C`.
 
-Gọi:
+Let:
 
-- `A` là số đơn vị có thể cấp phát ngay.
-- `H` là số đơn vị đang được giữ chỗ.
-- `U` là số đơn vị đang được sử dụng.
-- `P` là số đơn vị đang chờ giải phóng, chưa được phép cấp lại.
+- `A` be the number of units immediately available for allocation.
+- `H` be the number of units currently held in reservation.
+- `U` be the number of units currently in use.
+- `P` be the number of units pending release, not yet allowed to be re-allocated.
 
-Khi mọi đơn vị đều thuộc một trong bốn nhóm trên:
+When every unit belongs to one of these four groups:
 
 ```text
 C = A + H + U + P
 A >= 0, H >= 0, U >= 0, P >= 0
 ```
 
-Nếu hệ thống có tài nguyên hỏng, đang bảo trì, nhiều chiều quota hoặc cho phép overcommit, phải bổ sung biến và quy tắc tương ứng. Không áp dụng máy móc phương trình của mô hình đơn giản này.
+If the system has faulty resources, resources under maintenance, multi-dimensional quotas, or allows overcommit, corresponding variables and rules must be added. Do not mechanically apply the equation of this simple model.
 
-Các invariant quan trọng cho release:
+Key invariants for release:
 
-| Invariant | Hệ quả khi triển khai |
+| Invariant | Implementation consequence |
 |---|---|
-| Chỉ chủ thể có quyền trên allocation mới được release | Kiểm tra tenant, đối tượng, hành động và bối cảnh; không chỉ kiểm tra role chung |
-| Lượng release không vượt lượng đang chiếm dụng | Đọc lượng từ allocation đã lưu; không cộng theo `quantity` do client gửi |
-| Một phần tài nguyên chỉ được trả lại một lần | Chuyển trạng thái và cập nhật sức chứa phải gắn với cùng kết quả giao dịch |
-| Allocation đã kết thúc không tự hồi sinh do retry | Yêu cầu cũ không được tạo lần sử dụng mới hoặc thay đổi allocation mới |
-| Tài nguyên chỉ được cấp lại khi bên sử dụng cũ đã bị vô hiệu hóa hoặc đã dừng | Trạng thái chờ giải phóng vẫn phải giữ sức chứa |
-| Cập nhật không được vượt sức chứa vật lý hoặc quota có thẩm quyền | Kiểm tra biên trong giao dịch; ràng buộc cơ sở dữ liệu hỗ trợ phát hiện vi phạm |
-| Việc trả tài nguyên phải truy nguyên được | Ghi actor, lý do, trạng thái trước/sau, lượng và định danh giao dịch |
+| Only a subject authorized on the allocation may release it | Check tenant, object, action, and context; do not check only a generic role |
+| Released quantity does not exceed the occupied quantity | Read the quantity from the stored allocation; do not add using a client-supplied `quantity` |
+| A portion of a resource can only be returned once | State transition and capacity update must be tied to the same transaction outcome |
+| A terminated allocation does not resurrect due to retries | Old requests must not create a new usage session or alter a new allocation |
+| Resources are only re-allocated once the old consumer has been disabled or stopped | The pending-release state must still hold capacity |
+| Updates must not exceed physical capacity or authoritative quota | Check bounds inside the transaction; database constraints help detect violations |
+| Resource returns must be traceable | Record actor, reason, before/after states, quantity, and transaction identifier |
 
-Với release một phần, cần thêm invariant:
+For partial release, an additional invariant is required:
 
 ```text
 0 <= released_quantity <= allocated_quantity
 remaining_quantity = allocated_quantity - released_quantity
 ```
 
-Đây là lượng lũy kế cho cùng một allocation. Hai yêu cầu release một phần có cùng lượng chưa chắc là cùng một ý định; vì vậy chỉ so sánh số lượng không đủ để chống lặp.
+This is the cumulative quantity for the same allocation. Two partial release requests with the same quantity are not necessarily the same intent; therefore, comparing the quantity alone is insufficient to prevent duplication.
 
-## 4. Mô hình trạng thái phải thể hiện lúc nào tài nguyên thật sự rảnh
+## 4. The state model must reflect when resources are truly free
 
-Một state machine đơn giản cho ví dụ pool slot:
+A simple state machine for the slot pool example:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> RESERVED: Giữ chỗ thành công
-    RESERVED --> ACTIVE: Xác nhận bắt đầu sử dụng
-    RESERVED --> RELEASED: Hủy phần giữ chỗ
-    RESERVED --> EXPIRED: Hết hạn giữ chỗ
-    ACTIVE --> RELEASE_PENDING: Chấp nhận yêu cầu dừng
-    RELEASE_PENDING --> RELEASED: Xác nhận dừng hoặc vô hiệu hóa quyền sử dụng
-    RELEASE_PENDING --> RELEASE_PENDING: Chưa xác định kết quả, chờ đối soát
+    [*] --> RESERVED: Reservation succeeded
+    RESERVED --> ACTIVE: Usage start confirmed
+    RESERVED --> RELEASED: Reservation cancelled
+    RESERVED --> EXPIRED: Reservation expired
+    ACTIVE --> RELEASE_PENDING: Stop request accepted
+    RELEASE_PENDING --> RELEASED: Stop or access revocation confirmed
+    RELEASE_PENDING --> RELEASE_PENDING: Outcome undetermined, awaiting reconciliation
     RELEASED --> [*]
     EXPIRED --> [*]
 ```
 
-`RELEASED` và `EXPIRED` là trạng thái kết thúc trong mô hình này. Muốn chạy lại tác vụ phải tạo allocation mới với định danh và thế hệ sử dụng mới.
+`RELEASED` and `EXPIRED` are terminal states in this model. To run the job again, a new allocation with a new identifier and usage generation must be created.
 
-| Trạng thái hiện tại | Tác nhân hoặc sự kiện | Kết quả cho phép | Tác động sức chứa |
+| Current state | Actor or event | Allowed outcome | Capacity impact |
 |---|---|---|---|
-| `RESERVED` | Chủ sở hữu hủy | `RELEASED` | Chuyển `H` sang `A` đúng một lần |
-| `RESERVED` | Bộ xử lý hết hạn | `EXPIRED` | Chuyển `H` sang `A` đúng một lần |
-| `RESERVED` | Xác nhận sử dụng | `ACTIVE` | Chuyển `H` sang `U`, không tăng `A` |
-| `ACTIVE` | Yêu cầu release hợp lệ | `RELEASE_PENDING` | Chuyển `U` sang `P`, chưa tăng `A` |
-| `RELEASE_PENDING` | Có bằng chứng bên sử dụng đã dừng hoặc bị vô hiệu hóa | `RELEASED` | Chuyển `P` sang `A` đúng một lần |
-| `RELEASE_PENDING` | Retry yêu cầu dừng | Giữ nguyên | Không trả thêm tài nguyên |
-| `RELEASED` | Retry release | Trả kết quả đã kết thúc | Không thay đổi sức chứa |
-| `EXPIRED` | Yêu cầu xác nhận sử dụng đến muộn | Từ chối | Không khôi phục quyền sử dụng |
+| `RESERVED` | Owner cancels | `RELEASED` | Move `H` to `A` exactly once |
+| `RESERVED` | Expiration processor | `EXPIRED` | Move `H` to `A` exactly once |
+| `RESERVED` | Usage confirmed | `ACTIVE` | Move `H` to `U`, do not increase `A` |
+| `ACTIVE` | Valid release request | `RELEASE_PENDING` | Move `U` to `P`, do not increase `A` yet |
+| `RELEASE_PENDING` | Evidence that the consumer has stopped or been disabled | `RELEASED` | Move `P` to `A` exactly once |
+| `RELEASE_PENDING` | Retry stop request | Keep unchanged | Do not return additional resources |
+| `RELEASED` | Retry release | Return terminated outcome | Do not change capacity |
+| `EXPIRED` | Late usage confirmation request | Reject | Do not restore usage rights |
 
-Không cho client tự gửi `status=RELEASED` để ghi trực tiếp vào entity. Client yêu cầu một hành động; server quyết định chuyển trạng thái nào hợp lệ.
+Do not let the client send `status=RELEASED` to write directly to the entity. The client requests an action; the server decides which state transition is valid.
 
-### Các điều kiện nghiệp vụ ngoài trạng thái
+### Business conditions beyond state
 
-Một số allocation chỉ được thu hồi khi có phê duyệt, hết thời gian khóa hoặc hoàn tất nghĩa vụ liên quan. Những điều kiện này thuộc guard của chuyển trạng thái, cần kiểm tra trên server trong phạm vi nhất quán phù hợp.
+Some allocations can only be revoked with approval, after a lock period expires, or once related obligations are completed. These conditions belong to the state-transition guards and must be checked on the server within an appropriate consistency boundary.
 
-Ví dụ, nếu pool tài nguyên quan trọng yêu cầu người thứ hai duyệt việc thu hồi, endpoint release phải xác minh bản phê duyệt gắn đúng allocation, đúng hành động và đúng phiên bản còn hiệu lực. Có role quản trị không mặc nhiên cho phép bỏ qua quy trình phê duyệt đã được chính sách yêu cầu.
+For example, if a critical resource pool requires a second person to approve revocation, the release endpoint must verify an approval record tied to the right allocation, the right action, and a still-valid version. Having an administrative role does not implicitly allow bypassing an approval workflow required by policy.
 
-## 5. Quyền theo đối tượng và dữ liệu có thẩm quyền
+## 5. Object-level authorization and authoritative data
 
-Giả sử API nhận:
+Suppose the API receives:
 
 ```http
 POST /allocations/8d41.../release
@@ -134,76 +134,76 @@ Content-Type: application/json
 }
 ```
 
-Với release toàn bộ, request không cần chứa `poolId`, `tenantId`, `ownerId`, `quantity`, `availableCapacity` hay trạng thái đích. Server lấy các dữ liệu đó từ allocation và ngữ cảnh xác thực đã được kiểm tra.
+For a full release, the request does not need to contain `poolId`, `tenantId`, `ownerId`, `quantity`, `availableCapacity`, or the target state. The server retrieves those fields from the allocation and the verified authentication context.
 
-Thứ tự xử lý nên thể hiện rõ:
+The processing order should be explicit:
 
-1. Xác thực danh tính và xác định tenant đang hoạt động từ ngữ cảnh có thẩm quyền.
-2. Tìm allocation trong phạm vi tenant đó.
-3. Kiểm tra quyền thực hiện hành động trên allocation, chẳng hạn chủ sở hữu được hủy phần giữ chỗ của mình, người vận hành được thu hồi theo chính sách.
-4. Kiểm tra trạng thái và các guard nghiệp vụ trên dữ liệu hiện hành.
-5. Thực hiện chuyển trạng thái và cập nhật liên quan theo cơ chế giao dịch đã thiết kế.
+1. Authenticate identity and determine the active tenant from the authoritative context.
+2. Look up the allocation within that tenant's scope.
+3. Check permission to perform the action on the allocation—for example, the owner can cancel their own reservation, or an operator can revoke per policy.
+4. Check the state and business guards against current data.
+5. Execute the state transition and related updates according to the designed transaction mechanism.
 
-Nếu API có tenant trong URL hoặc header, giá trị đó chỉ là yêu cầu chọn phạm vi; server vẫn phải xác minh quyền thành viên và quyền hành động. Không coi việc biết một `allocationId` khó đoán là bằng chứng sở hữu.
+If the API includes the tenant in the URL or header, that value is only a scope-selection hint; the server must still verify membership and action permission. Do not treat knowledge of a hard-to-guess `allocationId` as proof of ownership.
 
-Khi nhận callback từ worker hoặc nhà cung cấp, cần xác minh nguồn gửi và đối chiếu chính xác allocation, external resource ID, lần thực thi và thế hệ cấp phát. Một callback hợp lệ về mặt chữ ký vẫn có thể là thông báo cũ của lần chạy trước.
+When receiving a callback from a worker or provider, verify the sender and match the exact allocation, external resource ID, execution run, and allocation generation. A callback with a valid signature can still be a stale notification from a previous run.
 
-### Retry cũng phải đi qua kiểm tra quyền
+### Retries must also pass authorization checks
 
-Không trả bản phản hồi lưu trong kho idempotency trước khi kiểm tra danh tính và quyền truy cập hiện tại. Nếu quyền của người gọi đã bị thu hồi, idempotency key cũ không được trở thành cách đọc lại dữ liệu nhạy cảm hoặc tiếp tục thực hiện hành động.
+Do not return a response stored in the idempotency store before checking current identity and access permissions. If the caller's permissions have been revoked, an old idempotency key must not become a way to re-read sensitive data or continue executing the action.
 
-## 6. Các lỗi logic điển hình
+## 6. Typical logic flaws
 
-### 6.1. Cộng trả tài nguyên theo dữ liệu từ client
+### 6.1. Returning resources using client-supplied data
 
-Mã giả sai:
+Incorrect pseudocode:
 
 ```java
-// Sai: dữ liệu request quyết định pool và lượng cộng trả.
+// Wrong: request data determines the pool and returned quantity.
 poolRepository.incrementAvailable(request.poolId(), request.quantity());
 allocationRepository.markReleased(request.allocationId());
 ```
 
-Người gọi có thể đổi pool, gửi số lượng lớn hơn lượng đã giữ, gửi số âm hoặc gửi lại nhiều lần. Việc gọi `markReleased` sau đó không đảo ngược tác hại đã xảy ra.
+A caller can switch the pool, send a quantity greater than what was reserved, send a negative number, or resend the request multiple times. Calling `markReleased` afterward does not undo the damage already done.
 
-Cách sửa là đọc pool và lượng từ allocation có thẩm quyền, kiểm tra quyền theo đối tượng, rồi chỉ cộng trả khi chính giao dịch đó giành được quyền chuyển allocation từ trạng thái được phép sang trạng thái kết thúc.
+The fix is to read the pool and quantity from the authoritative allocation, check object-level authorization, and only return capacity when that very transaction wins the right to transition the allocation from an allowed state to a terminal state.
 
-### 6.2. Kiểm tra rồi cập nhật ở hai thời điểm tách rời
+### 6.2. Checking and updating at two separate points in time
 
 ```text
-Request A: đọc allocation = RESERVED
-Request B: đọc allocation = RESERVED
+Request A: read allocation = RESERVED
+Request B: read allocation = RESERVED
 Request A: available += quantity
 Request B: available += quantity
 Request A: status = RELEASED
 Request B: status = RELEASED
 ```
 
-Trạng thái cuối trông đúng nhưng sức chứa đã tăng hai lần. Đây là lỗi cạnh tranh giữa thao tác kiểm tra và thao tác thay đổi dữ liệu. Kiểm tra bằng một câu `if` trong Java không tự tạo tính nguyên tử ở cơ sở dữ liệu.
+The final state looks correct, but capacity has been incremented twice. This is a race condition between the check and the data mutation. Checking with an `if` statement in Java does not automatically create atomicity in the database.
 
-### 6.3. Xóa bản ghi trước khi hoàn tất release
+### 6.3. Deleting the record before release completes
 
-Nếu xóa allocation ngay sau khi nhận yêu cầu, worker có thể mất thông tin cần để dừng tác vụ, retry không còn căn cứ nhận diện thao tác cũ và đối soát không biết tài nguyên đã được trả hay chưa.
+If the allocation is deleted immediately upon receiving the request, the worker may lose the information needed to stop the job, retries no longer have a basis to recognize the previous operation, and reconciliation cannot tell whether the resource has been returned or not.
 
-Giữ bản ghi kết thúc cùng lịch sử phù hợp với chính sách lưu trữ. Việc dọn dữ liệu là một quy trình riêng, có xét đến thời hạn retry và các quan hệ tham chiếu.
+Retain terminated records along with history in accordance with the retention policy. Data cleanup is a separate process that accounts for retry windows and referential relationships.
 
-### 6.4. Trả quota ngay khi gửi lệnh dừng
+### 6.4. Returning quota immediately upon sending a stop command
 
-Gửi thành công lệnh `stop` không chứng minh tác vụ đã dừng. Nếu hệ thống tăng số slot khả dụng ngay lúc đó, allocation mới có thể dùng cùng sức chứa trong khi tác vụ cũ vẫn chạy.
+Successfully sending a `stop` command does not prove the job has stopped. If the system increases available slots right then, a new allocation could use the same capacity while the old job is still running.
 
-Dùng `RELEASE_PENDING` và chỉ trả sức chứa sau khi có bằng chứng đủ mạnh theo mô hình tài nguyên. Nếu kết quả không rõ do timeout, giữ trạng thái chờ và đối soát.
+Use `RELEASE_PENDING` and only return capacity after obtaining sufficiently strong evidence per the resource model. If the result is unknown due to a timeout, keep the pending state and reconcile.
 
-### 6.5. Dùng một cờ release để hoàn lại mọi loại hạn mức
+### 6.5. Using a single release flag to refund every kind of limit
 
-Một tác vụ đã chạy mười phút rồi bị hủy có thể được trả số slot đang chiếm dụng, nhưng thời gian đã tiêu thụ vẫn được ghi nhận. Nếu release đồng thời xóa số lần tạo tác vụ hoặc khôi phục toàn bộ ngân sách sử dụng, người dùng có thể lặp vòng tạo–hủy để né giới hạn.
+A job that ran for ten minutes before being cancelled may have its occupied slots returned, but the consumed runtime must still be recorded. If release simultaneously erases the job-creation count or restores the entire usage budget, users can loop create–cancel cycles to bypass limits.
 
-Phân biệt ít nhất ba đại lượng: mức sử dụng đồng thời, mức sử dụng đã tích lũy và tốc độ yêu cầu. Release chỉ điều chỉnh những đại lượng mà chính sách cho phép.
+Distinguish at least three quantities: concurrent usage, cumulative usage, and request rate. Release only adjusts the quantities permitted by policy.
 
-## 7. Release trong một cơ sở dữ liệu: transaction và điều kiện chuyển trạng thái
+## 7. Release in a single database: transactions and conditional state transitions
 
-Ví dụ dưới đây dùng cú pháp PostgreSQL để minh họa **hủy toàn bộ một allocation đang `RESERVED`**, khi tài nguyên còn được quản lý hoàn toàn trong cùng cơ sở dữ liệu. Ví dụ không áp dụng trực tiếp cho tác vụ `ACTIVE` cần dừng ở hệ thống bên ngoài.
+The example below uses PostgreSQL syntax to illustrate **full cancellation of a `RESERVED` allocation**, when resources are still managed entirely within the same database. The example does not apply directly to an `ACTIVE` job that needs to be stopped in an external system.
 
-Các trường tối thiểu:
+Minimum fields:
 
 ```text
 resource_pool(
@@ -216,7 +216,7 @@ allocation(
 )
 ```
 
-Các ràng buộc hỗ trợ:
+Supporting constraints:
 
 ```sql
 CHECK (capacity >= 0)
@@ -224,25 +224,25 @@ CHECK (available >= 0 AND available <= capacity)
 CHECK (quantity > 0)
 ```
 
-Hai `CHECK` đầu thuộc bảng pool, `CHECK` cuối thuộc bảng allocation. Đồng thời cần khóa ngoại bảo đảm allocation tham chiếu đúng pool của cùng tenant, chẳng hạn qua cặp khóa `(tenant_id, pool_id)` tham chiếu `(tenant_id, id)`.
+The first two `CHECK` constraints belong to the pool table, and the last `CHECK` belongs to the allocation table. A foreign key is also needed to ensure the allocation references a pool in the same tenant, for example via the key pair `(tenant_id, pool_id)` referencing `(tenant_id, id)`.
 
-Các ràng buộc theo từng hàng không tự bảo đảm phương trình tổng giữa pool và tất cả allocation. Luồng cấp phát, xác nhận sử dụng, hết hạn và release đều phải tuân theo cùng cơ chế nhất quán.
+Per-row constraints do not automatically guarantee the sum equation between the pool and all allocations. Allocation, usage confirmation, expiration, and release flows must all follow the same consistency mechanism.
 
-### Giao dịch minh họa
+### Illustrative transaction
 
 ```sql
 BEGIN;
 
--- tenant_id lấy từ ngữ cảnh đã xác minh.
+-- tenant_id is taken from the verified context.
 SELECT id, tenant_id, owner_id, pool_id, quantity, status, version
 FROM allocation
 WHERE tenant_id = :tenant_id AND id = :allocation_id
 FOR UPDATE;
 
--- Ở đây ứng dụng phải kiểm tra quyền và trạng thái trên hàng vừa khóa.
--- Không có hàng: xử lý theo chính sách không tồn tại/không được truy cập.
--- RELEASED: trả kết quả đã release, không chạy bước cộng sức chứa.
--- Khác RESERVED hoặc không qua guard: từ chối, không thay đổi dữ liệu.
+-- Here the application must check authorization and state on the locked row.
+-- No row: handle per not-found/unauthorized policy.
+-- RELEASED: return already-released result, do not run the capacity-return step.
+-- Other than RESERVED or fails guards: reject, do not modify data.
 
 UPDATE allocation
 SET status = 'RELEASED',
@@ -254,39 +254,39 @@ WHERE tenant_id = :tenant_id
   AND status = 'RESERVED'
   AND version = :locked_version;
 
--- Ứng dụng bắt buộc kiểm tra affected_rows = 1 trước khi tiếp tục.
--- pool_id và quantity dưới đây lấy từ hàng allocation đã khóa.
+-- The application must verify affected_rows = 1 before continuing.
+-- pool_id and quantity below are taken from the locked allocation row.
 UPDATE resource_pool
 SET available = available + :locked_quantity
 WHERE tenant_id = :tenant_id
   AND id = :locked_pool_id
   AND available <= capacity - :locked_quantity;
 
--- Ứng dụng bắt buộc kiểm tra affected_rows = 1.
--- Nếu không: phát sinh lỗi để ROLLBACK cả giao dịch và điều tra sai lệch.
+-- The application must verify affected_rows = 1.
+-- Otherwise: raise an error to ROLLBACK the entire transaction and investigate the discrepancy.
 
--- Ghi audit và outbox, nếu có, trong cùng giao dịch.
+-- Write audit and outbox, if applicable, in the same transaction.
 COMMIT;
 ```
 
-Đây là phác thảo giao dịch có các nhánh điều khiển do ứng dụng thực hiện, không phải script có thể chạy nguyên khối mà bỏ qua các kiểm tra trong chú thích. Bất kỳ lỗi nào trước `COMMIT` đều phải rollback cả chuyển trạng thái lẫn cập nhật sức chứa.
+This is a transaction outline with control branches executed by the application, not a script that can be run as a single block while ignoring the checks in the comments. Any error before `COMMIT` must roll back both the state transition and the capacity update.
 
-Điều kiện biên trên pool giúp từ chối kết quả vượt sức chứa. Tuy nhiên, nếu pool vẫn còn nhiều chỗ trống, một lần cộng thừa có thể chưa vượt `capacity`; vì vậy điều kiện biên không thay thế việc bảo vệ chuyển trạng thái.
+The boundary condition on the pool helps reject outcomes that exceed capacity. However, if the pool still has plenty of free space, an extra addition might not yet exceed `capacity`; therefore, the boundary condition does not replace protecting the state transition.
 
-### Vai trò của từng cơ chế
+### Role of each mechanism
 
-- `FOR UPDATE` tuần tự hóa các thao tác cạnh tranh trên cùng allocation trong mô hình khóa của cơ sở dữ liệu.
-- Điều kiện `status` và `version` làm rõ phiên bản và chuyển trạng thái mà thao tác dự định thực hiện.
-- Transaction ràng buộc trạng thái allocation, sức chứa, audit và outbox thành một kết quả commit hoặc rollback.
-- Ràng buộc cơ sở dữ liệu phát hiện một số trạng thái không hợp lệ ngay cả khi ứng dụng có lỗi.
+- `FOR UPDATE` serializes concurrent operations on the same allocation under the database's locking model.
+- The `status` and `version` conditions make explicit the version and state transition the operation intends to perform.
+- The transaction binds allocation state, capacity, audit, and outbox into a single commit or rollback outcome.
+- Database constraints detect certain invalid states even when the application has bugs.
 
-Có thể dùng cập nhật có điều kiện hoặc optimistic locking thay cho khóa bi quan, nhưng phải kiểm tra số hàng được cập nhật và bảo đảm chỉ giao dịch thắng mới trả sức chứa. Không cần kết hợp mọi loại khóa nếu một cơ chế đã đáp ứng đầy đủ mô hình cạnh tranh.
+Conditional updates or optimistic locking can be used instead of pessimistic locking, but the number of updated rows must be checked and only the winning transaction may return capacity. There is no need to combine every locking type if one mechanism already satisfies the concurrency model.
 
-Mọi luồng cùng sửa dữ liệu phải dùng thứ tự khóa nhất quán. Nếu giao dịch chạm nhiều allocation hoặc nhiều pool, xác định thứ tự khóa ổn định để giảm deadlock. Khi phải retry giao dịch do deadlock hoặc xung đột tuần tự hóa, retry có giới hạn và giữ nguyên ý định nghiệp vụ.
+Every flow that modifies the same data must use a consistent lock ordering. If a transaction touches multiple allocations or multiple pools, define a stable lock order to reduce deadlocks. When a transaction must be retried due to a deadlock or serialization conflict, retry with a bounded limit and preserve the original business intent.
 
-### Khung service Java
+### Java service skeleton
 
-Mã sau là phác thảo theo kiểu service có transaction; các repository và policy là giao diện minh họa, không phải mã Java độc lập có thể chạy ngay:
+The following code is a transactional service-style outline; the repositories and policies are illustrative interfaces, not standalone runnable Java code:
 
 ```java
 @Transactional
@@ -295,7 +295,7 @@ public ReleaseResult releaseReservation(Actor actor, UUID allocationId) {
         actor.tenantId(), allocationId
     ).orElseThrow(NotFoundException::new);
 
-    // Kiểm tra quyền trước cả nhánh trả kết quả cho request lặp.
+    // Check authorization even before the branch that returns a result for repeated requests.
     policy.requireCanRelease(actor, allocation);
 
     if (allocation.status() == RELEASED) {
@@ -326,59 +326,59 @@ public ReleaseResult releaseReservation(Actor actor, UUID allocationId) {
 }
 ```
 
-Trong triển khai thực tế, cấu hình transaction phải bảo đảm các ngoại lệ làm thất bại thao tác sẽ gây rollback. Audit hoặc outbox dùng trong ví dụ phải cùng tham gia transaction cơ sở dữ liệu; lời gọi mạng đến hệ thống khác không tự tham gia giao dịch đó.
+In a real implementation, transaction configuration must ensure that exceptions failing the operation trigger a rollback. The audit or outbox used in the example must participate in the same database transaction; network calls to other systems do not automatically join that transaction.
 
-## 8. Idempotency: nhận diện ý định lặp và bảo vệ hiệu ứng nghiệp vụ
+## 8. Idempotency: recognizing repeated intent and protecting business effects
 
-Một thao tác release có tính idempotent khi thực hiện lại cùng ý định không trả thêm tài nguyên và không tạo thêm hiệu ứng nghiệp vụ. Phản hồi HTTP có thể khác nhau, chẳng hạn lần đầu báo đã release, lần sau báo allocation đã kết thúc, trong khi trạng thái cuối giữ nguyên.
+A release operation is idempotent when re-executing the same intent does not return additional resources and creates no additional business effects. HTTP responses may differ—for example, the first indicates released and subsequent ones indicate the allocation has already ended—while the final state remains unchanged.
 
-Cần phân biệt hai lớp bảo vệ:
+Two layers of protection must be distinguished:
 
-1. **Bảo vệ theo allocation:** chuyển trạng thái nguyên tử bảo đảm allocation chỉ được trả sức chứa một lần, kể cả khi người gọi cố tình dùng idempotency key khác nhau.
-2. **Bảo vệ theo request:** kho idempotency nhận diện retry của cùng một ý định và có thể trả kết quả tương ứng khi client không biết lần trước đã thành công hay chưa.
+1. **Per-allocation protection:** an atomic state transition ensures an allocation can only return capacity once, even when the caller deliberately uses different idempotency keys.
+2. **Per-request protection:** an idempotency store recognizes retries of the same intent and can return the corresponding result when the client does not know whether the previous attempt succeeded.
 
-Chỉ có `Idempotency-Key` mà không bảo vệ chuyển trạng thái là chưa đủ. Người tấn công có thể gửi hàng nghìn key khác nhau cho cùng allocation.
+Having only an `Idempotency-Key` without state-transition protection is insufficient. An attacker can send thousands of different keys for the same allocation.
 
-### Thiết kế kho idempotency
+### Designing the idempotency store
 
-Một thiết kế có thể dùng phạm vi duy nhất:
+One design can use a uniqueness scope:
 
 ```text
 (tenant_id, actor_id, operation, idempotency_key)
 ```
 
-Mỗi bản ghi lưu thêm `allocation_id`, dấu vân tay nội dung yêu cầu đã chuẩn hóa, trạng thái xử lý, kết quả và thời hạn lưu. `operation` cần đủ rõ, ví dụ `release-allocation:v1`.
+Each record also stores `allocation_id`, a canonicalized request payload fingerprint, processing status, result, and retention period. `operation` must be specific enough, such as `release-allocation:v1`.
 
-| Tình huống | Cách xử lý |
+| Scenario | Handling |
 |---|---|
-| Key mới, request hợp lệ | Giành quyền xử lý bằng ghi có ràng buộc duy nhất |
-| Cùng key, cùng ý định đã hoàn tất | Sau khi kiểm tra quyền hiện tại, trả kết quả tương ứng |
-| Cùng key nhưng khác allocation hoặc khác lượng release một phần | Từ chối vì key bị tái sử dụng cho ý định khác |
-| Cùng key đang được xử lý | Trả trạng thái đang xử lý hoặc chờ theo chính sách có giới hạn |
-| Key khác nhưng allocation đã release | Không cộng trả; xử lý theo trạng thái kết thúc |
-| Kho idempotency đã hết thời hạn lưu key cũ | Chuyển trạng thái allocation vẫn phải ngăn cộng trả lần hai |
+| New key, valid request | Claim processing right via an insert with a unique constraint |
+| Same key, same intent already completed | After checking current authorization, return the corresponding result |
+| Same key but different allocation or different partial-release quantity | Reject because the key is being reused for a different intent |
+| Same key currently being processed | Return in-progress status or wait according to a bounded policy |
+| Different key but allocation already released | Do not add back capacity; handle per terminal state |
+| Idempotency store has expired the old key | Allocation state transition must still prevent adding capacity a second time |
 
-Nếu allocation, kho idempotency và pool cùng một cơ sở dữ liệu, nên commit kết quả idempotency cùng thay đổi nghiệp vụ. Nếu tách kho, cần thiết kế rõ cách phục hồi khi trạng thái request và kết quả nghiệp vụ lệch nhau; không coi một cờ `processed=true` trong cache là bằng chứng duy nhất rằng release đã hoàn tất.
+If the allocation, idempotency store, and pool reside in the same database, commit the idempotency result together with the business change. If the store is separate, clearly design recovery when request state and business outcome diverge; do not treat a `processed=true` flag in a cache as the sole proof that release completed.
 
-### Release một phần
+### Partial release
 
-Nếu allocation giữ mười slot và người dùng muốn trả ba slot, request phải xác định rõ thao tác release một phần. Server kiểm tra `0 < requested_quantity <= remaining_quantity` trên dữ liệu được bảo vệ bởi khóa hoặc điều kiện phiên bản.
+If an allocation holds ten slots and the user wants to return three slots, the request must explicitly specify a partial release operation. The server checks `0 < requested_quantity <= remaining_quantity` on data protected by locks or version conditions.
 
-Mỗi ý định release một phần nên có định danh thao tác duy nhất trong phạm vi allocation. Hai request cùng trả ba slot với hai định danh khác nhau có thể là hai ý định hợp lệ, tổng cộng sáu slot. Nếu là retry của một ý định, chúng phải dùng cùng định danh và chỉ trả ba slot một lần.
+Each partial release intent should have a unique operation identifier within the allocation's scope. Two requests each returning three slots with two different identifiers can be two valid intents, totaling six slots. If they are retries of a single intent, they must use the same identifier and return three slots only once.
 
-Trong một transaction, cần ghi nhận thao tác duy nhất, giảm lượng còn chiếm dụng và tăng lượng khả dụng tương ứng. Allocation chỉ chuyển sang trạng thái kết thúc khi lượng còn lại bằng không và các điều kiện giải phóng đã được đáp ứng.
+Within a single transaction, record the unique operation, reduce the remaining occupied quantity, and increase the available quantity accordingly. The allocation only transitions to a terminal state when the remaining quantity reaches zero and release conditions have been met.
 
-## 9. Khi tài nguyên nằm ngoài transaction cơ sở dữ liệu
+## 9. When resources reside outside the database transaction
 
-Máy ảo, container, thiết bị, khóa thuê và hệ thống bên thứ ba thường không thể được thay đổi nguyên tử cùng bảng allocation. Không giữ transaction cơ sở dữ liệu mở suốt thời gian gọi API dừng tài nguyên để giả lập tính nguyên tử.
+Virtual machines, containers, devices, leases, and third-party systems often cannot be modified atomically alongside the allocation table. Do not hold a database transaction open for the duration of an external stop-resource API call to simulate atomicity.
 
-Một quy trình phù hợp cho tác vụ đang chạy:
+A suitable workflow for a running job:
 
-1. Trong transaction thứ nhất, kiểm tra quyền và guard, chuyển `ACTIVE` sang `RELEASE_PENDING`, giữ sức chứa bị chiếm dụng và ghi một lệnh dừng vào outbox.
-2. Worker nhận lệnh từ outbox, gọi hệ thống tài nguyên bằng định danh thao tác ổn định nếu phía nhận hỗ trợ chống lặp.
-3. Nếu lời gọi timeout, worker xác minh trạng thái bên ngoài theo định danh tài nguyên và lần thực thi. Không suy ra rằng timeout đồng nghĩa với thành công hay thất bại.
-4. Khi có bằng chứng tài nguyên không còn bị bên cũ sử dụng, transaction thứ hai chuyển đúng allocation từ `RELEASE_PENDING` sang `RELEASED`, trả sức chứa và ghi sự kiện kết quả.
-5. Thông báo hoặc yêu cầu lặp đi qua điều kiện chuyển trạng thái và không trả thêm tài nguyên.
+1. In the first transaction, check authorization and guards, transition `ACTIVE` to `RELEASE_PENDING`, keep capacity occupied, and write a stop command to the outbox.
+2. A worker picks up the command from the outbox and calls the resource system using a stable operation identifier if the receiver supports deduplication.
+3. If the call times out, the worker verifies external state by resource identifier and execution run. Do not infer that a timeout means either success or failure.
+4. Once there is evidence the resource is no longer used by the old consumer, the second transaction transitions the exact allocation from `RELEASE_PENDING` to `RELEASED`, returns capacity, and records the outcome event.
+5. Duplicate notifications or requests pass through the state-transition condition and do not return additional resources.
 
 ```mermaid
 sequenceDiagram
@@ -387,148 +387,148 @@ sequenceDiagram
     participant D as Database
     participant W as Release worker
     participant R as Resource runtime
-    C->>A: Yêu cầu release
+    C->>A: Request release
     A->>D: Transaction: ACTIVE → RELEASE_PENDING + outbox
     D-->>A: Commit
-    A-->>C: Đã nhận yêu cầu, đang giải phóng
-    W->>D: Nhận lệnh từ outbox
-    W->>R: Dừng đúng resource và generation
-    R-->>W: Xác nhận đã dừng hoặc đã bị vô hiệu hóa
-    W->>D: Transaction: RELEASE_PENDING → RELEASED + trả sức chứa
+    A-->>C: Request accepted, releasing
+    W->>D: Fetch command from outbox
+    W->>R: Stop exact resource and generation
+    R-->>W: Confirm stopped or disabled
+    W->>D: Transaction: RELEASE_PENDING → RELEASED + return capacity
     D-->>W: Commit
 ```
 
-Outbox giúp tránh mất lệnh khi transaction đã commit nhưng tiến trình chết trước khi gửi sự kiện. Outbox không tự làm API bên ngoài có tính idempotent và không bảo đảm chỉ giao một lần. Worker vẫn phải xử lý khả năng lệnh hoặc sự kiện được giao nhiều lần.
+The outbox avoids losing commands when a transaction commits but the process crashes before sending the event. The outbox does not by itself make external APIs idempotent and does not guarantee exactly-once delivery. Workers must still handle the possibility of commands or events being delivered multiple times.
 
-### Bên sử dụng cũ còn sống: lease và fencing
+### Living old consumers: leases and fencing
 
-Lease có thời hạn giúp phát hiện quyền sử dụng đã quá hạn, nhưng một tiến trình bị treo rồi hoạt động trở lại có thể tiếp tục thao tác bằng thông tin cũ. Nếu tài nguyên hỗ trợ, sử dụng fencing token hoặc generation tăng đơn điệu cho mỗi lần cấp quyền sử dụng tài nguyên.
+Time-limited leases help detect expired usage rights, but a stalled process that wakes up again can continue operating with stale credentials. If the resource supports it, use a monotonically increasing fencing token or generation for each resource usage grant.
 
-Ví dụ, lần cấp quyền mới có token `42`, còn tiến trình cũ giữ token `41`. Thành phần thực sự kiểm soát truy cập tài nguyên phải từ chối thao tác với token cũ. Chỉ ghi token vào bảng allocation mà nơi thực hiện thao tác không kiểm tra token thì chưa có tác dụng chặn bên cũ.
+For example, the new grant has token `42`, while the old process holds token `41`. The component that actually enforces resource access must reject operations with the old token. Merely recording the token in the allocation table without checking it where operations execute does not block the old consumer.
 
-Thời điểm được trả sức chứa phụ thuộc cơ chế thực thi: xác nhận đã dừng, thu hồi thông tin truy cập có hiệu lực, fencing được áp dụng, hoặc một điều kiện nghiệp vụ tương đương đủ mạnh. Khi chưa chứng minh được, giữ `RELEASE_PENDING` và kích hoạt đối soát theo chính sách.
+When capacity can be returned depends on the enforcement mechanism: confirmed stop, effective revocation of access credentials, applied fencing, or an equivalently strong business condition. While unconfirmed, keep `RELEASE_PENDING` and trigger reconciliation per policy.
 
-Nếu release thất bại nhưng bên sử dụng còn hoạt động, không được tự chuyển về `ACTIVE` như một thao tác hoàn tác chung. Cần xác minh trạng thái thực tế và chỉ cho phép chuyển tiếp theo state machine đã định nghĩa. Việc đảo trạng thái tùy tiện có thể khôi phục quyền đã bị thu hồi.
+If release fails while the consumer is still active, do not automatically revert to `ACTIVE` as a generic undo operation. Actual state must be verified and transitions allowed only according to the defined state machine. Arbitrary state reversal can restore permissions that were already revoked.
 
-## 10. Những cuộc đua cần thiết kế trước
+## 10. Races that must be designed for in advance
 
-### Release và xác nhận sử dụng
+### Release vs. usage confirmation
 
-Hai giao dịch cùng nhìn thấy `RESERVED`: một bên muốn hủy, bên kia muốn bắt đầu chạy. Chỉ một chuyển trạng thái được thắng. Nếu hủy thắng, xác nhận phải bị từ chối; nếu xác nhận thắng, yêu cầu release cần đi theo luồng `ACTIVE` → `RELEASE_PENDING` thay vì cộng trả như phần giữ chỗ chưa sử dụng.
+Two transactions both observe `RESERVED`: one wants to cancel, the other wants to start running. Only one state transition may win. If cancellation wins, confirmation must be rejected; if confirmation wins, the release request must go through the `ACTIVE` → `RELEASE_PENDING` flow instead of returning capacity as an unused reservation.
 
-### Hết hạn và xác nhận sử dụng
+### Expiration vs. usage confirmation
 
-Job hết hạn và request xác nhận phải dùng cùng quy tắc thời hạn và cùng cơ chế bảo vệ chuyển trạng thái. Dùng thời gian server có thẩm quyền, thường là thời gian cơ sở dữ liệu cho điều kiện giao dịch. Quy định rõ ranh giới, ví dụ chỉ xác nhận khi thời gian có thẩm quyền nhỏ hơn `expires_at`.
+The expiration job and the confirmation request must use the same deadline rule and the same state-transition protection mechanism. Use authoritative server time, typically database time for transaction conditions. Define the boundary clearly—for example, confirm only when authoritative time is strictly less than `expires_at`.
 
-Một reservation vẫn có thể đang mang trạng thái `RESERVED` sau hạn vì job dọn chưa chạy. Endpoint xác nhận phải tự kiểm tra hạn; không dựa vào giả định rằng job nền đã cập nhật trạng thái kịp thời. Với giao dịch dài, cần hiểu thời điểm mà hàm lấy thời gian của cơ sở dữ liệu đại diện để tránh chấp nhận dữ liệu đã quá hạn.
+A reservation may still have state `RESERVED` past its deadline because the cleanup job has not run yet. The confirmation endpoint must check expiration itself; do not rely on the assumption that a background job has updated the state in time. For long transactions, understand what point in time the database time function represents to avoid accepting expired data.
 
-### Callback cũ và lần cấp phát mới
+### Stale callback vs. new allocation
 
-Tác vụ cũ đã kết thúc, resource vật lý được gán cho allocation mới, nhưng callback release cũ đến muộn. Callback chỉ được tác động đến allocation và generation mà nó tham chiếu; không được tìm tài nguyên đang dùng hiện tại chỉ bằng một tên có thể tái sử dụng rồi giải phóng tài nguyên đó.
+The old job has finished and the physical resource has been assigned to a new allocation, but a late release callback arrives for the old one. The callback may only affect the allocation and generation it references; never look up the currently active resource solely by a reusable name and release that resource.
 
-### Release và điều chỉnh sức chứa pool
+### Release vs. pool capacity adjustment
 
-Nếu quản trị viên giảm capacity trong lúc vẫn còn allocation, hệ thống phải xác định chính sách riêng. Có thể từ chối giảm dưới lượng đang bị chiếm dụng, hoặc dùng mô hình ghi nhận phần vượt giới hạn tạm thời và chặn cấp phát mới. Không ép mọi thay đổi vào công thức `available = capacity - used` nếu mô hình đã có thêm nhóm tài nguyên hoặc điều kiện bảo trì.
+If an administrator lowers capacity while allocations still exist, the system must define a dedicated policy. It may reject reductions below the currently occupied amount, or use a model that records temporary over-limit capacity and blocks new allocations. Do not force every change into the formula `available = capacity - used` if the model also includes resource groups or maintenance states.
 
-### Release và hoàn tiền
+### Release vs. refund
 
-Release thành công nhưng hoàn tiền thất bại không có nghĩa là phải cấp lại tài nguyên. Ghi nhận hai trạng thái riêng và dùng tiến trình phục hồi phù hợp. Nếu sự kiện release kích hoạt hoàn tiền, consumer tài chính phải chống xử lý lặp theo định danh nghiệp vụ; một allocation chỉ trả sức chứa một lần chưa đủ để bảo đảm tiền chỉ được hoàn một lần.
+A successful release followed by a failed refund does not mean the resource must be re-allocated. Record the two states separately and use an appropriate recovery process. If a release event triggers a refund, the financial consumer must deduplicate by business identifier; an allocation returning capacity only once is not enough to guarantee money is refunded only once.
 
-## 11. Đối soát, kiểm toán và phục hồi
+## 11. Reconciliation, auditing, and recovery
 
-Một hệ thống an toàn vẫn phải đối mặt với tiến trình chết, lỗi lập trình và dữ liệu lịch sử không nhất quán. Cần có đối soát để phát hiện sai lệch thay vì chỉ tin rằng endpoint đã trả HTTP thành công.
+A secure system still faces crashed processes, programming bugs, and inconsistent historical data. Reconciliation is needed to detect discrepancies instead of merely trusting that the endpoint returned an HTTP success code.
 
-### Audit cần trả lời được điều gì?
+### What must the audit answer?
 
-Ghi nhận tối thiểu:
+Record at a minimum:
 
-- Allocation, pool, tenant và lượng tài nguyên liên quan.
-- Actor hoặc danh tính service thực hiện; người duyệt nếu quy trình yêu cầu.
-- Hành động, lý do đã chuẩn hóa, trạng thái trước/sau và version hoặc generation.
-- Operation ID hoặc request ID để liên kết retry, worker và sự kiện.
-- Thời điểm chấp nhận, thời điểm hoàn tất và kết quả thực thi bên ngoài khi có.
+- The allocation, pool, tenant, and resource quantity involved.
+- The executing actor or service identity; the approver if required by the workflow.
+- Action, normalized reason, before/after states, and version or generation.
+- Operation ID or request ID to correlate retries, workers, and events.
+- Acceptance timestamp, completion timestamp, and external execution result when applicable.
 
-Không ghi token xác thực hoặc thông tin bí mật vào audit. Một trường `reason` dạng văn bản do người dùng nhập không thay thế được quyết định phân quyền hoặc bản ghi phê duyệt.
+Do not record authentication tokens or secrets in the audit log. A user-entered free-text `reason` field cannot replace an authorization decision or an approval record.
 
-### Chỉ số và truy vấn đối soát
+### Metrics and reconciliation queries
 
-Các tín hiệu hữu ích gồm số allocation ở `RELEASE_PENDING` quá lâu, lỗi cập nhật sức chứa, số lần chuyển trạng thái bị từ chối, mức retry, callback sai generation và chênh lệch giữa sức chứa với các allocation còn chiếm dụng.
+Useful signals include the number of allocations stuck in `RELEASE_PENDING` too long, capacity update failures, rejected state transitions, retry rates, wrong-generation callbacks, and mismatches between capacity and still-occupied allocations.
 
-Việc tính lại tổng phải dựa trên snapshot hoặc cơ chế đồng bộ đủ nhất quán. Nếu đọc pool rồi đọc allocation ở hai thời điểm khác nhau trong khi hệ thống vẫn đang thay đổi, có thể tạo cảnh báo sai hoặc ghi đè một giá trị đúng bằng tổng đã lỗi thời.
+Recomputing totals must rely on a snapshot or a sufficiently consistent synchronization mechanism. Reading the pool and then reading allocations at two different times while the system is still changing can produce false alerts or overwrite a valid value with a stale total.
 
-Khi phát hiện lệch, tiến trình sửa chữa phải có quyền riêng, kiểm tra phiên bản và lưu dấu vết. Tránh dùng một job định kỳ cộng trả mọi allocation có vẻ đã cũ mà không kiểm tra trạng thái thực tế ở hệ thống tài nguyên.
+When a discrepancy is detected, the remediation process must have dedicated permissions, check versions, and leave an audit trail. Avoid using a periodic job that blindly returns every allocation that looks old without checking actual state in the resource runtime.
 
-Một vòng phục hồi điển hình cho `RELEASE_PENDING`:
+A typical recovery loop for `RELEASE_PENDING`:
 
-1. Giành quyền xử lý bản ghi theo lease hoặc cơ chế khóa được thiết kế cho worker.
-2. Kiểm tra resource ID và generation; truy vấn nguồn có thẩm quyền.
-3. Nếu đã dừng hoặc bị vô hiệu hóa, thử hoàn tất release bằng cập nhật có điều kiện.
-4. Nếu vẫn chạy, retry lệnh dừng theo chính sách và giới hạn tần suất.
-5. Nếu chưa xác định được, giữ sức chứa chưa khả dụng và đưa vào luồng xử lý vận hành sau ngưỡng thời gian đã đặt.
+1. Claim processing ownership of the record via a lease or locking mechanism designed for workers.
+2. Inspect the resource ID and generation; query the authoritative source.
+3. If already stopped or disabled, attempt to complete the release via a conditional update.
+4. If still running, retry the stop command per policy and rate limits.
+5. If undetermined, keep capacity unavailable and escalate to operational handling after a configured threshold.
 
-Retry cần backoff, giới hạn và quan sát được. Một endpoint release được phân quyền đúng vẫn có thể bị dùng để gây tải bằng các yêu cầu lặp liên tục, nên cần hạn chế tốc độ theo chính sách của hệ thống.
+Retries require backoff, bounds, and observability. Even a properly authorized release endpoint can be used to cause load via repeated requests, so rate limiting per system policy is needed.
 
-## 12. Kiểm thử tình huống tấn công logic
+## 12. Testing logic attack scenarios
 
-Kiểm thử phải xác minh cả trạng thái allocation, lượng tài nguyên và hiệu ứng bên ngoài. Chỉ kiểm tra HTTP `200` hoặc `409` sẽ bỏ sót lỗi đã cộng trả hai lần.
+Tests must verify the allocation state, resource quantity, and external side effects. Checking only HTTP `200` or `409` will miss double-return bugs.
 
-| Tình huống | Kết quả bắt buộc |
+| Scenario | Required outcome |
 |---|---|
-| Người dùng A release allocation của B | Bị từ chối theo chính sách; allocation và pool không thay đổi |
-| Người dùng sửa tenant trong URL hoặc header | Không vượt phạm vi đã được xác minh |
-| Client chèn `quantity`, `poolId` hoặc trạng thái đích | Dữ liệu không được dùng để quyết định lượng trả hoặc đối tượng bị tác động; có thể từ chối trường không hợp lệ |
-| Cùng request được gửi lặp tuần tự | Tài nguyên chỉ được trả một lần |
-| Nhiều request đồng thời với cùng allocation và các key khác nhau | Chỉ một chuyển trạng thái trả sức chứa thành công |
-| Cùng key được dùng cho allocation khác hoặc nội dung khác | Bị từ chối vì không cùng ý định |
-| Key bị xóa do hết hạn rồi request release cũ xuất hiện | Allocation kết thúc không bị cộng trả lần nữa |
-| Quyền người gọi bị thu hồi sau request đầu | Retry vẫn phải qua kiểm tra quyền hiện tại |
-| Release chạy đồng thời với xác nhận sử dụng | Một chuyển trạng thái thắng; không vừa cấp chạy vừa trả cùng tài nguyên |
-| Job hết hạn chạy đồng thời với release | Chỉ một bên trả phần giữ chỗ về pool |
-| Xác nhận đến sau `expires_at` nhưng job chưa chạy | Không được bắt đầu sử dụng phần giữ chỗ đã hết hạn |
-| Allocation đang `ACTIVE` được yêu cầu release | Chưa tăng lượng khả dụng khi chưa đủ bằng chứng an toàn |
-| Lệnh dừng timeout hoặc callback không đến | Giữ trạng thái chờ; phục hồi bằng retry hoặc đối soát |
-| Worker xử lý lặp cùng thông báo hoàn tất | Không trả tài nguyên hoặc tạo hiệu ứng tài chính lặp |
-| Callback hợp lệ nhưng thuộc generation cũ | Không tác động allocation mới |
-| Lỗi sau khi cập nhật allocation nhưng trước cập nhật pool | Transaction rollback; hai dữ liệu không bị commit lệch nhau |
-| Lỗi sau commit nhưng trước khi client nhận response | Retry nhận diện trạng thái đã thực hiện và không cộng trả thêm |
-| Release một phần lặp với cùng operation ID | Chỉ giảm lượng còn chiếm dụng và trả pool một lần |
-| Nhiều release một phần cạnh tranh vượt tổng lượng còn lại | Tổng lượng đã trả không vượt lượng được cấp |
+| User A releases B's allocation | Rejected per policy; allocation and pool remain unchanged |
+| User alters tenant in URL or header | Cannot escape the verified scope |
+| Client injects `quantity`, `poolId`, or target state | Data is not used to determine returned quantity or target object; invalid fields may be rejected |
+| Same request sent sequentially multiple times | Resource is returned only once |
+| Multiple concurrent requests for the same allocation with different keys | Only one state transition succeeds in returning capacity |
+| Same key used for a different allocation or different payload | Rejected because it is not the same intent |
+| Key deleted due to expiration, then old release request reappears | Terminated allocation is not credited again |
+| Caller's permission revoked after the first request | Retry must still pass current authorization checks |
+| Release runs concurrently with usage confirmation | One transition wins; cannot both start running and return the same resource |
+| Expiration job runs concurrently with release | Only one party returns the reservation to the pool |
+| Confirmation arrives after `expires_at` before the job runs | Must not start using an expired reservation |
+| `ACTIVE` allocation receives a release request | Available quantity does not increase without sufficient safety evidence |
+| Stop command times out or callback never arrives | Keeps pending state; recovers via retry or reconciliation |
+| Worker processes the same completion notification repeatedly | Does not return resources or trigger financial effects repeatedly |
+| Valid callback belonging to an old generation | Does not affect the new allocation |
+| Failure after updating allocation but before updating pool | Transaction rolls back; the two records do not commit out of sync |
+| Failure after commit before client receives response | Retry recognizes already-executed state and does not return more capacity |
+| Repeated partial release with the same operation ID | Reduces occupied quantity and returns to pool only once |
+| Multiple competing partial releases exceeding remaining quantity | Total returned quantity does not exceed allocated quantity |
 
-### Kịch bản cạnh tranh có kết quả định lượng
+### Quantitative concurrency scenario
 
-Khởi tạo pool có `capacity = 10`, `available = 7` và đúng một reservation giữ ba slot. Gửi đồng thời nhiều yêu cầu hủy reservation đó, sử dụng nhiều idempotency key khác nhau.
+Initialize a pool with `capacity = 10`, `available = 7`, and exactly one reservation holding three slots. Send multiple concurrent cancellation requests for that reservation using different idempotency keys.
 
-Sau khi tất cả giao dịch hoàn tất:
+After all transactions complete:
 
 ```text
 allocation.status = RELEASED
 pool.available = 10
-số hiệu ứng nghiệp vụ trả ba slot = 1
+number of business effects returning three slots = 1
 ```
 
-Có thể có nhiều audit ghi nhận các lần thử, nhưng chỉ một lần chuyển trạng thái thành công và một hiệu ứng trả tài nguyên. Nếu sức chứa thành `13`, kiểm thử phải thất bại ngay cả khi tất cả response đều trông hợp lệ.
+There may be multiple audit entries recording the attempts, but only one successful state transition and one resource-return effect. If capacity becomes `13`, the test must fail even if every response looks valid.
 
-Kiểm thử cạnh tranh cần nhiều kết nối hoặc transaction thực sự và điểm đồng bộ phù hợp để tạo giao thoa. Một vòng lặp gọi tuần tự hoặc mock repository trả sẵn kết quả không chứng minh được hành vi khi có cạnh tranh ở cơ sở dữ liệu.
+Concurrency tests require real concurrent connections or transactions and appropriate synchronization points to create interleaving. A sequential loop or a mock repository returning canned results does not prove behavior under database concurrency.
 
-### Kịch bản phục hồi sau lỗi
+### Fault-recovery scenario
 
-Với allocation đang chạy, cho tiến trình chết ở các thời điểm: sau commit `RELEASE_PENDING`, sau khi runtime đã dừng nhưng trước khi worker ghi kết quả, và sau commit `RELEASED` nhưng trước khi xác nhận đã xử lý thông báo.
+For a running allocation, kill the process at different points: after committing `RELEASE_PENDING`, after the runtime has stopped but before the worker records the result, and after committing `RELEASED` but before acknowledging message processing.
 
-Sau khi khởi động lại và xử lý lặp, allocation phải đi đến trạng thái phù hợp với tài nguyên thực tế; sức chứa chỉ được trả một lần. Nếu runtime chưa xác nhận trạng thái, hệ thống phải thể hiện đang chờ thay vì báo giải phóng thành công rồi cấp lại quá sớm.
+After restart and repeated processing, the allocation must reach a state consistent with the actual resource; capacity is returned only once. If the runtime has not yet confirmed the state, the system must show pending rather than reporting release success and re-allocating too early.
 
-## 13. Câu hỏi tự kiểm tra thiết kế
+## 13. Design self-check questions
 
-Trước khi triển khai allocation release, nhóm phát triển cần trả lời được:
+Before deploying allocation release, the development team should be able to answer:
 
-1. Tài nguyên được tính theo đơn vị nào, nguồn nào là nguồn có thẩm quyền và có cho phép overcommit không?
-2. Trạng thái nào được phép release trực tiếp; trạng thái nào phải chờ dừng hoặc phê duyệt?
-3. Ai được release allocation của ai, trong tenant nào và với những điều kiện gì?
-4. Transaction nào bảo đảm chỉ một bên chuyển trạng thái và trả sức chứa?
-5. Retry cùng key, khác key, hết hạn key và retry sau khi mất quyền được xử lý ra sao?
-6. Khi lời gọi bên ngoài không rõ kết quả, điều gì ngăn tài nguyên bị cấp lại sớm?
-7. Callback cũ có thể nhầm vào tài nguyên hoặc allocation mới không?
-8. Release có vô tình hoàn lại ngân sách sử dụng, lượt yêu cầu hoặc tiền trái chính sách không?
-9. Sau lỗi hoặc tiến trình chết, hệ thống dùng dữ liệu nào để phục hồi và đối soát?
-10. Kiểm thử nào chứng minh trạng thái đúng, sức chứa đúng và hiệu ứng bên ngoài không bị lặp?
+1. In what units is the resource measured, which source is authoritative, and is overcommit allowed?
+2. Which states may be released directly; which states must wait for stopping or approval?
+3. Who may release whose allocation, in which tenant, and under what conditions?
+4. Which transaction ensures only one party transitions the state and returns capacity?
+5. How are retries with the same key, different keys, expired keys, and retries after permission loss handled?
+6. When an external call has an unknown outcome, what prevents the resource from being re-allocated prematurely?
+7. Could a stale callback mistakenly affect a new resource or allocation?
+8. Could release accidentally refund usage budget, request counts, or money contrary to policy?
+9. After a failure or process crash, what data does the system use to recover and reconcile?
+10. Which tests prove correct state, correct capacity, and non-duplicated external effects?
 
-Thiết kế release đạt yêu cầu khi quyền sử dụng cũ kết thúc theo đúng quy tắc, tài nguyên được trả về đúng lượng và đúng thời điểm, còn mọi lần retry chỉ lặp lại ý định đã được phép mà không tạo thêm quyền lợi.
+A release design meets requirements when old usage rights terminate according to the rules, resources are returned in the right amount at the right time, and all retries only replay an already-permitted intent without creating additional entitlements.

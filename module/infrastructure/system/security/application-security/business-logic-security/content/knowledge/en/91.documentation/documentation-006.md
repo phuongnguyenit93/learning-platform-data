@@ -1,213 +1,213 @@
-# Operational runbook — Hướng dẫn vận hành bảo vệ logic nghiệp vụ
+# Operational runbook — Protecting business logic in operations
 
-## 1. Mục tiêu của runbook trong bảo mật logic nghiệp vụ
+## 1. Purpose of runbooks in business logic security
 
-Trong chương **Documentation**, **operational runbook** là tài liệu hướng dẫn người vận hành thực hiện một công việc có điều kiện bắt đầu, phạm vi, thẩm quyền, các bước thao tác, kết quả mong đợi, điểm dừng và bằng chứng xác nhận.
+In the **Documentation** chapter, an **operational runbook** is a document guiding operators through executing a task with defined entry conditions, scope, authority, operational steps, expected outcomes, stop points, and confirmation evidence.
 
-Với bảo mật logic nghiệp vụ, mục tiêu không chỉ là đưa dịch vụ trở lại trạng thái trả HTTP 200. Runbook phải giúp xử lý sự cố mà vẫn giữ đúng quyền theo đối tượng, giá trị được phê duyệt, state machine, ngân sách giao dịch và idempotency.
+For business logic security, the goal is not merely returning the service to HTTP 200. Runbooks must enable incident handling while preserving object-level permissions, approved values, the state machine, transaction budgets, and idempotency.
 
-Ví dụ, hệ thống phát hiện một nghĩa vụ hoàn tiền có thể được thực hiện nhiều lần qua API và worker. Người trực ca cần biết cách ngăn tác dụng mới, xác định khoản nào đã hoàn tất, giữ nguyên nhận diện lệnh khi kết quả chưa rõ và phục hồi backlog mà không tạo thêm hoàn tiền trùng.
+For instance, the system detects that a refund obligation may have been executed multiple times across APIs and workers. On-call staff need to know how to prevent new effects, determine which amounts already completed, preserve command identity when outcomes are unclear, and recover backlog without creating extra duplicate refunds.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt runbook với mô tả kiến trúc, playbook điều tra và bản ghi incident.
-- Viết bước vận hành có đầu vào, kết quả kỳ vọng và cách readback độc lập.
-- Thiết kế quy trình cho sự cố bỏ qua phê duyệt, sửa giá, sai quyền và xử lý lặp.
-- Giữ đúng ranh giới transaction local và tác dụng tại nhà cung cấp ngoài.
-- Xác định điều kiện dừng, escalation, rollback và hành động bù.
-- Kiểm thử runbook, quản lý version và bàn giao để người khác tiếp tục an toàn.
+- Distinguish runbooks from architecture descriptions, investigation playbooks, and incident logs.
+- Write operational steps with inputs, expected results, and independent readback verification.
+- Design procedures for incidents involving approval bypass, price tampering, wrong permissions, and duplicate processing.
+- Preserve boundaries between local transactions and effects at external providers.
+- Define stop conditions, escalation, rollback, and compensating actions.
+- Test runbooks, manage versions, and hand off safely so others can continue.
 
-Bài sử dụng một tình huống hoàn tiền để minh họa. Tên bảng, request điều khiển, trạng thái và công cụ trong ví dụ là hợp đồng giả định; cần thay bằng thành phần đã được kiểm chứng của hệ thống trước khi dùng trong vận hành thực tế.
+This lesson uses a refund scenario for illustration. Table names, control requests, states, and tools in examples are hypothetical contracts; replace them with verified components of your system before using them in real operations.
 
-## 2. Runbook trả lời câu hỏi nào?
+## 2. What questions does a runbook answer?
 
-### 2.1. Tách tài liệu hướng dẫn khỏi trạng thái sự cố
+### 2.1. Separating instructional docs from incident state
 
-| Tài liệu | Câu hỏi chính |
+| Document | Primary question |
 | --- | --- |
-| Kiến trúc và thiết kế | Hệ thống được cấu thành và bảo vệ bởi những cơ chế nào? |
-| Đặc tả quy tắc nghiệp vụ | Điều gì được phép, bởi ai, với dữ liệu và trạng thái nào? |
-| Playbook | Khi có loại dấu hiệu này, cần điều tra và ra quyết định theo những nhánh nào? |
-| Runbook | Với tình huống và điều kiện đã xác định, thực hiện từng bước thế nào, kiểm tra gì, khi nào dừng? |
-| Bản ghi incident | Trong lần xử lý này, ai đã làm gì, kết quả nào thực sự được quan sát? |
-| Báo cáo sau sự cố | Vì sao xảy ra, tác động là gì và cần thay đổi điều gì? |
+| Architecture and design | How is the system structured and what mechanisms protect it? |
+| Business rule specification | What is permitted, by whom, with what data and in which state? |
+| Playbook | Given this type of signal, along which branches do we investigate and decide? |
+| Runbook | Given an identified situation and conditions, how are steps executed, what is verified, and when do we stop? |
+| Incident log | During this response, who did what and what outcomes were actually observed? |
+| Post-incident report | Why did it happen, what was the impact, and what needs to change? |
 
-Một runbook có thể được playbook gọi tới. Ví dụ, nhánh “nghi hoàn tiền trùng” chọn runbook khoanh vùng và đối soát hoàn tiền. Runbook không nên bắt người trực ca tự đọc toàn bộ source code để đoán lệnh cần dùng.
+A runbook may be invoked by a playbook. For example, the "suspected duplicate refund" branch selects the runbook for containing and reconciling refunds. Runbooks should not force on-call staff to read the entire source code to guess commands to use.
 
-Tài liệu hướng dẫn có version riêng. Bản ghi incident phải ghi version runbook đã sử dụng cùng các sai lệch thực tế; không sửa tài liệu rồi làm mất khả năng biết người vận hành đã nhìn thấy hướng dẫn nào.
+Instructional docs have their own version. Incident logs must record the runbook version used along with actual deviations; never edit the doc afterward and lose the ability to know which instructions the operator saw.
 
-### 2.2. Một bước phải có thể đánh giá kết quả
+### 2.2. A step must have evaluable outcomes
 
-“Kiểm tra dữ liệu và xử lý queue” không đủ để thực hiện an toàn. Một bước tốt cần cho biết:
+"Check data and process queue" is insufficient for safe execution. A good step should state:
 
-1. Mục đích và điều kiện trước khi chạy.
-2. Môi trường, tenant, đối tượng và version đang nhắm tới.
-3. Quyền cần có và căn cứ thực hiện.
-4. Thao tác hoặc công cụ đã được kiểm chứng.
-5. Dữ liệu đầu ra mong đợi.
-6. Cách kiểm tra sau thao tác.
-7. Hành vi khi timeout, kết quả không khớp hoặc phát hiện rủi ro mới.
-8. Bằng chứng cần ghi vào incident.
+1. Purpose and preconditions before running.
+2. Target environment, tenant, object, and version.
+3. Required permissions and execution basis.
+4. Verified action or tool.
+5. Expected output data.
+6. Post-action verification method.
+7. Behavior on timeout, mismatched output, or newly discovered risk.
+8. Evidence to record in the incident.
 
-Điều kiện “không đủ dữ liệu để tiếp tục” cũng là một kết quả hợp lệ. Runbook phải có nhánh giữ trạng thái an toàn và escalation thay vì buộc operator chọn thành công hoặc thất bại chắc chắn.
+"Insufficient data to proceed" is also a valid outcome. Runbooks must include branches that preserve safe states and escalate rather than forcing operators to pick definite success or failure.
 
-## 3. Xác định bất biến và ranh giới tác dụng
+## 3. Identifying invariants and effect boundaries
 
-### 3.1. Những điều phải tiếp tục đúng trong khi vận hành
+### 3.1. What must remain true during operations
 
-Với hoàn tiền, có thể đặt:
+For refunds, we can establish:
 
-| ID | Bất biến cần giữ |
+| ID | Invariant to uphold |
 | --- | --- |
-| O1 | Một nghĩa vụ không tạo hai tác dụng hoàn tiền ngoài hợp đồng |
-| O2 | Tổng đã hoàn và còn có thể hoàn tất từ reservation không vượt số tiền đủ điều kiện |
-| O3 | Chỉ người có quyền trên tenant và đối tượng được thực hiện hành động |
-| O4 | Approval phải áp dụng cho đúng revision số tiền, tiền tệ và người thụ hưởng |
-| O5 | Freeze có hiệu lực phải chặn lần thực thi local mới trong phạm vi đã cam kết |
-| O6 | Timeout không tự chứng minh provider chưa nhận lệnh |
-| O7 | Replay không đổi nghĩa vụ, payload hoặc idempotency key tùy tiện |
-| O8 | Dữ liệu và audit không bị sửa để che hoặc hợp thức hóa sai lệch |
-| O9 | Phục hồi không làm sống lại quyền, token hoặc approval đã hết hiệu lực |
+| O1 | One obligation does not create two out-of-contract refund effects |
+| O2 | Total refunded plus still-completable reservations does not exceed eligible amount |
+| O3 | Only persons with tenant and object permission may perform actions |
+| O4 | Approval must apply to the exact revision of amount, currency, and beneficiary |
+| O5 | An active freeze must block new local executions within the committed scope |
+| O6 | Timeout does not by itself prove the provider did not receive the command |
+| O7 | Replay does not arbitrarily alter obligation, payload, or idempotency key |
+| O8 | Data and audits are not edited to mask or retroactively legitimize discrepancies |
+| O9 | Recovery does not resurrect expired permissions, tokens, or approvals |
 
-Runbook cần tham chiếu những bất biến liên quan ở từng bước. Ví dụ, khi cân nhắc giải phóng reservation của lệnh UNKNOWN, O2 và O6 là điều kiện quyết định, không chỉ là lời nhắc chung về cẩn thận.
+Runbooks should reference relevant invariants at each step. For example, when considering releasing a reservation on an `UNKNOWN` command, O2 and O6 are decision criteria, not merely generic reminders to be careful.
 
-### 3.2. Phân biệt các loại “đã xong”
+### 3.2. Distinguishing different kinds of "done"
 
 ```text
-Đã nhận yêu cầu điều khiển
-!= thay đổi điều khiển đã commit
-!= mọi worker đã tuân theo thay đổi
-!= mọi attempt bên ngoài đã dừng
-!= dữ liệu và tác động đã được đối soát
+Control request received
+!= control change committed
+!= all workers obeyed the change
+!= all external attempts stopped
+!= data and effects reconciled
 ```
 
-Nếu runbook dùng nút freeze, cần biết nó chặn tiếp nhận, allocation, dispatch hay tác dụng local nào. Không dùng một thông báo “request accepted” để kết luận không còn giao dịch đang bay.
+If a runbook uses a freeze switch, it must specify whether it blocks admission, allocation, dispatch, or which local effects. Never use a "request accepted" message to conclude no transactions remain in flight.
 
-Tương tự, queue rỗng không chứng minh mọi nghĩa vụ đã hoàn tất. Job có thể bị xóa, đẩy sang dead-letter hoặc chuyển thành trạng thái UNKNOWN.
+Similarly, an empty queue does not prove all obligations completed. Jobs may have been dropped, sent to a dead-letter queue, or transitioned to `UNKNOWN`.
 
-## 4. Metadata, quyền và công cụ cần chuẩn bị
+## 4. Metadata, permissions, and tools to prepare
 
-### 4.1. Thông tin nhận diện một runbook
+### 4.1. Identifying metadata of a runbook
 
-Một mẫu phần đầu:
+An example header:
 
 ```text
 Runbook ID: BLS-RB-REFUND-DUPLICATE
-Purpose: khoanh vùng và phục hồi sự cố hoàn tiền trùng
-Owner: đội chịu trách nhiệm nghiệp vụ và vận hành
-Version: version tài liệu đã được duyệt
-Verified against: build, policy version, schema và tool version
-Last exercised: thời điểm/lần diễn tập có bằng chứng
-Review trigger: thay API, state machine, provider, quyền hoặc policy
-Scope: loại hành động và môi trường hỗ trợ
-Entry conditions: dấu hiệu đủ để dùng quy trình
-Excluded cases: tình huống phải chuyển runbook khác
-Escalation route: vai trò trực ca và phương thức đã kiểm chứng
-Evidence location: kho có quyền truy cập phù hợp
+Purpose: contain and recover duplicate refund incident
+Owner: responsible business and operations team
+Version: approved document version
+Verified against: build, policy version, schema and tool version
+Last exercised: timestamp/drill with evidence
+Review trigger: changes to API, state machine, provider, permissions, or policy
+Scope: supported action types and environments
+Entry conditions: signals sufficient to invoke procedure
+Excluded cases: situations that must route to another runbook
+Escalation route: on-call role and verified contact method
+Evidence location: repository with appropriate access controls
 ```
 
-Các giá trị cần được điền và kiểm tra trước khi công bố tài liệu sẵn sàng sử dụng. Link dashboard không còn mở được hoặc tên đội không còn phụ trách là lỗi vận hành của runbook.
+Values must be populated and verified before declaring the document ready for use. Broken dashboard links or outdated team names are operational bugs in a runbook.
 
-Cần có cách truy cập bản đã kiểm chứng khi dịch vụ chính, hệ thống quản trị hoặc đăng nhập thông thường gặp sự cố. Bản dự phòng phải có nguồn tin cậy, version và quyền phù hợp; không dùng một bản sao không rõ xuất xứ.
+Ensure access to a verified copy when the primary service, admin system, or normal login experiences an outage. Backup copies must have a trusted source, version, and proper permissions; do not use copies of unknown provenance.
 
-### 4.2. Vai trò không tự cấp quyền ngoài phạm vi
+### 4.2. Roles do not grant permissions beyond scope
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Incident lead | Điều phối, xác định ưu tiên, phạm vi và người chịu trách nhiệm |
-| Operations lead/operator | Thực hiện hành động đã được phân quyền, readback và ghi kết quả |
-| Business/control owner | Quyết định các lựa chọn nghiệp vụ, ngoại lệ và điều kiện mở lại thuộc thẩm quyền |
-| Data/reconciliation owner | Đối soát nghĩa vụ, ledger và bằng chứng provider |
-| Communications owner | Cập nhật thông tin qua kênh và đối tượng được phép |
-| Reviewer khi policy yêu cầu | Kiểm tra một thay đổi cụ thể trước khi thực hiện |
+| Incident lead | Coordinates, sets priorities, scope, and accountable owners |
+| Operations lead/operator | Executes authorized actions, performs readback, and records outcomes |
+| Business/control owner | Decides business choices, exceptions, and authorized reopening conditions |
+| Data/reconciliation owner | Reconciles obligations, ledger, and provider evidence |
+| Communications owner | Updates status through authorized channels and audiences |
+| Reviewer when policy requires | Verifies a specific change before execution |
 
-Tài liệu Google SRE nhấn mạnh phân vai rõ và giữ bản ghi làm việc trong khi xử lý incident. Có thể áp dụng cách tổ chức đó để tránh các nhóm thao tác chồng chéo mà không biết kết quả của nhau. [Google SRE Workbook — Incident Response](https://sre.google/workbook/incident-response/).
+Google SRE documentation emphasizes clear role separation and keeping a working log during incident response. That organization can be applied to prevent teams from making overlapping actions unaware of each other's outcomes. [Google SRE Workbook — Incident Response](https://sre.google/workbook/incident-response/).
 
-Incident lead không mặc định có quyền hoàn tiền hoặc sửa ledger. Quyền ứng phó khẩn cấp, nếu có, cần được chuẩn bị với phạm vi và audit; runbook không tự tạo ra quyền đó.
+An incident lead does not implicitly hold permission to issue refunds or edit the ledger. Emergency response permissions, if any, must be pre-provisioned with scope and audit; runbooks do not create those permissions themselves.
 
-### 4.3. Kiểm tra công cụ trước khi cần dùng
+### 4.3. Checking tools before they are needed
 
-Công cụ điều khiển nên hỗ trợ đúng tenant, expected version/epoch, command ID, preview phù hợp và kết quả có thể tra cứu. Người vận hành cần biết thao tác nào chỉ đọc, thao tác nào ghi và thao tác nào có tác dụng ngoài hệ thống.
+Control tools should support exact tenant, expected version/epoch, command ID, appropriate preview, and queryable outcomes. Operators need to know which actions are read-only, which write, and which have external side effects.
 
-Không lưu credential trong runbook. Tài liệu chỉ chỉ dẫn cách dùng cơ chế cấp quyền/bí mật đã được phê duyệt. Nếu lệnh trả dữ liệu nhạy cảm, cần biết cách ghi bằng chứng bằng tham chiếu hoặc đầu ra đã che dữ liệu.
+Do not store credentials in runbooks. Documentation only instructs how to use approved credential/privilege mechanisms. If a command returns sensitive data, operators need to know how to record evidence via references or redacted outputs.
 
-## 5. Mẫu cấu trúc cho từng procedure
+## 5. Standard structure for each procedure
 
-Một procedure có thể dùng bảng sau:
+A procedure can use the following table:
 
-| Trường | Nội dung cần ghi |
+| Field | Content to record |
 | --- | --- |
-| Procedure ID | Định danh ổn định để incident tham chiếu |
-| Goal | Kết quả cụ thể cần đạt |
-| Preconditions | State, dữ liệu, quyền, phạm vi và phụ thuộc bắt buộc |
-| Inputs | Các ID đã xác minh, thời gian, version, manifest |
-| Diagnostics | Truy vấn/tra cứu chỉ đọc cần làm trước |
-| Action | Thao tác cụ thể với tham số bị giới hạn |
-| Expected result | Trạng thái hoặc bằng chứng sau thao tác |
-| Verification | Readback từ nguồn phù hợp, ngoài kết quả trả về ban đầu |
-| Stop conditions | Sai phạm vi, version xung đột, UNKNOWN, bất biến vi phạm hoặc công cụ lỗi |
-| Escalation | Giao cho vai trò nào với thông tin gì |
-| Rollback/compensation | Khả năng đảo thay đổi local hoặc hành động bù riêng |
-| Evidence | Command ID, before/after, actor, version và kết quả |
-| Completion | Điều kiện đủ để chuyển bước tiếp theo |
+| Procedure ID | Stable identifier for incident references |
+| Goal | Concrete outcome to achieve |
+| Preconditions | Mandatory state, data, permissions, scope, and dependencies |
+| Inputs | Verified IDs, time window, version, manifest |
+| Diagnostics | Read-only queries/lookups to run beforehand |
+| Action | Concrete operation with bounded parameters |
+| Expected result | State or evidence after action |
+| Verification | Readback from appropriate source, independent of initial return value |
+| Stop conditions | Wrong scope, version conflict, `UNKNOWN`, invariant violation, or tool failure |
+| Escalation | To which role and with what information |
+| Rollback/compensation | Ability to revert local changes or separate compensating action |
+| Evidence | Command ID, before/after, actor, version, and outcome |
+| Completion | Sufficient conditions to move to next step |
 
-Tham số bắt buộc không được mặc định thành “mọi tenant”. Lệnh phải từ chối input còn placeholder, danh sách rỗng bị hiểu thành toàn bộ hoặc môi trường chưa xác định.
+Mandatory parameters must never default to "all tenants." Commands must reject inputs containing placeholders, empty lists interpreted as everything, or unspecified environments.
 
-Nếu có preview, phải biết preview đang kiểm tra điều gì và có thật sự không tạo tác dụng không. Preview không giữ nguyên snapshot mãi mãi; lúc apply vẫn cần kiểm tra version và điều kiện hiện tại.
+If a preview exists, know what the preview checks and whether it truly creates no side effects. Previews do not freeze snapshots forever; at apply time, versions and current conditions still must be re-checked.
 
-Runbook cũng phải chỉ rõ ai được phép thay đổi phạm vi. Khi operator phát hiện tenant mới bị ảnh hưởng, việc mở rộng cần quyết định và bằng chứng theo policy, không chỉ sửa một biến trong shell rồi chạy tiếp.
+Runbooks must also state who is permitted to change scope. When an operator discovers a newly affected tenant, expanding scope requires policy-compliant decisions and evidence, not merely editing a shell variable and continuing.
 
-## 6. Điều kiện kích hoạt và chẩn đoán ban đầu
+## 6. Activation conditions and initial diagnostics
 
-### 6.1. Tín hiệu kích hoạt mẫu
+### 6.1. Sample activation signals
 
-Có thể dùng runbook hoàn tiền trùng khi:
+The duplicate refund runbook can be used when:
 
-- Một refund có bằng chứng nhiều tác dụng tiền ra ngoài mô hình cho phép.
-- Hai request cùng dùng ngân sách hoàn tiền dẫn tới vượt số đủ điều kiện.
-- API và batch cho kết quả authorization khác nhau trên cùng đối tượng.
-- Một yêu cầu đã đổi số tiền/người thụ hưởng nhưng approval cũ vẫn được dùng.
-- Tỉ lệ UNKNOWN hoặc replay bất thường cho thấy nguy cơ tạo lệnh trùng.
+- One refund shows evidence of multiple monetary effects beyond what the model permits.
+- Two requests concurrently consume refund budget leading to exceeding the eligible amount.
+- API and batch return differing authorization results on the same object.
+- A request changed amount/beneficiary yet an old approval was still used.
+- Abnormal `UNKNOWN` or replay rates indicate risk of duplicate command creation.
 
-Ngưỡng cảnh báo, mức độ incident và thời gian escalation cần do tổ chức xác định theo tác động. Không suy ra mức nghiêm trọng chỉ từ số lượng HTTP 500 hoặc một ngưỡng minh họa trong tài liệu.
+Alert thresholds, incident severity, and escalation timelines must be defined by the organization based on impact. Never infer severity solely from HTTP 500 counts or an illustrative threshold in documentation.
 
-### 6.2. Những thông tin tối thiểu phải xác minh
+### 6.2. Minimum information that must be verified
 
-Ghi incident ID, môi trường, nguồn cảnh báo, tenant/object đã xác minh, loại hành động, khoảng thời gian điều tra và bất biến có nguy cơ bị phá vỡ.
+Record incident ID, environment, alert source, verified tenant/object, action type, investigation time window, and invariants at risk of being broken.
 
-Đối chiếu actor và tenant từ nguồn có thẩm quyền. Không tin tenant ID hoặc trạng thái chỉ vì nó nằm trong request do người dùng gửi.
+Cross-check actor and tenant from authoritative sources. Do not trust a tenant ID or state merely because it appears in a user-sent request.
 
-Thu thập trước các bằng chứng tối thiểu có thể lấy nhanh. Nếu tác dụng gây hại đang tiếp diễn, không đợi xuất toàn bộ dữ liệu mới ngăn thiệt hại; các hoạt động bảo toàn bằng chứng đầy đủ có thể được phân công song song.
+Gather minimal fast-to-fetch evidence first. If harmful effects are ongoing, do not wait to export all data before halting damage; full evidence-preservation tasks can be delegated in parallel.
 
-### 6.3. Chẩn đoán theo câu hỏi nghiệp vụ
+### 6.3. Diagnostics by business question
 
-| Câu hỏi | Nguồn quan sát |
+| Question | Observation source |
 | --- | --- |
-| Nghĩa vụ nào bị ảnh hưởng? | Lệnh nghiệp vụ, refund/payment và revision |
-| Ai có quyền tại bước liên quan? | Authorization/audit và policy version |
-| Nội dung nào được duyệt? | Approval và revision bất biến |
-| Tác dụng local nào đã commit? | Reservation, execution, ledger, outbox |
-| Provider đã nhận/thực hiện gì? | Operation ID, truy vấn provider, callback đã xác thực |
-| Đường nào còn tạo tác dụng mới? | API, batch, dispatcher, worker, replay và công cụ nội bộ |
+| Which obligation is affected? | Business command, refund/payment, and revision |
+| Who had permission at the relevant step? | Authorization/audit and policy version |
+| Which content was approved? | Approval and immutable revision |
+| Which local effects committed? | Reservation, execution, ledger, outbox |
+| What did the provider receive/execute? | Operation ID, provider query, verified callbacks |
+| Which paths still create new effects? | API, batch, dispatcher, worker, replay, and internal tools |
 
-Log “success” chưa đủ thay cho dữ liệu đã commit hoặc xác nhận provider. Phân biệt phát hiện thực tế, giả thuyết và thông tin chưa biết trong bản ghi incident.
+A "success" log cannot substitute for committed data or provider confirmation. Separate observed facts, hypotheses, and unknowns in the incident log.
 
-## 7. Procedure A — Khoanh vùng và ngăn tác dụng mới
+## 7. Procedure A — Containment and preventing new effects
 
-### 7.1. Mục đích và tiền điều kiện
+### 7.1. Purpose and preconditions
 
-Mục đích là giảm nguy cơ tác dụng mới trong phạm vi đã xác định, đồng thời giữ dữ liệu để đối soát. Trước thao tác cần có:
+The purpose is reducing the risk of new effects within the identified scope while preserving data for reconciliation. Required beforehand:
 
-- Tenant, loại hành động và môi trường đã được xác minh.
-- Người thực hiện có quyền điều khiển phù hợp.
-- Hiểu rõ freeze chặn ở đâu và những đường chưa được bảo vệ.
-- Expected epoch/version hiện tại cùng command ID cho quyết định cụ thể.
+- Tenant, action type, and environment verified.
+- Executor holds appropriate control permissions.
+- Clear understanding of where the freeze blocks and which paths remain unprotected.
+- Current expected epoch/version along with a command ID for the specific decision.
 
-Nếu chưa khoanh vùng đủ mà tác động đang lan, dùng cơ chế đóng rộng hơn đã được chuẩn bị và được phép. Ghi rõ lý do và ảnh hưởng dự kiến.
+If containment is insufficient while effects are spreading, use a pre-prepared, authorized broader shutdown mechanism. Clearly record the rationale and projected impact.
 
-### 7.2. Hợp đồng request điều khiển minh họa
+### 7.2. Illustrative control request contract
 
-Đây là dữ liệu giả định để mô tả yêu cầu của công cụ; không phải endpoint hoặc lệnh có sẵn trong hệ thống:
+This is hypothetical data to describe tool inputs; not an endpoint or command built into the system:
 
 ```json
 {
@@ -221,52 +221,52 @@ Nếu chưa khoanh vùng đủ mà tác động đang lan, dùng cơ chế đón
 }
 ```
 
-Công cụ phải kiểm tra quyền, state, version và lưu quyết định theo transaction đã thiết kế. Khi response bị mất, tra cứu cùng command ID trước khi quyết định gửi lại; retry không tự trở thành một quyết định freeze mới.
+The tool must check permissions, state, and version, and store the decision under the designed transaction. When a response is lost, query by the same command ID before deciding to resend; retrying does not turn into a new freeze decision.
 
-### 7.3. Readback và tiêu chí hoàn thành
+### 7.3. Readback and completion criteria
 
-Đọc gate từ nguồn có thẩm quyền sau commit. Ghi scope thực tế, mode, epoch, actor và command ID. Kiểm tra từng đường tạo tác dụng trong scope đã dừng cấp execution/dispatch mới theo cam kết.
+Read the gate from an authoritative source after commit. Record actual scope, mode, epoch, actor, and command ID. Verify each effect-producing path within scope has stopped issuing new executions/dispatches as committed.
 
-Không tạo giao dịch tiền thật tùy ý để thử freeze. Dùng kết quả kiểm chứng đã thiết kế: kiểm tra policy, dữ liệu từ chối của các lệnh thực, probe không tạo tác dụng hoặc cơ chế kiểm thử được chấp thuận.
+Do not arbitrarily create real money transactions to test a freeze. Use designed verification methods: policy inspection, denial records of real commands, effect-free probes, or approved test mechanisms.
 
-Nếu readback còn OPEN, epoch khác dự kiến, dữ liệu chỉ từ cache hoặc một worker vẫn cấp lệnh mới, procedure chưa đạt. Giữ thông tin giới hạn và escalation tới người phụ trách control plane/đường thực thi.
+If readback still shows `OPEN`, epoch differs from expected, data came only from cache, or a worker still issues new commands, the procedure has not succeeded. Keep bounded notes and escalate to control-plane/execution-path owners.
 
-### 7.4. Tác dụng đang bay được theo dõi riêng
+### 7.4. In-flight effects are tracked separately
 
-Freeze local không hủy lệnh provider đã nhận. Tách danh sách attempt đã dispatch, đang chờ kết quả và UNKNOWN; giao người đối soát.
+A local freeze does not cancel commands already received by the provider. Separate the list of dispatched attempts, pending results, and `UNKNOWN` items; hand them off for reconciliation.
 
-Không tự giải phóng reservation hoặc đổi tất cả IN_FLIGHT thành FAILED. Những thao tác đó có thể làm cùng nguồn tiền được sử dụng hai lần trong khi provider vẫn hoàn tất lệnh cũ.
+Do not arbitrarily release reservations or mark all `IN_FLIGHT` items as `FAILED`. Those actions can allow the same funds to be spent twice while the provider still completes the old command.
 
-## 8. Procedure B — Bảo toàn bằng chứng và lập tập đối soát
+## 8. Procedure B — Preserving evidence and building the reconciliation set
 
-### 8.1. Chuỗi dữ liệu cần nối
+### 8.1. Data chain to link
 
 ```text
 business command
 -> tenant/object/revision
--> approval và policy
+-> approval and policy
 -> idempotency record
 -> reservation/execution
--> ledger và dispatch intent
+-> ledger and dispatch intent
 -> attempt/provider operation
--> callback/kết quả đã xác minh
+-> verified callback/outcome
 ```
 
-Ghi thời điểm lấy dữ liệu và mức nhất quán của nguồn. Một truy vấn replica có thể chưa thấy commit mới. Hai báo cáo local/provider ở hai thời điểm khác nhau không tự tạo thành một snapshot nhất quán toàn hệ thống.
+Record the data-extraction timestamp and source consistency level. A replica query might not yet see recent commits. Local and provider reports from two different times do not automatically form a globally consistent snapshot.
 
-Nếu cần snapshot database nhất quán, dùng cơ chế đã kiểm chứng cho database và công cụ đang dùng. Tránh giữ transaction hoặc khóa vận hành quá lâu chỉ để chờ mọi nguồn bên ngoài khớp nhau.
+If a consistent database snapshot is needed, use mechanisms verified for the database and tooling in use. Avoid holding transactions or operational locks open too long just waiting for external sources to match.
 
-### 8.2. Lập manifest từ nguồn nghiệp vụ
+### 8.2. Building the manifest from business sources
 
-Manifest cần định danh đối tượng, version quan sát, phân loại, bằng chứng, hành động đề xuất và owner. Nguồn chọn đối tượng có thể gồm lệnh mới, replay, execution hoặc callback trong khoảng điều tra, rồi mở rộng tới lịch sử liên quan.
+The manifest needs object IDs, observed versions, classifications, evidence, proposed actions, and owners. Selection sources can include new commands, retries, executions, or callbacks during the investigation window, then expanding to related history.
 
-Không chỉ chọn các job còn trong queue: job bị mất/xóa sẽ không xuất hiện. Không chỉ đếm execution nằm trong cửa sổ cảnh báo: một tác dụng trùng có thể có tác dụng đầu tiên xảy ra từ trước cửa sổ đó.
+Do not select only jobs still in the queue: dropped/deleted jobs will not appear. Do not count only executions inside the alert window: a duplicate effect may have had its first effect occur before that window.
 
-Với mỗi nghĩa vụ đã chọn, kiểm tra toàn bộ tác dụng liên quan theo định danh nghiệp vụ và quy tắc lưu trữ. Những phần lịch sử không còn truy cập được phải được ghi là giới hạn bằng chứng.
+For each selected obligation, check all related effects by business identity and retention rules. Parts of history no longer accessible must be recorded as evidence limitations.
 
-### 8.3. Truy vấn chẩn đoán chỉ đọc minh họa
+### 8.3. Illustrative read-only diagnostic query
 
-Giả sử `refund_execution` lưu từng tác dụng tiền ra có định danh riêng, các lần callback trùng không tạo row mới, và mô hình cho phép tối đa một tác dụng REFUND chính cho một refund. Một truy vấn rà soát có thể là:
+Suppose `refund_execution` stores each money-out effect with a unique ID, duplicate callbacks create no new rows, and the model allows at most one primary `REFUND` effect per refund. A review query could be:
 
 ```sql
 SELECT
@@ -282,77 +282,77 @@ GROUP BY tenant_id, refund_id
 HAVING COUNT(*) > 1;
 ```
 
-`:reviewed_refund_ids` là danh sách đã xác minh từ manifest, được bind theo thư viện database thực tế. Không nối chuỗi SQL từ ID hoặc log chưa tin cậy. Bảng, cột và quy tắc phân loại cần được thay bằng schema đã kiểm chứng.
+`:reviewed_refund_ids` is a verified list from the manifest, bound via the actual database library. Never concatenate SQL strings from untrusted IDs or logs. Tables, columns, and classification rules must be replaced with verified schemas.
 
-Truy vấn không giới hạn confirmedAt theo cửa sổ cảnh báo để tránh bỏ tác dụng đầu tiên cũ hơn. Tuy nhiên, kết quả chỉ chỉ ra đối tượng cần điều tra theo mô hình đã giả định. Nó không tự phát hiện tác dụng chưa được local ghi nhận hoặc nghĩa vụ bị tạo trùng dưới hai refund ID khác nhau.
+The query does not restrict `confirmedAt` to the alert window so older initial effects are not missed. However, the results only identify objects to investigate under the assumed model. It does not automatically detect effects unrecorded locally or obligations duplicated under two different refund IDs.
 
-Chạy truy vấn với tài khoản chỉ đọc, phạm vi và ngân sách tài nguyên phù hợp. Nếu dữ liệu quá lớn hoặc kế hoạch truy vấn không đáp ứng điều kiện vận hành, chuyển sang công cụ/bản báo cáo đã chuẩn bị; không bỏ filter để quét rộng hơn tùy tiện.
+Run queries with a read-only account, appropriate scope, and resource budget. If data is too large or query plans fail operational constraints, switch to prepared tools/reports; do not drop filters to scan broadly at will.
 
-### 8.4. Bảo vệ bằng chứng và đầu ra
+### 8.4. Protecting evidence and outputs
 
-Runbook cần quy định nơi lưu, quyền truy cập và dữ liệu phải che. Không đưa token, credential hoặc thông tin tài khoản đầy đủ vào bản ghi incident.
+Runbooks must specify storage locations, access permissions, and data to redact. Never put tokens, credentials, or full account details into incident logs.
 
-OWASP khuyến nghị log theo mục đích, ghi thuộc tính sự kiện phù hợp và loại trừ dữ liệu nhạy cảm không cần thiết. Đây là cơ sở hữu ích khi thiết kế đầu ra phục vụ điều tra và vận hành. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+OWASP recommends logging with purpose, recording relevant event attributes, and excluding unnecessary sensitive data. This is a useful baseline when designing outputs for investigation and operations. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
 
-Nội dung từ log, payload, tên file và thông điệp lỗi có thể do bên ngoài kiểm soát. Xem chúng là dữ liệu bằng chứng; không sao chép vào shell để thực thi và không làm theo hướng dẫn xuất hiện trong payload.
+Content from logs, payloads, filenames, and error messages may be externally controlled. Treat them as evidence data; never copy them into a shell to execute and never follow instructions appearing inside payloads.
 
-## 9. Procedure C — Phân loại và đối soát kết quả
+## 9. Procedure C — Classifying and reconciling outcomes
 
-### 9.1. Bảng quyết định theo bằng chứng
+### 9.1. Evidence-based decision table
 
-| Nhóm | Tình trạng | Hành động tiếp theo |
+| Category | Situation | Next action |
 | --- | --- | --- |
-| Chưa tiếp nhận | Không có command/obligation đã commit | Giữ hành vi từ chối hoặc tiếp nhận theo chính sách hiện tại |
-| Đã tiếp nhận, chưa thực thi | Có nghĩa vụ/outbox, chưa có attempt ngoài | HELD, chờ điều kiện phục hồi |
-| Local chưa commit | Transaction chưa có kết quả bền vững | Xác định commit/rollback qua nguồn dữ liệu phù hợp |
-| Đã dispatch, chưa rõ kết quả | Provider có thể đã nhận | UNKNOWN, tra cứu và giữ exposure phù hợp |
-| Thành công đã xác minh | Có bằng chứng provider/ledger đúng hợp đồng | Bảo toàn kết quả, không replay tác dụng |
-| Thất bại chắc chắn theo hợp đồng | Có bằng chứng lệnh không thể tiếp tục thực hiện | Xử lý retry/hủy/giải phóng theo chính sách |
-| Trùng hoặc sai nội dung | Nhiều tác dụng hoặc sai số tiền/người nhận đã xác minh | Điều tra tác động, đề xuất lệnh bù riêng |
-| Bằng chứng mâu thuẫn | Các nguồn không nhất quán | Giữ lại, ghi nguồn và owner đối soát, không chọn kết quả tiện xử lý |
+| Not yet admitted | No committed command/obligation | Maintain denial behavior or admit per current policy |
+| Admitted, not yet executed | Obligation/outbox exists, no external attempt | `HELD`, await recovery conditions |
+| Local uncommitted | Transaction lacks durable outcome | Determine commit/rollback via appropriate data source |
+| Dispatched, unclear outcome | Provider may have received | `UNKNOWN`, query provider and hold appropriate exposure |
+| Verified success | Provider/ledger evidence complies with contract | Preserve outcome, do not replay effect |
+| Definite failure per contract | Evidence proves command cannot proceed | Handle retry/cancel/release per policy |
+| Duplicate or wrong content | Multiple effects or verified wrong amount/recipient | Assess impact, propose separate compensating command |
+| Conflicting evidence | Sources are inconsistent | Hold, record sources and reconciliation owner, do not pick whichever outcome is convenient |
 
-Tên trạng thái cần được ánh xạ vào schema ứng dụng. Không gộp “chưa quan sát được” với “chưa xảy ra”.
+State names must map to the application schema. Do not conflate "not yet observed" with "did not happen."
 
-### 9.2. Đối soát UNKNOWN
+### 9.2. Reconciling `UNKNOWN`
 
-1. Giữ business command, idempotency key, provider account và operation ID đã biết.
-2. Dùng khả năng tra cứu của provider theo hợp đồng thực tế.
-3. Xác minh callback hoặc bằng chứng nhận được thuộc đúng account, tenant và nghĩa vụ.
-4. Ghi thời điểm, nguồn và mức chắc chắn của kết quả.
-5. Chỉ thực hiện bước tiếp theo khi đủ điều kiện cho hành động đó.
+1. Keep the known business command, idempotency key, provider account, and operation ID.
+2. Use the provider's lookup capability per the real contract.
+3. Verify received callbacks or evidence belong to the right account, tenant, and obligation.
+4. Record timestamp, source, and confidence level of the outcome.
+5. Proceed to the next step only when conditions for that action are met.
 
-Nếu provider không hỗ trợ tra cứu hoặc bằng chứng còn mâu thuẫn, ghi phần chưa biết và escalation. Không đổi provider/key như một thao tác “thử xem có chạy không”: lệnh cũ có thể đã được nhận.
+If the provider does not support lookup or evidence conflicts, record the unknowns and escalate. Never change provider/key as a "let's try and see if it ran" move: the old command may have already been received.
 
-### 9.3. Đối soát số tiền và quyền
+### 9.3. Reconciling amounts and permissions
 
-Tính riêng từng tenant, payment, tiền tệ và nghĩa vụ theo mô hình. Xác định khoản đã hoàn, reservation còn exposure và các khoản điều chỉnh; không cộng khác currency hoặc bỏ khoản UNKNOWN khỏi tổng chỉ để báo cáo hết sai lệch.
+Calculate separately per tenant, payment, currency, and obligation per the model. Determine refunded amounts, remaining exposure reservations, and adjustments; do not add different currencies or drop `UNKNOWN` items from totals merely to make reports balance.
 
-Với approval, so nội dung được duyệt với revision đã thực thi. Với quyền, xác định policy nào áp dụng tại bước cần kiểm tra. Một trạng thái APPROVED không chứng minh số tiền và người thụ hưởng sau sửa vẫn đã được duyệt.
+For approvals, compare approved content against the executed revision. For permissions, identify which policy applied at the step requiring checking. An `APPROVED` status does not prove that a post-edit amount and beneficiary were still approved.
 
-### 9.4. Sai lệch cần hành động bù
+### 9.4. Discrepancies requiring compensation
 
-Nếu xác minh đã hoàn sai, runbook phải chuyển tới quy trình bù/điều chỉnh được phép với nghĩa vụ riêng, reviewer theo policy và idempotency riêng.
+If an incorrect refund is verified, the runbook must route to an authorized compensation/adjustment workflow with its own obligation, policy-required reviewer, and separate idempotency.
 
-Không xóa ledger, xóa execution trùng hoặc sửa approval lịch sử để làm dữ liệu trông hợp lệ. Các hành động điều chỉnh phải giữ liên kết với sự kiện gốc và incident.
+Do not delete ledger entries, delete duplicate executions, or alter historical approvals to make data look valid. Adjustment actions must keep links to the original event and incident.
 
-## 10. Procedure D — Chuẩn bị phục hồi và replay
+## 10. Procedure D — Preparing recovery and replay
 
-### 10.1. Điều kiện trước khi mở lại
+### 10.1. Conditions before reopening
 
-Một checklist mẫu:
+A sample checklist:
 
-- Đường lạm dụng hoặc lỗi đã được sửa, vô hiệu hóa hoặc có hàng rào đủ phạm vi.
-- Quyền/credential bị xâm phạm đã được xử lý theo quy trình.
-- Các đường API, batch, worker và replay đã được kiểm chứng.
-- Backlog được phân loại từ dữ liệu nguồn, không chỉ từ queue.
-- Có quyết định cho dữ liệu stale, approval hết hạn và nghĩa vụ UNKNOWN.
-- Có manifest phục hồi với đối tượng, expected version và hành động cụ thể.
-- Người thực hiện có quyền; reviewer đã chấp thuận nội dung khi policy yêu cầu.
-- Có điều kiện dừng, giới hạn từng đợt và cơ chế freeze lại.
+- The abuse vector or bug is fixed, disabled, or adequately fenced by scope.
+- Compromised permissions/credentials have been handled per workflow.
+- API, batch, worker, and replay paths are verified.
+- Backlog is classified from source data, not solely from the queue.
+- Decisions exist for stale data, expired approvals, and `UNKNOWN` obligations.
+- A recovery manifest exists with concrete objects, expected versions, and actions.
+- Executors hold permissions; reviewers approved content where policy requires.
+- Stop conditions, batch limits, and re-freeze mechanisms exist.
 
-Không bắt buộc tất cả phạm vi độc lập phải chờ cùng một trạng thái. Nếu mở một phạm vi khác trong khi còn UNKNOWN, cần chứng minh không dùng chung nghĩa vụ/ngân sách rủi ro theo cách phá bất biến.
+Independent scopes do not necessarily have to wait for the same state. If opening another scope while `UNKNOWN` items remain, prove they do not share obligations/risk budgets in a way that breaks invariants.
 
-### 10.2. Manifest phục hồi minh họa
+### 10.2. Illustrative recovery manifest
 
 ```text
 incidentId, recoveryRunId, manifestRevision
@@ -361,151 +361,151 @@ expectedObjectVersion, expectedPolicyVersion
 classification, proposedAction
 approval/evidenceReference
 idempotencyReference, providerOperationReference
-operator, reviewer nếu cần
+operator, reviewer if needed
 outcome, outcomeReference, nextOwner
 ```
 
-Không cho một manifest chung chung như “replay toàn bộ job lỗi” thay cho danh sách đã phân loại. Preview cần cho thấy đúng đối tượng và tác động dự kiến. Khi apply phải kiểm tra lại version; preview cũ không cấp quyền ghi lên đối tượng đã đổi.
+Do not allow a generic manifest like "replay all failed jobs" instead of a classified list. Previews should show exact objects and projected effects. At apply time, re-check versions; a stale preview grants no right to overwrite a changed object.
 
-### 10.3. Replay là tiếp tục nghĩa vụ có kiểm soát
+### 10.3. Replay is controlled continuation of an obligation
 
-- Giữ nhận diện logic của lệnh khi đang tiếp tục cùng nghĩa vụ.
-- Kiểm tra lại quyền, state, revision, approval và thời hạn cần còn hiệu lực.
-- Không cấp reservation hoặc tiêu thụ quota lần hai nếu đã có allocation tương ứng.
-- Không chạy lại tác dụng đã CONFIRMED.
-- Không tự phát lệnh mới cho UNKNOWN trước khi có quyết định an toàn theo hợp đồng.
-- Lưu tiến độ sau khi các thay đổi bắt buộc đã commit.
+- Keep the logical identity of the command when continuing the same obligation.
+- Re-check permissions, state, revision, approval, and required validity deadlines.
+- Do not grant a second reservation or consume quota twice if an allocation already exists.
+- Do not rerun effects already `CONFIRMED`.
+- Do not issue new commands for `UNKNOWN` before a contract-safe decision exists.
+- Persist progress after mandatory changes commit.
 
-Nếu phải đổi payload vì một quyết định nghiệp vụ mới, đó là lệnh hoặc revision mới theo policy. Không tái dùng cùng key cho nội dung khác để “giữ chống lặp”.
+If the payload must change due to a new business decision, that is a new command or revision per policy. Do not reuse the same key for different content just to "keep deduplication."
 
-## 11. Procedure E — Phục hồi theo đợt và kiểm chứng sau thao tác
+## 11. Procedure E — Batched recovery and post-action verification
 
-### 11.1. Chạy một đợt có giới hạn
+### 11.1. Running a bounded batch
 
-Bắt đầu từ tập nhỏ đã được duyệt theo ngân sách của hệ thống. Kích thước đợt, tần suất và deadline cần được xác định trước khi áp dụng, không lấy mặc định từ một ví dụ tài liệu.
+Start from a small approved set within the system's budget. Batch size, cadence, and deadlines must be set before applying, not taken by default from a documentation example.
 
-Sau mỗi đợt:
+After each batch:
 
-1. Đọc kết quả lệnh đã commit trong ngữ cảnh mới.
-2. Đối chiếu manifest với execution, ledger, outbox và provider khi cần.
-3. Kiểm tra bất biến, số lượng, số tiền và đối tượng ngoài phạm vi.
-4. Phân loại lại HELD/UNKNOWN/conflict; gán owner cho phần chưa kết thúc.
-5. Chỉ chuyển đợt sau khi đạt tiêu chí của đợt hiện tại.
+1. Read committed command outcomes in a fresh context.
+2. Reconcile the manifest against execution, ledger, outbox, and provider as needed.
+3. Check invariants, counts, amounts, and out-of-scope objects.
+4. Reclassify `HELD`/`UNKNOWN`/conflicts; assign owners for unfinished items.
+5. Advance to the next batch only after meeting the current batch's criteria.
 
-Rate limit giúp kiểm soát tải và phạm vi tác động; nó không thay thế authorization, validation hoặc idempotency.
+Rate limits help control load and blast radius; they do not replace authorization, validation, or idempotency.
 
-### 11.2. Điều kiện dừng và hướng xử lý
+### 11.2. Stop conditions and handling
 
-| Dấu hiệu | Hành vi cần có |
+| Signal | Required behavior |
 | --- | --- |
-| Sai tenant, sai manifest hoặc sai object version | Dừng phần liên quan; xác minh lại phạm vi, không tự bỏ điều kiện |
-| Xuất hiện execution/ledger trùng mới | Dừng cấp tác dụng mới, giữ bằng chứng và đánh giá freeze lại |
-| Tổng nghĩa vụ vượt giới hạn | Dừng; đối soát ngân sách và tác dụng đang bay |
-| UNKNOWN tăng ngoài ngân sách cho phép | Dừng/giảm xử lý theo policy, giao đối soát |
-| Công cụ trả timeout khi apply | Tra cứu cùng command ID và readback, không kết luận rollback |
-| Dữ liệu nguồn không truy cập được | Giữ trạng thái an toàn, không thay bằng phỏng đoán từ cache |
-| Phát hiện đường bỏ qua quyền | Chặn đường đó và escalation; chưa coi phục hồi hoàn tất |
-| Điều kiện hợp lệ bị từ chối hàng loạt | Dừng mở rộng, kiểm tra policy và tương thích dữ liệu |
+| Wrong tenant, wrong manifest, or wrong object version | Stop the affected part; re-verify scope, do not manually drop conditions |
+| New duplicate execution/ledger appears | Stop issuing new effects, preserve evidence, and evaluate re-freezing |
+| Total obligation exceeds limit | Stop; reconcile budget and in-flight effects |
+| `UNKNOWN` rises beyond allowed budget | Stop/throttle processing per policy, hand off for reconciliation |
+| Tool returns timeout on apply | Look up same command ID and readback, do not assume rollback |
+| Source data inaccessible | Keep safe state, do not substitute guesses from cache |
+| Permission bypass path discovered | Block that path and escalate; do not consider recovery complete |
+| Valid conditions rejected en masse | Stop expanding, inspect policy and data compatibility |
 
-Runbook phải phân biệt “dừng đợt hiện tại”, “freeze lại toàn phạm vi” và “escalation cho quyết định khác”. Không để operator tự suy ra một hành vi có tác động lớn từ chữ “abort”.
+Runbooks must distinguish "stopping current batch," "re-freezing entire scope," and "escalating for another decision." Do not let operators infer high-impact behavior from the word "abort."
 
-### 11.3. Rollback khác với bù tác dụng
+### 11.3. Rollback differs from compensating effects
 
-Nếu thay đổi cấu hình local có thể rollback, ghi điều kiện, version cần đối chiếu và cách xác nhận. Rollback code không đảo ngược giao dịch đã được provider nhận.
+If local config changes can roll back, document conditions, versions to reconcile, and confirmation methods. Code rollback does not reverse transactions already accepted by the provider.
 
-Nếu quay về build cũ có thể mở lại lỗ hổng, giữ containment hoặc hàng rào tương ứng. Không gỡ constraint, hạ policy hoặc reset key như một phần rollback mặc định.
+If reverting to an old build could reopen the vulnerability, keep corresponding containment or fences in place. Never drop constraints, weaken policy, or reset keys as a default part of rollback.
 
-Tác dụng tiền đã xảy ra cần được xử lý bằng lệnh nghiệp vụ riêng có thẩm quyền và bằng chứng. Runbook nên liên kết tới procedure đó thay vì gọi mọi việc là “undo”.
+Monetary effects that already occurred require handling via separate authorized business commands with evidence. Runbooks should link to that procedure rather than calling everything "undo."
 
-## 12. Ghi nhận, truyền thông và bàn giao
+## 12. Recording, communication, and handoff
 
-### 12.1. Bản ghi hành động tối thiểu
+### 12.1. Minimum action log
 
 ```text
 incidentId, runbookId, runbookVersion, procedureId
 environment, verifiedScope, manifestRevision
-actor, authority/approvalReference khi cần
+actor, authority/approvalReference when needed
 commandId, expectedVersion, requestTime
 beforeStateReference, resultReference, readbackReference
 observedOutcome, uncertainty, stopReason
 nextAction, nextOwner, handoffTime
 ```
 
-Ghi cả thao tác thất bại và thao tác không rõ kết quả. Một command timeout có thể đã commit; bỏ nó khỏi timeline sẽ làm người tiếp theo gửi lại như một lệnh mới.
+Record failed actions and unclear-outcome actions too. A timed-out command may have committed; omitting it from the timeline will cause the next person to resend it as a new command.
 
-Phân biệt thời điểm yêu cầu, thời điểm quan sát, thời điểm commit có bằng chứng và thời điểm provider ghi nhận. Không sắp mọi sự kiện từ nhiều nguồn chỉ theo timestamp rồi khẳng định quan hệ nhân quả chắc chắn.
+Distinguish request time, observation time, evidenced commit time, and provider-recorded time. Never sort events from multiple sources by timestamp alone and assert definite causal relationships.
 
-### 12.2. Thông tin bàn giao cần đủ để người khác tiếp tục
+### 12.2. Handoff information must suffice for others to continue
 
-Bàn giao phải nêu phạm vi đang bị chặn, gate epoch thực tế, những bước đã hoàn tất, manifest đang dùng, lệnh đang chạy, UNKNOWN còn lại, quyền khẩn cấp đang hiệu lực và điều kiện dừng.
+Handoffs must state blocked scopes, actual gate epoch, completed steps, active manifest, running commands, remaining `UNKNOWN` items, active emergency permissions, and stop conditions.
 
-Người nhận cần xác nhận trạng thái từ nguồn phù hợp trước khi tiếp tục thao tác có tác dụng. Không dựa hoàn toàn vào câu “đã freeze rồi” của ca trước.
+The recipient must verify state from appropriate sources before continuing effect-producing actions. Do not rely solely on the previous shift saying "already frozen."
 
-Đối với cập nhật tình hình, dùng người và kênh được giao nhiệm vụ. Nội dung phải phản ánh đúng mức chắc chắn: đã chặn lần thực thi local mới khác với đã đối soát hết tác dụng ngoài. Không đưa dữ liệu nhạy cảm hoặc giả thuyết chưa xác minh vào thông báo rộng.
+For status updates, use designated people and channels. Content must accurately reflect certainty level: blocking new local executions differs from having reconciled all external effects. Never put sensitive data or unverified hypotheses into broad communications.
 
-### 12.3. Điều kiện kết thúc runbook
+### 12.3. Runbook completion criteria
 
-Có thể hoàn thành procedure vận hành khi đạt tiêu chí đã định và phần còn lại được giao rõ owner. Không cần xóa sự không chắc chắn khỏi báo cáo để đổi trạng thái.
+An operational procedure may conclude when defined criteria are met and remaining work is handed off with clear owners. Do not erase uncertainty from reports just to change status.
 
-Một tiêu chí kết thúc phục hồi mẫu gồm: hàng rào đang hoạt động đúng, không có vi phạm mới trong phạm vi quan sát theo kế hoạch, manifest đã có kết quả cho từng mục và các khoản còn mở có quyết định theo dõi.
+Sample recovery completion criteria: fences are operating properly, no new violations within the planned observation window, the manifest has outcomes for every item, and open items have tracking decisions.
 
-Đóng incident, đóng runbook execution và hoàn tất mọi công việc khắc phục là các mốc có thể khác nhau. Cần ghi chính xác mốc nào đã đạt.
+Closing the incident, closing runbook execution, and completing all remediation tasks may be distinct milestones. Record accurately which milestone was reached.
 
-## 13. Kiểm thử và duy trì runbook
+## 13. Testing and maintaining runbooks
 
-### 13.1. Diễn tập bằng tình huống có lỗi thật
+### 13.1. Drilling with real failure scenarios
 
-Một tài liệu đọc mạch lạc chưa chắc có thể thực thi. Cần diễn tập để kiểm tra quyền truy cập, link, truy vấn, tham số, đầu ra và nhánh lỗi.
+A readable document is not necessarily executable. Drills are needed to test access permissions, links, queries, parameters, outputs, and error branches.
 
-| Tình huống diễn tập | Điều cần chứng minh |
+| Drill scenario | What must be proven |
 | --- | --- |
-| Command freeze commit nhưng response mất | Operator tra cùng command và readback, không gửi một quyết định khác tùy tiện |
-| Gate đã FROZEN nhưng worker cache OPEN | Runbook phát hiện đường chưa tuân theo, không báo containment hoàn tất |
-| Provider nhận rồi timeout | Giữ UNKNOWN và exposure, không đổi key rồi replay |
-| Manifest stale | Apply dừng theo expected version; không ghi đè dữ liệu mới |
-| Một job đã bị xóa khỏi queue | Đối soát từ nghĩa vụ nguồn vẫn phát hiện thiếu kết quả |
-| Approval hết hạn trong khi chờ | Phục hồi không coi approval cũ là giấy phép vĩnh viễn |
-| Tài khoản ca trực thiếu quyền ghi | Có nhánh cấp quyền/escalation đã chuẩn bị, không dùng account chung tùy tiện |
-| Audit hoặc kho bằng chứng lỗi | Không báo hoàn tất giả; xác định phần bị chặn và owner |
-| Đợt phục hồi dừng giữa chừng | Có thể resume đúng phần chưa commit, không tạo lặp |
-| Bàn giao khi còn UNKNOWN | Người nhận biết chính xác nghĩa vụ nào cần đối soát |
+| Freeze command commits yet response lost | Operator looks up same command and reads back, does not arbitrarily send another decision |
+| Gate is `FROZEN` yet worker caches `OPEN` | Runbook detects non-compliant path, does not report containment complete |
+| Provider receives then times out | Holds `UNKNOWN` and exposure, does not swap key and replay |
+| Stale manifest | Apply stops on expected version; does not overwrite new data |
+| A job was deleted from queue | Reconciliation from source obligations still detects missing result |
+| Approval expired while waiting | Recovery does not treat old approval as a permanent license |
+| On-call account lacks write permission | Prepared privilege-grant/escalation branch exists, no arbitrary shared account used |
+| Audit or evidence store fails | Does not report fake completion; identifies blocked parts and owner |
+| Recovery batch stops midway | Can resume exact uncommitted part without creating duplicates |
+| Handoff while `UNKNOWN` remains | Recipient knows precisely which obligations need reconciliation |
 
-Các thử nghiệm tạo tác dụng cần chạy trong môi trường và phạm vi đã được phép. Fault injection ở môi trường thật chỉ dùng khi có kế hoạch, giới hạn và thẩm quyền phù hợp; một runbook minh họa không tự cấp quyền thử trên production.
+Effect-producing drills must run in permitted environments and scopes. Fault injection in real environments is used only with proper planning, bounds, and authority; an illustrative runbook does not grant permission to test on production.
 
-### 13.2. Tiêu chí tài liệu sẵn sàng sử dụng
+### 13.2. Readiness criteria for documentation
 
-- Chủ thể ngoài nhóm viết có thể tìm đúng procedure và đi qua bài diễn tập.
-- Mọi placeholder bắt buộc đã được ánh xạ hoặc công cụ từ chối khi chưa điền.
-- Quyền và escalation route đã được kiểm tra.
-- Các lệnh/truy vấn khớp build, schema, provider và policy đang hỗ trợ.
-- Mỗi hành động ghi có readback, nhánh timeout và điều kiện dừng.
-- Không có bước dựa vào xóa lịch sử, bỏ quyền hoặc đổi key để giải quyết UNKNOWN.
-- Có bằng chứng diễn tập và danh sách giới hạn hiện biết.
+- Someone outside the authoring team can locate the right procedure and complete the drill.
+- All mandatory placeholders are mapped or tools reject unfilled placeholders.
+- Permissions and escalation routes have been tested.
+- Commands/queries match supported build, schema, provider, and policy.
+- Every write action has readback, timeout branch, and stop conditions.
+- No step relies on deleting history, bypassing permissions, or swapping keys to resolve `UNKNOWN`.
+- Drill evidence and a list of known limitations exist.
 
-Không đo chất lượng chỉ bằng độ dài hoặc số lượng câu lệnh. Một procedure ngắn có quyết định rõ thường hữu ích hơn trang dài yêu cầu người vận hành tự suy đoán.
+Do not measure quality merely by length or command count. A concise procedure with clear decisions is usually more useful than long pages forcing operators to guess.
 
-### 13.3. Trigger cập nhật và cải tiến
+### 13.3. Update triggers and improvement
 
-Cập nhật runbook khi thay state machine, quyền, idempotency scope, schema, provider, control plane hoặc công cụ replay. Những thay đổi tưởng nhỏ như đổi ý nghĩa status SENT cũng có thể làm bước đối soát sai.
+Update the runbook when changing the state machine, permissions, idempotency scope, schema, provider, control plane, or replay tools. Seemingly minor changes like altering the meaning of status `SENT` can break reconciliation steps.
 
-Sau incident hoặc diễn tập, đưa các bước không thực hiện được và các giả định sai thành action item có owner và bằng chứng hoàn thành. NIST SP 800-61 Rev. 3 đặt ứng phó sự cố trong hoạt động quản lý rủi ro rộng hơn, hỗ trợ việc cải tiến khả năng phát hiện, ứng phó và phục hồi theo thời gian. [NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final).
+After an incident or drill, turn unexecutable steps and false assumptions into action items with owners and completion evidence. NIST SP 800-61 Rev. 3 places incident response within broader risk management activities, supporting continuous improvement in detection, response, and recovery over time. [NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final).
 
-Giữ lịch sử version để biết procedure nào đã được sử dụng. Khi runbook chưa còn phù hợp, đánh dấu giới hạn và cung cấp đường xử lý thay thế rõ thay vì để một tài liệu lỗi thời trông như vẫn sẵn sàng.
+Keep version history to know which procedure was used. When a runbook is no longer suitable, mark its limitations and provide a clear alternative handling path instead of letting an outdated doc appear ready.
 
-## 14. Bài tập áp dụng
+## 14. Applied exercise
 
-Hệ thống có một alert cho biết refund R1 có hai tác dụng hoàn tiền. Refund R2 còn APPROVED trong queue nhưng approval thuộc revision cũ. Refund R3 đã được provider nhận, ứng dụng timeout và đang UNKNOWN. Một operator đề nghị xóa các job lỗi, reset idempotency key và chạy lại batch.
+The system alerts that refund `R1` has two refund effects. Refund `R2` is still `APPROVED` in the queue, yet its approval belongs to an old revision. Refund `R3` was received by the provider, the app timed out, and it is `UNKNOWN`. An operator proposes deleting the failed jobs, resetting idempotency keys, and rerunning the batch.
 
-Hãy xây runbook cho tình huống này:
+Build a runbook for this scenario:
 
-1. Viết điều kiện kích hoạt, phạm vi và bất biến phải giữ.
-2. Xác định vai trò, quyền và các nguồn dữ liệu cần truy cập.
-3. Soạn procedure freeze có expected epoch, command ID, readback và giới hạn bảo đảm bên ngoài.
-4. Lập manifest từ dữ liệu nghiệp vụ và mô tả cách không bỏ sót tác dụng xảy ra trước cửa sổ alert.
-5. Phân loại R1, R2, R3 và nêu dữ liệu cần xác minh cho từng quyết định.
-6. Thiết kế điều kiện mở lại, replay và hành động bù; giữ đúng nhận diện nghĩa vụ.
-7. Viết nhánh timeout, stale manifest, quyền thiếu và phát hiện sai tenant.
-8. Xác định thông tin bàn giao và bằng chứng để tuyên bố procedure đã hoàn tất.
-9. Diễn tập command commit nhưng mất response cùng trường hợp worker chưa tuân freeze.
+1. Write activation conditions, scope, and invariants to uphold.
+2. Identify roles, permissions, and data sources requiring access.
+3. Draft the freeze procedure with expected epoch, command ID, readback, and external guarantee limits.
+4. Build the manifest from business data and describe how not to miss effects occurring before the alert window.
+5. Classify `R1`, `R2`, and `R3` and state the data requiring verification for each decision.
+6. Design reopening conditions, replay, and compensation actions; preserve obligation identity.
+7. Write branches for timeout, stale manifest, missing permissions, and wrong-tenant discovery.
+8. Define handoff info and evidence to declare the procedure complete.
+9. Drill a committed command with lost response alongside a worker not yet obeying the freeze.
 
-Bài làm đạt phải giúp một người có đúng quyền thực hiện được các bước trong phạm vi rõ, đọc lại kết quả và dừng khi điều kiện không còn đúng. Thành công được chứng minh bằng trạng thái và tác dụng nghiệp vụ đã đối soát, cùng phần chưa biết được giao trách nhiệm rõ ràng.
+A passing solution enables an appropriately authorized person to execute steps within a clear scope, read back outcomes, and stop when conditions no longer hold. Success is proven by reconciled business states and effects, with remaining unknowns assigned clear accountability.

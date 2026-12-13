@@ -1,119 +1,119 @@
-# Policy object pattern: đóng gói quyết định bảo vệ quy tắc nghiệp vụ
+# Policy Object Pattern: Encapsulating Decisions That Protect Business Rules
 
-Một API hoàn tiền có thể kiểm tra role ở controller, kiểm tra owner ở service và kiểm tra số tiền ở một helper khác. Khi thêm API quản trị hoặc consumer bất đồng bộ, một đường gọi dễ bỏ sót điều kiện. Mỗi đoạn `if` đều có vẻ hợp lý, nhưng không có một nơi thể hiện đầy đủ điều kiện để chấp nhận hành động.
+A refund API might check roles in a controller, check ownership in a service, and check the amount in another helper. When adding an admin API or an asynchronous consumer, one call path can easily miss a condition. Each `if` statement may look reasonable on its own, yet there is no single place expressing the complete conditions required to accept an action.
 
-**Policy object pattern** đưa quyết định cho một hành động cụ thể vào một đối tượng có hợp đồng rõ ràng: nhận actor, đối tượng nghiệp vụ, ý định và các dữ kiện cần thiết; trả kết quả cho phép hoặc từ chối cùng lý do. Pattern giúp đọc, tái sử dụng và kiểm thử quy tắc bảo vệ nghiệp vụ. Ứng dụng vẫn cần điểm cưỡng chế, dữ liệu đáng tin cậy, transaction và bảo vệ concurrency để biến quyết định thành một thay đổi an toàn.
+The **policy object pattern** places the decision for a specific action into an object with an explicit contract: it takes an actor, a business object, an intent, and the required facts; it returns an allow or deny result along with a reason. The pattern makes business protection rules easier to read, reuse, and test. An application still needs enforcement points, trustworthy data, transactions, and concurrency protection to turn a decision into a safe state change.
 
-Trong chương **Implementation Patterns** của module **Business Logic Security**, bài dùng luồng khách hàng tạo yêu cầu hoàn tiền để minh họa chống thao tác sai quyền, sửa số tiền, bỏ qua duyệt và gửi yêu cầu trùng. Ví dụ Java dùng cú pháp Java 17 và độc lập với framework. Phần điều phối transaction được ghi rõ là mã giả; đây chưa phải ứng dụng persistence hoàn chỉnh.
+In the **Implementation Patterns** chapter of the **Business Logic Security** module, this lesson uses a customer refund-request flow to illustrate protection against unauthorized actions, amount tampering, approval bypass, and duplicate requests. The Java examples use Java 17 syntax and are framework-independent. Transaction orchestration is explicitly marked as pseudocode; this is not a complete persistence application.
 
-## 1. Đặt tên rõ cho quyết định cần bảo vệ
+## 1. Explicitly Naming the Decision to Protect
 
-### 1.1. Vấn đề của những điều kiện rải rác
-
-```text
-Controller A: có quyền refund thì gọi service
-Controller B: là ADMIN thì gọi repository
-Service:     chưa quá số tiền thì tạo refund
-Consumer:    message chứa approved=true thì thực thi
-```
-
-Thiết kế này chưa phân biệt quyền tạo yêu cầu, quyền duyệt và quyền chuyển tiền. Không rõ ADMIN được tạo thay khách hay được bỏ qua mọi invariant; message có thể xuất phát từ dữ liệu cũ hoặc đường gọi thiếu kiểm tra.
-
-Các policy nên được đặt tên theo hành động:
+### 1.1. The Problem of Scattered Conditions
 
 ```text
-RequestRefundPolicy          -> được tạo yêu cầu chờ duyệt không?
-ApproveRefundPolicy          -> được duyệt yêu cầu cụ thể này không?
-ExecuteApprovedRefundPolicy  -> được thực thi yêu cầu đã duyệt không?
+Controller A: if caller has refund permission, call service
+Controller B: if caller is ADMIN, call repository
+Service:      if within allowed amount, create refund
+Consumer:     if message contains approved=true, execute
 ```
 
-Ba policy có actor, dữ kiện và hậu quả khác nhau. Cho phép tạo yêu cầu không cấp quyền duyệt hoặc chuyển tiền.
+This design fails to distinguish the authority to create a request, the authority to approve it, and the authority to transfer funds. It is unclear whether ADMIN may create a request on a customer's behalf or bypass all invariants; the message could originate from stale data or a call path missing checks.
 
-### 1.2. Hợp đồng khái quát
+Policies should be named after the action:
+
+```text
+RequestRefundPolicy          -> allowed to create a request pending approval?
+ApproveRefundPolicy          -> allowed to approve this specific request?
+ExecuteApprovedRefundPolicy  -> allowed to execute an approved request?
+```
+
+The three policies have different actors, facts, and consequences. Permission to create a request does not grant permission to approve it or transfer funds.
+
+### 1.2. General Contract
 
 ```text
 Decision = Policy.evaluate(Actor, ResourceFacts, Intent, EnvironmentFacts)
 ```
 
-- **Actor:** danh tính, tenant và quyền do hệ thống đã xác minh.
-- **ResourceFacts:** dữ liệu authoritative của đối tượng và các quan hệ liên quan.
-- **Intent:** hành động và tham số mà caller đề nghị.
-- **EnvironmentFacts:** thời điểm server, cấu hình policy hoặc dữ kiện rủi ro cần thiết.
-- **Decision:** kết quả cho đúng hành động được đánh giá.
+- **Actor:** system-verified identity, tenant, and authorities.
+- **ResourceFacts:** authoritative data of the object and its relevant relationships.
+- **Intent:** the action and parameters proposed by the caller.
+- **EnvironmentFacts:** server timestamp, policy configuration, or required risk facts.
+- **Decision:** the outcome for the exact action being evaluated.
 
-Trong bài, policy là một phép tính thuần: cùng đầu vào hợp lệ và cùng phiên bản policy cho cùng kết quả; không ghi database, gọi provider hoặc đọc ngầm request hiện tại. Đây là lựa chọn thiết kế để làm rõ phụ thuộc, không phải yêu cầu mọi hệ thống authorization phải dùng cùng một implementation.
+In this lesson, a policy is a pure computation: given the same valid inputs and the same policy version, it produces the same result; it does not write to the database, call external providers, or implicitly read the current request. This is a design choice to make dependencies explicit, not a requirement that every authorization system use the same implementation.
 
-Policy object hữu ích khi có nhiều điều kiện actor/object/state, nhiều entry point hoặc cần kiểm thử bảng quyết định độc lập. Nếu một điều kiện nhỏ chỉ dùng trong một aggregate, một method domain có tên rõ ràng có thể đủ. Không cần interface và registry chỉ để thay một phép so sánh đơn giản.
+A policy object is useful when there are multiple actor/object/state conditions, multiple entry points, or a need to test decision tables independently. If a small condition is used only inside a single aggregate, a clearly named domain method may be enough. There is no need for interfaces and registries just to replace a simple comparison.
 
-## 2. Policy và những thành phần xung quanh
+## 2. The Policy and Surrounding Components
 
-| Thành phần | Trách nhiệm | Điều không tự bảo đảm |
+| Component | Responsibility | What It Does Not Guarantee on Its Own |
 |---|---|---|
-| Authentication adapter | Xác minh caller, tạo actor context | Caller được thao tác mọi đối tượng |
-| Input validation | Kiểm tra định dạng và kích thước request | Amount đúng định dạng được phép hoàn |
-| Fact loader/repository | Đọc dữ liệu trong scope và cơ chế nhất quán | Đối tượng đọc được đã được authorization |
-| Policy object | Đánh giá một hành động trên facts đầu vào | Kết quả còn đúng sau mọi thay đổi đồng thời |
-| Application service/handler | Tải facts, cưỡng chế quyết định, điều phối ghi | Không còn đường gọi khác đi tắt |
-| Aggregate/state machine | Bảo vệ chuyển trạng thái và invariant | Mọi actor gọi chuyển trạng thái đều có quyền |
-| Database constraint/concurrency | Bảo vệ điều kiện tại ranh giới ghi | Database biết toàn bộ policy của actor |
+| Authentication adapter | Verifies the caller, builds actor context | That the caller may act on every object |
+| Input validation | Checks request format and size | That a well-formed amount is permitted for refund |
+| Fact loader/repository | Reads data within scope and consistency mechanism | That the loaded object is authorized |
+| Policy object | Evaluates one action against input facts | That the result remains valid after concurrent changes |
+| Application service/handler | Loads facts, enforces decision, orchestrates writes | That no other call path bypasses it |
+| Aggregate/state machine | Protects state transitions and invariants | That every actor invoking a transition is authorized |
+| Database constraint/concurrency | Protects conditions at the write boundary | That the database knows the full actor policy |
 
-Policy có thể được tổ chức theo tinh thần Strategy: thay cách quyết định bằng implementation khác nhau. Specification thường biểu diễn điều kiện có thể kiểm tra/kết hợp; policy của bài còn mang ngữ nghĩa action, mã lý do và phiên bản. Đổi tên một `Predicate` thành `Policy` chưa đủ tạo một thiết kế authorization đầy đủ.
+A policy can be structured in the spirit of the Strategy pattern: swapping decision logic via different implementations. A Specification typically expresses testable/composable predicates; the policy in this lesson also carries action semantics, reason codes, and versioning. Renaming a `Predicate` to `Policy` is not enough to create a complete authorization design.
 
-Rule engine hoặc dịch vụ policy bên ngoài cũng có thể đánh giá quyết định; chúng vẫn cần facts đáng tin cậy và điểm cưỡng chế tại nơi phát sinh hiệu lực.
+A rule engine or external policy service can also evaluate decisions; they still require trustworthy facts and enforcement points where effects take place.
 
-[OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) khuyến nghị deny by default và kiểm tra quyền trên mọi request. Với thiết kế bài này, policy biểu diễn quyết định; các đường tạo thay đổi phải cưỡng chế quyết định tương ứng.
+The [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) recommends deny by default and checking permissions on every request. In this lesson's design, the policy represents the decision; every path that produces state changes must enforce the corresponding decision.
 
-## 3. Fixture: khách hàng đề nghị hoàn tiền
+## 3. Fixture: Customer Requesting a Refund
 
-### 3.1. Phạm vi hành động và số tiền
+### 3.1. Scope of Action and Amounts
 
-- Khách hàng C-7 thuộc TENANT-A, có authority `refund:request`.
-- Payment PAY-42 thuộc TENANT-A, customer C-7, đang CAPTURED và có version 12.
-- Đã thu 1.000.000 VND, đã hoàn thành công 200.000 VND, đang giữ chỗ cho yêu cầu khác 100.000 VND.
-- Phần còn có thể giữ chỗ là 700.000 VND; khách đề nghị thêm 400.000 VND trước deadline.
-- Tạo yêu cầu hợp lệ dẫn đến PENDING_APPROVAL và giữ chỗ amount tương ứng; chưa gọi provider hoặc chuyển tiền.
+- Customer C-7 belongs to TENANT-A and holds authority `refund:request`.
+- Payment PAY-42 belongs to TENANT-A, customer C-7, is currently CAPTURED, and has version 12.
+- 1,000,000 VND was captured, 200,000 VND has been successfully refunded, and 100,000 VND is currently reserved for another request.
+- The remaining amount available to reserve is 700,000 VND; the customer requests an additional 400,000 VND before the deadline.
+- Creating a valid request leads to PENDING_APPROVAL and reserves the corresponding amount; no provider call or money transfer happens yet.
 
-Tiền trong mã dùng `long` theo đơn vị nhỏ nhất của currency đã xác định. Với fixture VND này, các số là số đồng. Không giả định mọi currency có hai chữ số thập phân; chuyển đổi từ dữ liệu nhập phải theo metadata currency và hợp đồng API.
+Monetary values in code use `long` in the smallest unit of the specified currency. For this VND fixture, the numbers represent VND. Do not assume every currency has two decimal places; conversion from input data must follow currency metadata and the API contract.
 
-### 3.2. Các invariant
+### 3.2. Invariants
 
-| Mã | Quy tắc |
+| Code | Rule |
 |---|---|
-| PO-01 | Đúng authority, customer và tenant của payment |
-| PO-02 | State và thời hạn cho phép tạo yêu cầu mới |
-| PO-03 | Amount dương, không vượt captured trừ cả refunded và reserved |
-| PO-04 | Facts đã kiểm tra phải phù hợp với dữ liệu transaction sẽ cập nhật |
-| PO-05 | Yêu cầu mới luôn PENDING_APPROVAL, không bỏ qua duyệt |
-| PO-06 | Retry cùng ý định không tạo request hoặc giữ chỗ lần nữa |
+| PO-01 | Valid authority, customer, and tenant of the payment |
+| PO-02 | State and time window allow creating a new request |
+| PO-03 | Positive amount, not exceeding captured minus both refunded and reserved |
+| PO-04 | Evaluated facts must match the data the transaction will update |
+| PO-05 | A new request is always PENDING_APPROVAL, never bypassing approval |
+| PO-06 | Retrying with the same intent does not create a second request or reservation |
 
-Invariant tổng tiền chưa chứng minh khách có căn cứ hoàn đúng mặt hàng/claim. Sản phẩm thực tế có thể cần return/claim ID, số lượng được hoàn và uniqueness theo nghĩa vụ. Hai key khác nhau cho cùng claim có thể là lạm dụng dù tổng tiền chưa vượt payment.
+An invariant on total amount alone does not prove the customer has grounds to refund a specific item or claim. A real product may require a return/claim ID, refundable quantity, and uniqueness per obligation. Two different keys for the same claim can still be abuse even when the total amount has not exceeded the payment.
 
-Fixture không có nhánh ADMIN bỏ qua invariant. Nhân viên tạo thay khách cần action/policy riêng, không giả mạo actor thành customer.
+The fixture has no ADMIN branch that bypasses invariants. Staff creating a request on a customer's behalf need a dedicated action/policy, rather than impersonating the customer as the actor.
 
-## 4. Hợp đồng dữ kiện và kết quả
+## 4. Contract for Facts and Results
 
-| Dữ kiện | Nguồn hợp lệ của fixture |
+| Fact | Valid Source in the Fixture |
 |---|---|
-| Subject, tenant, authorities | Authentication/authorization context đã xác minh |
-| Customer, state, version, captured/refunded/reserved, currency | Repository authoritative |
-| Deadline | Policy/facts server |
-| Amount đề nghị | Command client, cần đánh giá |
-| Expected version | Command client, so với version server |
-| Thời điểm đánh giá | Clock server tại execution gate |
+| Subject, tenant, authorities | Verified authentication/authorization context |
+| Customer, state, version, captured/refunded/reserved, currency | Authoritative repository |
+| Deadline | Server policy/facts |
+| Proposed amount | Client command, subject to evaluation |
+| Expected version | Client command, compared against server version |
+| Evaluation timestamp | Server clock at the execution gate |
 
-Không nhận `isOwner`, `remainingAmount`, `approved` từ client rồi coi là facts đã xác minh. Expected version cũng chỉ là yêu cầu concurrency của caller; gửi đúng version không tự có quyền.
+Do not accept `isOwner`, `remainingAmount`, or `approved` from the client and treat them as verified facts. Expected version is also only the caller's concurrency expectation; sending the correct version does not grant authorization.
 
-Policy nhận snapshot chứa các facts cần thiết, thay vì entity lazy-loading hoặc repository. Snapshot bất biến giữ nguyên dữ liệu trong bộ nhớ, không khóa database và không khiến dữ liệu cũ trở nên mới.
+The policy receives a snapshot containing the required facts rather than lazy-loading entities or repositories. An immutable snapshot keeps the data unchanged in memory, does not lock the database, and does not turn stale data into fresh data.
 
-Java record có component field `final`, nhưng một component tham chiếu collection mutable vẫn cần được bảo vệ. Ví dụ dùng `Set.copyOf` cho authorities. Tham khảo cấu trúc record tại [Oracle Java 17: Record Classes](https://docs.oracle.com/en/java/javase/17/language/records.html).
+A Java record has `final` component fields, yet a component referencing a mutable collection still needs protection. The example uses `Set.copyOf` for authorities. See record structure in [Oracle Java 17: Record Classes](https://docs.oracle.com/en/java/javase/17/language/records.html).
 
-Kết quả có mã lý do giúp phân biệt thiếu quyền, sai version và quá hạn mức. `Decision` không phải approval hoặc capability để dùng mãi ở request khác: nó không chứng minh facts hiện tại còn đúng hoặc transaction đã commit.
+The result includes a reason code to distinguish missing permissions, version conflicts, and exceeded limits. A `Decision` is not a permanent approval or capability reusable across other requests: it does not prove that current facts are still valid or that a transaction has committed.
 
-## 5. Ví dụ Java: policy thuần cho hành động tạo yêu cầu
+## 5. Java Example: Pure Policy for Creating a Request
 
-Các kiểu dưới đây có thể đặt cùng package và sử dụng cùng nhau với Java 17. Chúng thể hiện phần đánh giá của fixture; chưa có authentication adapter, repository hoặc transaction. Khởi tạo `Actor` không xác minh danh tính: ứng dụng chỉ được dựng actor từ nguồn đã xác minh.
+The types below can be placed in the same package and used together with Java 17. They implement the evaluation part of the fixture; there is no authentication adapter, repository, or transaction yet. Constructing an `Actor` does not verify identity: the application must build actors only from verified sources.
 
-### 5.1. Actor, facts và command
+### 5.1. Actor, Facts, and Command
 
 ```java
 import java.time.Instant;
@@ -189,11 +189,11 @@ record RefundContext(
 }
 ```
 
-Định danh cần được kiểm tra định dạng ở boundary phù hợp; constructor ở đây thể hiện ràng buộc null và tính nhất quán của số tiền. Không deserialize raw JSON thành `PaymentSnapshot` rồi coi đó là dữ liệu server.
+Identifiers must be format-validated at the appropriate boundary; the constructors here enforce non-null constraints and monetary consistency. Do not deserialize raw JSON into `PaymentSnapshot` and treat it as server data.
 
-Phép kiểm tra `reservedMinor > capturedMinor - refundedMinor` tránh cộng hai giá trị lớn trước khi kiểm tra giới hạn. Với facts hợp lệ, phép trừ tính phần còn lại không âm và không vượt phạm vi `long`. Mọi luồng cập nhật tiền vẫn phải giữ cùng invariant; constructor không sửa được database đã sai.
+The check `reservedMinor > capturedMinor - refundedMinor` avoids adding two large numbers before checking the bound. For valid facts, the subtraction computes a non-negative remaining amount without overflowing `long`. Every flow that updates money must still preserve the same invariant; a constructor cannot fix an already corrupted database.
 
-### 5.2. Quyết định và implementation
+### 5.2. Decision and Implementation
 
 ```java
 enum Reason {
@@ -266,13 +266,13 @@ final class RequestRefundPolicy implements Policy<RefundContext> {
 }
 ```
 
-`PERMITTED` chỉ có nghĩa “đủ điều kiện tạo yêu cầu mới”, không có nghĩa “đã được phê duyệt”. Policy không thay state, tăng reservation, tạo refund hoặc gọi provider.
+`PERMITTED` only means “eligible to create a new request”; it does not mean “approved”. The policy does not change state, increase reservations, create a refund, or call a provider.
 
-Tenant và owner được kiểm tra trước thông tin về trạng thái, version và amount. API không nên dùng mã lý do nội bộ để tiết lộ chi tiết payment cho actor ngoài scope. Chỉ công bố `VERSION_CONFLICT` hoặc `ABOVE_AVAILABLE` ở mức phù hợp với quyền xem dữ liệu của caller.
+Tenant and owner are checked before state, version, and amount details. The API should not use internal reason codes to leak payment details to an out-of-scope actor. Only expose `VERSION_CONFLICT` or `ABOVE_AVAILABLE` at a level consistent with the caller's read permissions.
 
-Nếu không dựng được context/facts hợp lệ, ví dụ này ném lỗi. Lớp điều phối phải dừng hiệu lực và ánh xạ lỗi kỹ thuật theo hợp đồng; không bắt mọi lỗi rồi mặc định cho phép. Hệ thống lớn hơn có thể có kết quả INDETERMINATE, nhưng kết quả đó không được cưỡng chế như PERMIT.
+If a valid context/facts cannot be constructed, this example throws an exception. The orchestration layer must halt effects and map technical errors according to its contract; never catch all errors and default to allow. Larger systems may define an INDETERMINATE outcome, but that outcome must never be enforced as PERMIT.
 
-### 5.3. Một lần đánh giá cụ thể
+### 5.3. A Concrete Evaluation
 
 ```java
 class RefundPolicyDemo {
@@ -300,41 +300,41 @@ class RefundPolicyDemo {
 }
 ```
 
-Kết quả suy ra từ fixture là `true`, `PERMITTED` và `700000`. Phần còn lại vẫn là 700.000 vì policy chưa giữ chỗ 400.000. Chỉ sau khi service cưỡng chế quyết định và transaction ghi thành công thì phần còn lại authoritative mới giảm xuống 300.000.
+The output derived from the fixture is `true`, `PERMITTED`, and `700000`. The remaining amount is still 700,000 because the policy has not reserved the 400,000. Only after the service enforces the decision and the write transaction commits does the authoritative remaining amount drop to 300,000.
 
-Thời gian trong ví dụ là fixture cố định. Ở sản phẩm, `evaluatedAt` lấy từ clock server tại execution gate, không từ field client chọn. Các đoạn Java minh họa logic đánh giá; chưa mô tả cách xác thực hoặc ghi một refund thật.
+The timestamp in the example is a fixed fixture. In production, `evaluatedAt` comes from the server clock at the execution gate, not from a client-chosen field. The Java snippets illustrate evaluation logic; they do not describe how to authenticate or persist a real refund.
 
-## 6. Tích hợp vào application service mà không mất invariant
+## 6. Integrating into an Application Service Without Losing Invariants
 
-### 6.1. Đánh giá và cưỡng chế là hai bước khác nhau
+### 6.1. Evaluation and Enforcement Are Two Separate Steps
 
 ```text
 decision = policy.evaluate(context)
 log(decision)
-repository.createRefund(command)  // lỗi: tiếp tục cả khi bị từ chối
+repository.createRefund(command)  // bug: proceeds even when denied
 ```
 
-Policy đúng vẫn vô dụng nếu caller bỏ qua kết quả. Service phải biến quyết định không cho phép thành đường dừng trước mutation. Không để repository tạo hiệu lực được nhiều caller sử dụng với một bước kiểm tra tùy chọn.
+A correct policy is still useless if the caller ignores its result. The service must turn a non-permitted decision into a hard stop before any mutation. Do not expose an effect-producing repository to multiple callers with an optional check step.
 
 ```text
 HTTP / job / consumer
          |
          v
 Application service
-    xác định actor đáng tin cậy
-    đọc facts nhất quán trong đúng scope
-    kiểm tra access và replay
-    evaluate policy cho ý định mới
+    resolve trustworthy actor
+    read consistent facts within proper scope
+    check access and replay
+    evaluate policy for new intent
     enforce decision
-    ghi các thay đổi cục bộ cần đi cùng nhau
+    write local changes that must commit together
          |
          v
 Transaction commit
 ```
 
-UI có thể kiểm tra để bật/tắt nút, nhưng service vẫn phải đánh giá lại trước khi chấp nhận thay đổi. Quyết định hiển thị ở màn hình không phải giấy phép thực thi sau này.
+The UI may run checks to enable or disable buttons, but the service must still re-evaluate before accepting a change. A decision displayed on screen is not a license for later execution.
 
-### 6.2. Mã giả cho tạo yêu cầu và retry
+### 6.2. Pseudocode for Request Creation and Retry
 
 ```text
 requestRefund(paymentId, command, idempotencyKey):
@@ -373,37 +373,37 @@ requestRefund(paymentId, command, idempotencyKey):
     return committed request result
 ```
 
-Đây là mã giả; các helper không phải API thư viện. `require decision.allowed` phải làm đường ghi thất bại và rollback đúng cách. Request, reservation, binding, outbox và audit chấp nhận phải thực sự tham gia cùng ranh giới transaction để có bảo đảm nguyên tử như thiết kế.
+This is pseudocode; the helpers are not library APIs. `require decision.allowed` must cause the write path to fail and roll back properly. The request, reservation, binding, outbox, and acceptance audit must all participate in the same transaction boundary to achieve the designed atomicity guarantee.
 
-`accessPolicy` trước replay kiểm tra quyền truy cập hiện tại, gồm quyền chức năng phù hợp, mà không bắt state/version/capacity thỏa điều kiện tạo yêu cầu mới. Sau lần đầu, version và phần tiền khả dụng có thể đổi. Replay đúng key/intent cần trả request cũ thay vì giữ chỗ lần nữa; vẫn không được đọc kết quả ngoài quyền.
+`accessPolicy` before replay verifies current access permissions, including the appropriate functional permission, without requiring state/version/capacity to satisfy new-request creation conditions. After the first request, the version and available amount may change. Replaying with the matching key/intent must return the prior request instead of reserving funds again; reading out-of-scope results must still be disallowed.
 
-Scope/key phải có uniqueness ở database. Cùng key nhưng khác payment hoặc amount phải bị conflict, không dùng dữ liệu mới ghi đè ý định đã chấp nhận. Khi triển khai, cần giới hạn độ dài key, chuẩn hóa dữ liệu ý định và kiểm tra fingerprint theo hợp đồng ổn định.
+The scope/key must have database-level uniqueness. The same key with a different payment or amount must result in a conflict, never overwriting an already accepted intent with new data. During implementation, bound key length, normalize intent data, and verify fingerprints under a stable contract.
 
-### 6.3. Policy thuần không tự giải quyết TOCTOU
+### 6.3. A Pure Policy Does Not Solve TOCTOU on Its Own
 
-Phần còn lại là 700.000; hai request cùng đọc snapshot đó và đều đề nghị 500.000. Policy trả PERMITTED cho cả hai theo đầu vào nó được cung cấp. Nếu mỗi request giữ chỗ riêng mà không kiểm soát concurrency, tổng reservation có thể vượt phần được phép hoàn.
+Suppose the remaining amount is 700,000; two requests read that same snapshot and both propose 500,000. The policy returns PERMITTED for both based on the inputs provided to it. If each request reserves independently without concurrency control, total reservations can exceed the refundable limit.
 
-Có thể dùng khóa hàng payment giữ đến commit, optimistic version hoặc conditional update kiểm tra đủ tiền tại bước ghi. Với version/conditional update, phải xác minh kết quả cập nhật và rollback toàn bộ transaction khi conflict. Chỉ so expected version với snapshot trong Java chưa tạo bảo vệ concurrency ở database.
+You can use a payment row lock held until commit, optimistic versioning, or a conditional update checking sufficient balance at write time. With versioning or conditional updates, you must verify the update result and roll back the entire transaction on conflict. Merely comparing expected version against a snapshot in Java provides no database concurrency protection.
 
-Nếu phần tiền là tổng nhiều hàng, khóa/version một hàng chỉ có tác dụng khi mọi đường thay tổng cùng bảo vệ qua hàng hoặc giao thức đó. Một bulk update hay callback không tuân thủ có thể làm hỏng giả định của policy.
+If the monetary total is aggregated across multiple rows, locking or versioning a single row only works when every path changing that total coordinates through that row or protocol. A non-compliant bulk update or callback can break the policy's assumptions.
 
-Sau conflict, đọc lại facts và đánh giá lại ý định mới. Không tái sử dụng kết quả PERMITTED cũ khi retry transaction. Trường hợp không rõ commit đã thành công hay chưa cần tra operation/request theo idempotency; không tự tạo ý định khác key.
+After a conflict, re-read facts and re-evaluate the new intent. Do not reuse an old PERMITTED result when retrying a transaction. When it is unclear whether a commit succeeded, query the operation/request via idempotency; do not generate a new intent with a different key.
 
-### 6.4. Không dùng quyền tạo yêu cầu để bỏ qua duyệt
+### 6.4. Do Not Use Request-Creation Permission to Bypass Approval
 
-Request mới luôn PENDING_APPROVAL, kể cả client gửi thêm `approved=true` hoặc `status=APPROVED`. API chỉ ánh xạ field được phép vào command; state được server quyết định.
+A new request is always PENDING_APPROVAL, even if the client sends extra fields like `approved=true` or `status=APPROVED`. The API maps only allowed fields into the command; the server determines the state.
 
-Luồng duyệt có policy riêng về actor, tenant/object scope, trạng thái, hạn mức và separation of duties. Luồng thực thi kiểm tra approval hợp lệ cho đúng request/revision, amount, currency và đích hoàn tiền, đồng thời ngăn thực thi trùng. Đổi nội dung nhạy cảm sau duyệt cần hủy approval cũ hoặc mở vòng duyệt mới theo policy.
+The approval flow has its own policy covering actor, tenant/object scope, state, limits, and separation of duties. The execution flow verifies a valid approval for the exact request/revision, amount, currency, and refund destination, while also preventing duplicate execution. Modifying sensitive fields after approval must invalidate the prior approval or open a new approval cycle according to policy.
 
-[OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html) nhấn mạnh kiểm soát thứ tự bước, bảo vệ dữ liệu giao dịch và có gate trước thực thi. Trong fixture, `RequestRefundPolicy` chỉ là gate của bước tạo yêu cầu, không thay gate duyệt hoặc chuyển tiền.
+The [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html) emphasizes step-order control, transaction data integrity, and pre-execution gates. In the fixture, `RequestRefundPolicy` is solely the gate for the request-creation step, not a replacement for the approval or payout gates.
 
-Transaction database không rollback được một khoản tiền đã chuyển ở provider. Khi đến bước thực thi, cần operation ID ổn định, giao thức idempotency/đối soát và state machine cho kết quả chưa rõ. Không nhét lời gọi provider vào `evaluate`.
+A database transaction cannot roll back funds already transferred at an external provider. At the execution step, you need a stable operation ID, an idempotency/reconciliation protocol, and a state machine for uncertain outcomes. Never embed provider calls inside `evaluate`.
 
-## 7. Kết hợp policy con mà không tạo đường bỏ qua
+## 7. Composing Sub-Policies Without Creating Bypass Paths
 
-### 7.1. Phải nhìn thấy toán tử và phạm vi điều kiện
+### 7.1. Operators and Condition Scopes Must Be Explicit
 
-Nếu mọi điều kiện là bắt buộc, phép kết hợp là ALL:
+If every condition is mandatory, the combinator is ALL:
 
 ```text
 sameTenant
@@ -413,15 +413,15 @@ AND paymentAllowsNewRequest
 AND amountWithinAvailable
 ```
 
-Sai lầm nguy hiểm là đổi thành ANY vì muốn “linh hoạt”:
+A dangerous mistake is switching to ANY in pursuit of “flexibility”:
 
 ```text
 ownsPayment OR hasRequestPermission OR amountWithinAvailable
 ```
 
-Một amount nhỏ hợp lệ có thể làm biểu thức sau cho phép dù payment thuộc người khác.
+A valid small amount can make the expression evaluate to allow even when the payment belongs to someone else.
 
-Khi mở rộng căn cứ quyền trên đối tượng, có thể có OR trong một phần của công thức nhưng vẫn giữ invariant khác:
+When expanding object-level authorization grounds, an OR may appear inside part of the formula while preserving all other invariants:
 
 ```text
 sameTenant
@@ -431,157 +431,157 @@ AND paymentAllowsNewRequest
 AND amountWithinAvailable
 ```
 
-Đây là ví dụ mở rộng, không phải implementation của fixture. Delegation phải được server xác minh theo resource, action và thời hạn; không phải cờ client tự gửi. Một role STAFF không tự tương đương với được ủy quyền trên mọi payment.
+This is an extension example, not the fixture's implementation. Delegation must be verified server-side by resource, action, and expiration; never from a client-supplied flag. A broad STAFF role does not automatically equate to delegation over every payment.
 
-### 7.2. Tập rule rỗng và policy không áp dụng
+### 7.2. Empty Rule Sets and Non-Applicable Policies
 
-Bộ ghép tổng quát phải định nghĩa kết quả khi không có rule, không có policy phù hợp hoặc không đủ dữ kiện. Với hành động được bảo vệ, không có căn cứ cho phép thì không tạo hiệu lực.
+A general-purpose composer must define outcomes when there are no rules, no matching policy, or insufficient facts. For protected actions, the absence of grounds to permit must produce no effect.
 
-Không để `allMatch` trên danh sách rỗng vô tình thành mặc định cho phép, hoặc coi NOT_APPLICABLE là PERMIT. Action mới chưa đăng ký policy phải bị từ chối hoặc dừng có kiểm soát, thay vì rơi vào policy mặc định dễ cho phép.
+Do not let `allMatch` on an empty list accidentally default to permit, or treat NOT_APPLICABLE as PERMIT. A new action without a registered policy must be denied or halted in a controlled manner rather than falling into a permissive default policy.
 
-Nếu engine dùng PERMIT, DENY, NOT_APPLICABLE và INDETERMINATE, phải xác định đúng thuật toán combining của engine; không giả định nó là phép `&&` trên boolean.
+If an engine uses PERMIT, DENY, NOT_APPLICABLE, and INDETERMINATE, you must specify the engine's exact combining algorithm; never assume it behaves like boolean `&&`.
 
-### 7.3. Fail-fast và bảo vệ thông tin lý do
+### 7.3. Fail-Fast and Protecting Reason Information
 
-Ví dụ Java dừng ở lý do đầu tiên. Thứ tự rule là một phần hành vi cần kiểm thử; từ chối ở tenant/owner không được làm lộ hạn mức hoặc trạng thái đối tượng.
+The Java example stops at the first failing reason. Rule order is part of the behavior under test; denying at tenant/owner must not leak object limits or state.
 
-Màn hình nội bộ có thể cần nhiều lý do để xử lý, nhưng phải kiểm tra quyền xem trước. Không trả một danh sách như “tenant khác, owner C-7, còn 700.000” cho người không có quyền nhìn payment. Tách mã audit nội bộ khỏi thông tin an toàn để công bố qua API.
+Internal screens may need multiple reasons for troubleshooting, yet read permissions must still be checked first. Never return a list such as “different tenant, owner C-7, 700,000 remaining” to someone unauthorized to view the payment. Separate internal audit codes from information safe to expose via API.
 
-## 8. Vòng đời, cache và phiên bản policy
+## 8. Lifecycle, Caching, and Policy Versioning
 
-### 8.1. Giữ policy stateless
+### 8.1. Keep Policies Stateless
 
-Policy của ví dụ không lưu `currentActor`, payment hoặc kết quả gần nhất vào field. Instance có thể được dùng lại mà không mang dữ liệu request trước sang request sau. Context thuộc từng lần đánh giá; dependency cấu hình nếu có cần bất biến hoặc dùng cơ chế nhất quán rõ ràng.
+The example policy does not store `currentActor`, payment, or the latest outcome in fields. An instance can be reused without carrying data from one request to the next. Context belongs to each evaluation; any configuration dependencies must be immutable or use an explicit consistency mechanism.
 
-Singleton policy có field `actor` được gán trước mỗi lần gọi là một thiết kế nguy hiểm: hai thread có thể làm lẫn actor/facts. Truyền context theo tham số giúp thấy ownership của dữ liệu.
+A singleton policy with an `actor` field assigned before each call is a dangerous design: two threads can mix up actors or facts. Passing context as a parameter makes data ownership clear.
 
-Thời gian nên là một fact hoặc được cung cấp bằng `Clock` có thể kiểm soát. Tránh gọi giờ hệ thống rải rác trong từng rule khiến một lần đánh giá dùng nhiều mốc thời gian khác nhau. Trong fixture, server lấy mốc sau khi đã đọc/khóa facts cần thiết; request vào hàng đợi trước deadline không chứng minh lúc thực thi còn trong hạn.
+Time should be a fact or supplied via a controllable `Clock`. Avoid scattering system-clock calls inside individual rules, which causes a single evaluation to use multiple timestamps. In the fixture, the server captures the timestamp after reading/locking the required facts; entering a queue before the deadline does not prove execution is still within the window.
 
-### 8.2. Cache có thể giữ lại quyền đã hết hiệu lực
+### 8.2. Caching Can Retain Expired Permissions
 
-Cache quyết định theo `(actorId, paymentId)` bỏ sót tenant, action, amount, resource version, quyền bị thu hồi và thời hạn. TTL ngắn vẫn có thể cho phép dùng kết quả cũ trong khoảng TTL.
+Caching decisions by `(actorId, paymentId)` omits tenant, action, amount, resource version, revoked permissions, and deadlines. Even a short TTL can allow stale outcomes to be used within that TTL window.
 
-Với thao tác ghi nhạy cảm, cách dễ chứng minh nhất là đánh giá lại trên facts hợp lệ tại execution gate. Nếu phải cache vì chi phí, cần xác định dependency, version, invalidation và mức stale mà nghiệp vụ chấp nhận; không coi đây chỉ là tối ưu kỹ thuật.
+For sensitive write operations, the easiest approach to prove sound is re-evaluating against valid facts at the execution gate. If caching is required for cost reasons, you must define dependencies, versions, invalidation, and acceptable staleness as a business decision rather than treating it purely as a technical optimization.
 
-Cache cấu hình policy bất biến khác với cache PERMITTED cho một actor/object. Policy version không đổi nhưng owner, authorities và phần tiền còn lại vẫn có thể đổi. Authority trong token/session cũng có thể là snapshot; yêu cầu thu hồi quyền tức thời cần nguồn quyền/giao thức phù hợp, không chỉ kiểm tra token còn hạn.
+Caching immutable policy configuration differs from caching PERMITTED for an actor/object. Even when the policy version does not change, the owner, authorities, and remaining balance can still change. Authorities embedded in a token/session can also be snapshots; requiring immediate revocation demands an appropriate authority source or protocol rather than merely checking token expiration.
 
-### 8.3. Version phục vụ truy vết
+### 8.3. Versioning for Traceability
 
-`refund-request/v1` giúp audit và test nhận biết logic đã dùng. Nó không chứng minh quyết định đã commit và không khiến facts cũ còn hiệu lực.
+`refund-request/v1` helps audits and tests identify which logic ran. It does not prove a decision committed and does not keep stale facts valid.
 
-Với cấu hình động, một lần đánh giá nên dùng snapshot cấu hình/version nhất quán. Tránh đọc hạn mức version mới nhưng ghi audit version cũ. Khi rollout policy mới, cần định nghĩa nó áp dụng ra sao với ý định mới, request chờ duyệt và operation đã được chấp nhận.
+With dynamic configuration, a single evaluation should use a consistent configuration/version snapshot. Avoid reading limits from a new version while logging the old version in the audit. When rolling out a new policy, define how it applies to new intents, pending requests, and already-accepted operations.
 
-Nếu một request cần nhiều subpolicy, audit phải đủ nhận biết tổ hợp logic thực sự được dùng, thay vì chỉ lưu nhãn không liên quan đến cấu hình đã đánh giá.
+If a request requires multiple sub-policies, the audit must sufficiently identify the actual combination of logic applied rather than recording a label unrelated to the evaluated configuration.
 
-## 9. Anti-pattern cần nhận diện khi review
+## 9. Anti-Patterns to Spot During Review
 
-| Anti-pattern | Vì sao dễ bị lạm dụng | Cách tổ chức phù hợp hơn |
+| Anti-Pattern | Why It Is Vulnerable to Abuse | Better Organization |
 |---|---|---|
-| `canDoAnything(user, object)` | Quyền bước này bị dùng cho bước khác | Tên policy theo action cụ thể |
-| Facts như `isOwner`, `approved`, `remainingAmount` từ JSON | Caller tự chọn đầu vào để qua kiểm tra | Nạp facts authoritative; command chỉ chứa ý định được phép |
-| `if (ADMIN) return permit` | Bỏ qua tenant, state, tiền và approval | Action quản trị có căn cứ quyền riêng |
-| Policy tự query nhiều lần không rõ transaction | Dữ kiện khó kiểm soát thời điểm | Fact loader/context có hợp đồng nhất quán |
-| `evaluate` giữ chỗ hoặc gọi provider | Gọi để xem quyền hoặc retry gây hiệu lực lặp | Policy thuần, handler ghi sau điểm cưỡng chế |
-| Bắt mọi exception rồi PERMIT | Lỗi hoặc thiếu facts trở thành bỏ qua quyền | Dừng hiệu lực và báo lỗi có kiểm soát |
-| Chỉ ẩn nút UI | Caller gọi thẳng endpoint vẫn tạo hiệu lực | Cưỡng chế tại service thực thi |
-| Lưu quyết định trên session dùng lại | Quyền hoặc trạng thái đã đổi | Đánh giá lại ở gate phù hợp |
-| Copy rule sang admin API và consumer | Các bản dễ thay đổi lệch nhau | Hợp đồng dùng chung hoặc policy action riêng rõ ràng |
-| Log quyết định rồi bỏ qua `allowed()` | Không có enforcement thực sự | Đường deny dừng trước mutation và được test |
+| `canDoAnything(user, object)` | Permission for one step gets reused for another | Name policies after specific actions |
+| Facts like `isOwner`, `approved`, `remainingAmount` from JSON | Caller chooses inputs to pass checks | Load authoritative facts; commands hold only permitted intent |
+| `if (ADMIN) return permit` | Bypasses tenant, state, amounts, and approval | Dedicated administrative action with its own authorization basis |
+| Policy runs multiple ad-hoc queries without clear transaction | Fact timestamps are hard to control | Fact loader/context with an explicit consistency contract |
+| `evaluate` reserves balance or calls provider | Checking permissions or retrying causes repeated effects | Pure policy; handler writes after the enforcement point |
+| Catching all exceptions and returning PERMIT | Errors or missing facts become permission bypasses | Halt effects and report controlled errors |
+| Only hiding UI buttons | Callers invoking endpoints directly still trigger effects | Enforce at the executing service |
+| Storing decisions in a session for reuse | Permissions or state may have changed | Re-evaluate at the appropriate gate |
+| Copying rules to admin APIs and consumers | Copies easily drift out of sync | Shared contract or clearly separated action policies |
+| Logging the decision then ignoring `allowed()` | No actual enforcement | Deny path halts before mutation and is tested |
 
-Không phải mọi I/O trong authorization đều sai; dịch vụ bên ngoài có thể là nguồn quyền authoritative. Điều cần tránh trong thiết kế thuần của bài là I/O và side effect bị giấu trong `evaluate` mà caller tưởng chỉ đang tính một kết quả cục bộ.
+Not all I/O in authorization is wrong; an external service may be the authoritative source of permissions. What must be avoided in this lesson's pure design is hiding I/O and side effects inside `evaluate` when callers assume it is merely computing a local result.
 
-Tương tự, một aggregate vẫn nên bảo vệ invariant riêng của nó. Không xóa mọi guard domain sau khi có policy rồi để bất kỳ caller nào gọi chuyển trạng thái không hợp lệ.
+Likewise, an aggregate should still protect its own invariants. Do not delete domain guards after introducing a policy and let arbitrary callers invoke invalid state transitions.
 
-## 10. Kiểm thử theo quyết định và hiệu lực nghiệp vụ
+## 10. Testing Decisions and Business Effects
 
-### 10.1. Ma trận unit test
+### 10.1. Unit Test Matrix
 
-Lấy fixture ở mục 5.3 làm baseline. Mỗi hàng chỉ thay dữ kiện được nêu, trừ trường hợp cố ý kết hợp nhiều lỗi:
+Use the fixture in Section 5.3 as the baseline. Each row alters only the stated fact, except where intentionally combining multiple errors:
 
-| Thay đổi | Kết quả mong đợi |
+| Change | Expected Outcome |
 |---|---|
-| Không đổi, amount 400.000 | PERMITTED |
-| Actor thuộc tenant khác | TENANT_MISMATCH |
-| Actor khác customer, vẫn đủ authority | NOT_OWNER |
-| Actor đúng customer nhưng thiếu authority | MISSING_PERMISSION |
+| Unchanged, amount 400,000 | PERMITTED |
+| Actor belongs to a different tenant | TENANT_MISMATCH |
+| Actor is a different customer with sufficient authority | NOT_OWNER |
+| Actor is the right customer but lacks authority | MISSING_PERMISSION |
 | Command version 11, payment version 12 | VERSION_CONFLICT |
 | Payment VOIDED | INVALID_STATE |
-| Thời điểm đúng bằng deadline | WINDOW_CLOSED |
-| Thời điểm sau deadline | WINDOW_CLOSED |
-| Amount 0 hoặc âm | INVALID_AMOUNT |
-| Amount đúng 700.000 | PERMITTED |
-| Amount 700.001 | ABOVE_AVAILABLE |
-| Reserved tăng lên 400.000, amount vẫn 400.000 | PERMITTED vì còn đúng 400.000 |
-| Reserved tăng lên 500.000, amount vẫn 400.000 | ABOVE_AVAILABLE vì chỉ còn 300.000 |
-| Captured/refunded/reserved mâu thuẫn | Không dựng được snapshot hợp lệ; không có hiệu lực |
-| Thiếu context bắt buộc | Lỗi kỹ thuật; không tự chuyển thành PERMITTED |
+| Timestamp equal to deadline | WINDOW_CLOSED |
+| Timestamp after deadline | WINDOW_CLOSED |
+| Amount 0 or negative | INVALID_AMOUNT |
+| Amount equal to 700,000 | PERMITTED |
+| Amount 700,001 | ABOVE_AVAILABLE |
+| Reserved increased to 400,000, amount still 400,000 | PERMITTED because exactly 400,000 remains |
+| Reserved increased to 500,000, amount still 400,000 | ABOVE_AVAILABLE because only 300,000 remains |
+| Contradictory captured/refunded/reserved | Fails to construct valid snapshot; no effect |
+| Missing required context | Technical error; never defaults to PERMITTED |
 
-Thử thêm trường hợp sai tenant đồng thời vượt amount. Với thứ tự rule hiện tại, kết quả là TENANT_MISMATCH; API không được làm lộ hạn mức của payment ngoài scope.
+Also test the combined case of wrong tenant and excessive amount. With the current rule order, the result is TENANT_MISMATCH; the API must not leak limits of an out-of-scope payment.
 
-Unit test nên cung cấp thời gian cố định. Không dùng ngày hiện tại khiến test deadline tự đổi kết quả sau một thời gian chạy.
+Unit tests should supply fixed timestamps. Never use the current wall-clock date, which causes deadline tests to flip results over time.
 
-### 10.2. Thuộc tính có ích ngoài test theo ví dụ
+### 10.2. Useful Properties Beyond Example-Based Tests
 
-- Cùng context và policy version cho cùng kết quả, không thay đổi facts.
-- Với fixture chỉ cho owner tự tạo yêu cầu, khác tenant hoặc customer luôn không được phép bất kể amount.
-- Giữ các facts khác hợp lệ, giảm phần tiền khả dụng không thể làm một amount đã vượt hạn mức trở nên hợp lệ.
-- Giữ facts khác không đổi, bỏ authority bắt buộc không thể biến từ chối thành cho phép.
-- Với policy deadline hiện tại, yêu cầu tại hoặc sau deadline không được phép; kiểm tra biên theo độ chính xác thời gian hệ thống dùng.
+- The same context and policy version yield the same result without mutating facts.
+- Under the fixture allowing only the owner to create requests, a different tenant or customer is always denied regardless of amount.
+- Keeping other valid facts unchanged, reducing available funds cannot make an already-excessive amount valid.
+- Keeping other facts unchanged, removing a required authority cannot turn a denial into an allowance.
+- Under the current deadline policy, requests at or after the deadline are denied; test boundaries at the time precision used by the system.
 
-Thuộc tính phải theo policy cụ thể. Hệ thống có delegation cần thuộc tính tương ứng; không copy máy móc “khác owner luôn deny” của fixture này sang luồng nhân viên được ủy quyền.
+Properties must match the specific policy. A system supporting delegation needs corresponding properties; do not mechanically copy this fixture's “non-owner always denied” rule to an authorized staff flow.
 
-### 10.3. Integration test cho phần policy không tự bảo đảm
+### 10.3. Integration Tests for Guarantees a Policy Cannot Provide Alone
 
-Unit test không chứng minh handler đã gọi policy, transaction rollback đúng hoặc constraint thật hoạt động. Integration test cần quan sát dữ liệu sau commit/rollback:
+Unit tests do not prove that a handler invokes the policy, transactions roll back properly, or real constraints hold. Integration tests must inspect persisted state after commit/rollback:
 
-1. Sai quyền không tạo request, không tăng reservation và không sinh outbox chấp nhận.
-2. Happy path tạo đúng một request PENDING_APPROVAL, currency từ payment server và reservation đúng amount.
-3. Lỗi sau reserve nhưng trước binding làm rollback toàn bộ thay đổi cục bộ liên quan.
-4. Retry cùng scope/key/intent trả request cũ, không thêm reservation/event logic.
-5. Cùng key nhưng khác amount/payment bị conflict; không dùng replay để truy cập đối tượng khác.
-6. Hai transaction độc lập tranh phần tiền còn lại không làm refunded cộng reserved vượt captured.
-7. API quản trị, job và consumer không đi tắt thiếu gate thích hợp.
-8. Client gửi thêm `approved=true`, currency khác hoặc đích hoàn tiền mới không sửa dữ liệu server không cho phép.
+1. Unauthorized calls create no request, add no reservation, and emit no acceptance outbox event.
+2. Happy path creates exactly one PENDING_APPROVAL request, currency from the server payment, and a reservation matching the amount.
+3. A failure after reserving but before binding rolls back all related local changes.
+4. Retrying with the same scope/key/intent returns the prior request without adding reservations or domain events.
+5. The same key with a different amount/payment triggers a conflict; replay cannot be used to access another object.
+6. Two independent transactions competing for remaining funds never allow refunded plus reserved to exceed captured.
+7. Admin APIs, jobs, and consumers cannot bypass the appropriate gates.
+8. Client-sent extra fields such as `approved=true`, a different currency, or a new refund destination cannot modify disallowed server data.
 
-Khóa từng payment không ngăn race cùng scope/key trên hai payment khác nhau. Cần uniqueness của binding và rollback transaction thua. Chống hai key khác nhau cho cùng nghĩa vụ hoàn tiền cần claim/return ID và ràng buộc nghiệp vụ riêng.
+Locking per payment does not prevent races using the same scope/key across two different payments. You need binding uniqueness and rollback of the losing transaction. Preventing two different keys from targeting the same refund obligation requires a claim/return ID and dedicated business constraints.
 
-Concurrency test cần hai connection/transaction độc lập và lịch chạy điều khiển được bằng latch/barrier tại vị trí phù hợp. Mock snapshot chỉ kiểm tra phép tính của policy, không chứng minh database giữ đúng invariant.
+Concurrency tests require two independent connections/transactions with controllable execution schedules using latches/barriers at appropriate points. Mock snapshots only test policy computation; they do not prove the database preserves invariants.
 
-Không coi response 403 là đủ bằng chứng. Nếu reservation vẫn commit hoặc outbox chấp nhận vẫn được relay, luồng đã vi phạm invariant. Đọc dữ liệu từ ranh giới độc lập sau khi transaction thực thi kết thúc để tránh nhầm dữ liệu trong bộ nhớ với dữ liệu đã commit.
+Do not treat a 403 response as sufficient proof. If a reservation still commits or an acceptance outbox event is still relayed, the flow violated the invariant. Read persisted state from an independent boundary after the execution transaction completes to avoid mistaking in-memory state for committed data.
 
-## 11. Đưa pattern vào codebase đang có
+## 11. Introducing the Pattern Into an Existing Codebase
 
-### 11.1. Di chuyển theo một hành động cụ thể
+### 11.1. Migrating One Concrete Action at a Time
 
-Liệt kê các đường tạo cùng hiệu lực: API khách hàng, API hỗ trợ, job và consumer. Ghi rõ actor và nguồn dữ kiện của từng đường. Sau đó chọn một hành động có tên cụ thể thay vì gom cả vòng đời refund vào một class.
+List every path producing the same effect: customer APIs, support APIs, jobs, and consumers. Document the actor and fact sources for each path. Then pick a single named action instead of cramming the entire refund lifecycle into one class.
 
-Viết bảng quyết định hiện tại và tình huống lạm dụng đã biết. Tách việc tải facts khỏi phần quyết định; chuyển điều kiện vào policy với đầu vào rõ ràng. Handler tiếp tục giữ transaction và điểm cưỡng chế trước mutation.
+Write down the current decision table and known abuse scenarios. Separate fact loading from decision logic; move conditions into a policy with explicit inputs. The handler continues to own the transaction and the enforcement point before mutation.
 
-Đưa entry point liên quan qua đường thực thi được kiểm soát. Chỉ bỏ guard cũ sau khi hành vi thay thế được kiểm chứng; phải tìm được các caller vẫn ghi hiệu lực tương đương mà thiếu policy hoặc invariant phù hợp. Mục tiêu là thống nhất quy tắc, không chỉ chuyển các dòng `if` sang một file khác.
+Route relevant entry points through the controlled execution path. Only remove legacy guards after the replacement behavior is verified; locate any callers still writing equivalent effects without the proper policy or invariants. The goal is unifying rules, not merely moving `if` statements into a different file.
 
-### 11.2. Theo dõi khác biệt và audit
+### 11.2. Tracking Discrepancies and Auditing
 
-Có thể tính policy mới ở chế độ quan sát để so với quyết định đang được cưỡng chế, nhưng policy quan sát phải không có side effect. Khi có khác biệt, điều tra actor, action, facts/version và reason; không tự chọn kết quả dễ cho phép hơn.
+You can evaluate a new policy in observation mode alongside the currently enforced decision, provided the observed policy has no side effects. When discrepancies arise, investigate actor, action, facts/version, and reason; never automatically pick the more permissive outcome.
 
-Audit nên liên kết actor, tenant, resource, action, intent/request ID, resource version, policy version và outcome. Mã nội bộ hỗ trợ chẩn đoán; response client vẫn tuân theo chính sách tiết lộ dữ liệu. Không log credentials, token hoặc toàn bộ dữ liệu thanh toán để tiện debug.
+Audits should link actor, tenant, resource, action, intent/request ID, resource version, policy version, and outcome. Internal codes aid diagnostics; client responses still follow data-disclosure rules. Never log credentials, tokens, or full payment details for debugging convenience.
 
-Quyết định PERMITTED được tính trước commit khác với một request đã commit. Audit chấp nhận lưu cùng transaction không tồn tại nếu transaction rollback; log trước commit cần ghi rõ giai đoạn. Nếu cần giữ audit từ chối sau rollback, dùng cơ chế riêng được thiết kế cho việc đó và không tạo hiệu lực nghiệp vụ.
+A PERMITTED decision computed before commit differs from a committed request. An acceptance audit stored in the same transaction does not exist if the transaction rolls back; pre-commit logs must clearly indicate the phase. If denial audits must survive rollback, use a dedicated mechanism designed for that purpose that creates no business side effects.
 
-### 11.3. Tránh policy biết quá nhiều
+### 11.3. Avoiding Policies That Know Too Much
 
-Nếu `BusinessPolicy` biết mọi entity, repository, transaction manager và provider, sự tập trung đã trở thành ghép chặt. Tách theo action/domain, chia sẻ rule có ý nghĩa thật sự và giữ context đủ nhỏ để thấy các dependency.
+If `BusinessPolicy` knows every entity, repository, transaction manager, and provider, centralization has turned into tight coupling. Split by action/domain, share only genuinely meaningful rules, and keep contexts small enough that dependencies stay visible.
 
-Không cần một class cho từng biểu thức một dòng nếu chúng không có vòng đời độc lập. Một policy có vài guard rõ ràng thường dễ kiểm chứng hơn chuỗi combinator không nhìn thấy toán tử, thứ tự và semantics khi thiếu dữ kiện.
+There is no need for a separate class per one-line expression when they have no independent lifecycle. A policy with a few clear guards is often easier to verify than a combinator chain that obscures operators, ordering, and missing-fact semantics.
 
-## 12. Bài tập áp dụng và tiêu chí tự kiểm tra
+## 12. Applied Exercises and Self-Check Criteria
 
-### 12.1. Thêm nhân viên được ủy quyền mà không mở toàn tenant
+### 12.1. Adding Authorized Staff Without Opening the Entire Tenant
 
-Thiết kế policy cho nhân viên tạo yêu cầu thay khách. Facts có assignment/delegation được server xác minh theo payment/case, action và thời hạn.
+Design a policy for staff creating a request on a customer's behalf. Facts include server-verified assignment/delegation scoped by payment/case, action, and expiration.
 
-Mục tiêu là cho phép đúng quan hệ được ủy quyền nhưng vẫn bắt buộc tenant, authority, state, thời hạn và phần tiền còn lại. Thêm test nhân viên có cùng role nhưng không được giao case, delegation hết hạn và amount vượt phần tiền khả dụng. Không thay policy khách hàng bằng `owner OR staff` nếu STAFF chỉ là role rộng.
+The goal is allowing only the authorized delegation relationship while still enforcing tenant, authority, state, deadline, and remaining balance. Add tests for staff with the same role not assigned to the case, expired delegation, and amounts exceeding available funds. Do not replace the customer policy with `owner OR staff` if STAFF is just a broad role.
 
-### 12.2. Tìm lỗi trong policy có side effect
+### 12.2. Finding Bugs in a Policy With Side Effects
 
 ```text
 canRequestRefund(context):
@@ -591,21 +591,21 @@ canRequestRefund(context):
     return false
 ```
 
-Phân tích hậu quả khi UI gọi để hiển thị, service gọi lại để thực thi hoặc request được retry. Tách quyết định khỏi reserve; đặt reserve sau điểm cưỡng chế trong transaction, kèm concurrency và idempotency.
+Analyze the consequences when the UI calls this to render buttons, the service calls it again to execute, or a request is retried. Separate the decision from reserving; place reservation after the enforcement point inside a transaction, accompanied by concurrency control and idempotency.
 
-Sau đó bổ sung policy vòng đời reservation: yêu cầu bị từ chối/hủy cần giải phóng giữ chỗ đúng một lần. Đối với thanh toán ngoài hệ thống có kết quả chưa rõ, không giải phóng chỉ vì timeout mà chưa đối soát. Đây là các quy tắc riêng của bước xử lý sau, không phải side effect được giấu vào policy xem quyền.
+Then add a reservation lifecycle policy: rejected or cancelled requests must release reservations exactly once. For external payouts with uncertain outcomes, do not release solely due to timeout without reconciliation. These are rules belonging to post-decision processing steps, not side effects hidden inside a permission-checking policy.
 
-### 12.3. Xác định ranh giới của PERMITTED
+### 12.3. Defining the Boundaries of PERMITTED
 
-Với mỗi policy mới, trả lời rõ:
+For every new policy, answer explicitly:
 
-- Nó cho phép action nào, và action nào vẫn cần gate khác?
-- Actor, quan hệ đối tượng, tiền, trạng thái và thời gian lấy từ đâu?
-- Kết quả chỉ đúng cho snapshot nào; race được xử lý ở đâu?
-- Caller nào cưỡng chế, và còn đường ghi nào bỏ qua caller đó không?
-- Thiếu dữ kiện hoặc không có policy phù hợp dẫn đến hành vi gì?
-- Replay khác tạo ý định mới ở bước nào?
-- Reason nào được công bố cho client, dữ kiện nào chỉ lưu nội bộ?
-- Test nào chứng minh từ chối không để lại thay đổi nghiệp vụ đã commit?
+- Which action does it permit, and which actions still require separate gates?
+- Where do actor, object relationships, amounts, state, and time come from?
+- Which snapshot is the result valid for; where are races handled?
+- Which caller enforces it, and do any write paths bypass that caller?
+- What behavior results from missing facts or no matching policy?
+- At which step does a replay differ from creating a new intent?
+- Which reasons are disclosed to clients, and which facts stay internal-only?
+- Which tests prove a denial leaves no committed business state changes?
 
-Một policy object tốt khiến quyết định cho một hành động có thể đọc, giải thích và kiểm thử độc lập. An toàn của toàn luồng đến từ đúng facts, điểm cưỡng chế tại nơi thực thi, state machine, transaction, concurrency và định danh nghĩa vụ chống trùng.
+A good policy object makes the decision for an action readable, explainable, and independently testable. Safety across the entire flow comes from trustworthy facts, enforcement points at execution, state machines, transactions, concurrency control, and obligation identifiers that prevent duplicates.

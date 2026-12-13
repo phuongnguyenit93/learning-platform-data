@@ -1,35 +1,35 @@
-# Audit access control: Kiểm soát quyền truy cập dữ liệu kiểm toán
+# Audit access control
 
-Trong chương **Auditability**, kiểm soát truy cập audit bảo vệ khả năng giải thích và kiểm chứng hành vi của hệ thống. Bản ghi kiểm toán có thể chứa người thao tác, đối tượng bị tác động, thay đổi trước và sau, lý do phê duyệt, số tiền hoặc dữ liệu nhạy cảm. Nếu chỉ bảo vệ API nghiệp vụ mà mở rộng quyền xem audit quá mức, kẻ tấn công vẫn có thể khai thác lịch sử để lấy thông tin hoặc che giấu hành vi của mình.
+In the **Auditability** chapter, audit access control protects the system's ability to explain and verify behavior. Audit records may contain operators, affected objects, before-and-after changes, approval reasons, monetary amounts, or sensitive data. If you protect only business APIs while over-permitting audit viewing, attackers can still exploit history to extract information or hide their actions.
 
-Trong phạm vi bảo mật logic nghiệp vụ, vấn đề không dừng ở việc yêu cầu đăng nhập trước khi mở trang lịch sử. Hệ thống cần bảo vệ các bất biến như: không xem audit của đối tượng ngoài quyền, không dùng export để vượt giới hạn của màn hình, không tự phê duyệt yêu cầu xuất dữ liệu và không tiếp tục dùng quyền đã bị thu hồi trong một job chạy nền.
+Within business logic security, the issue does not stop at requiring login before opening a history page. The system must uphold invariants such as: never viewing audits for out-of-scope objects, never using exports to bypass screen limits, never self-approving data export requests, and never continuing to use revoked permissions in a background job.
 
-Bài học trình bày cách thiết kế quyền theo đối tượng, giới hạn trường dữ liệu, luồng phê duyệt, transaction, idempotency và kiểm thử các tình huống lạm dụng liên quan đến audit.
+This lesson presents how to design object-level authorization, field limits, approval flows, transactions, idempotency, and testing for audit-related abuse scenarios.
 
-## 1. Vì sao audit cần chính sách truy cập riêng?
+## 1. Why do audits need their own access policy?
 
-Giả sử nhân viên hỗ trợ được xem trạng thái một đơn hàng để trả lời khách hàng. Lịch sử của đơn hàng còn chứa giá trước điều chỉnh, nhận xét nội bộ và thông tin về quyết định hoàn tiền. Quyền xem đơn hàng hiện tại không tự động cho phép đọc mọi trường trong lịch sử đó.
+Suppose a support agent is allowed to view an order's status to answer a customer. The order's history also contains pre-adjustment prices, internal remarks, and refund decision details. Permission to view the current order does not automatically authorize reading every field in that history.
 
-Một ví dụ khác là người quản lý được xem thay đổi của nhóm mình. Nếu endpoint `/audit/events/{eventId}` chỉ kiểm tra vai trò `MANAGER`, người đó có thể thay `eventId` để đọc sự kiện thuộc nhóm khác. UUID khó đoán chỉ làm giảm khả năng dò tìm; nó không thay thế kiểm tra quyền theo đối tượng.
+Another example is a manager allowed to view changes for their team. If the `/audit/events/{eventId}` endpoint checks only the `MANAGER` role, that person can swap `eventId` to read events belonging to another team. Hard-to-guess UUIDs only reduce enumeration; they do not replace object-level authorization checks.
 
-Cần phân biệt các hành động:
+Distinct actions must be separated:
 
-| Hành động | Điều cần kiểm soát |
+| Action | What needs control |
 | --- | --- |
-| Tìm kiếm lịch sử | Phạm vi đối tượng, khoảng thời gian, bộ lọc, giới hạn chi phí |
-| Xem chi tiết sự kiện | Quyền trên sự kiện và tài nguyên liên quan |
-| Xem dữ liệu trước/sau | Quyền đến từng nhóm trường và mức nhạy cảm |
-| Mở bằng chứng đính kèm | Quyền với cả bản ghi lẫn tài liệu bằng chứng |
-| Xem thống kê hoặc số lượng | Phạm vi hàng trước khi tổng hợp |
-| Xuất dữ liệu | Phạm vi, trường, phê duyệt, quota, quyền lúc chạy và lúc tải |
-| Thay đổi chính sách audit | Quyền quản trị riêng và dấu vết của chính thay đổi đó |
-| Ghi hoặc hiệu chỉnh lịch sử | Đường ghi được kiểm soát; không đồng nghĩa với quyền đọc hoặc xóa |
+| Search history | Object scope, time range, filters, cost limits |
+| View event details | Permission on the event and related resources |
+| View before/after data | Permission down to field groups and sensitivity levels |
+| Open attached evidence | Permission on both the record and evidence files |
+| View statistics or counts | Row scope before aggregation |
+| Export data | Scope, fields, approvals, quotas, permissions at run time and download time |
+| Modify audit policies | Dedicated admin privilege and a trail of the change itself |
+| Write or correct history | Controlled write path; does not imply read or delete rights |
 
-Một màn hình đã ẩn nút không bảo vệ các API tương ứng. Cùng chính sách phải được thực thi ở máy chủ cho tìm kiếm, xem chi tiết, tải tệp, tác vụ nền và mọi đường truy cập khác.
+A UI screen hiding a button does not protect the underlying APIs. The same policy must be enforced server-side for searches, detail views, downloads, background jobs, and every other access path.
 
-## 2. Xác định tài nguyên và ngữ cảnh quyết định quyền
+## 2. Identifying resources and authorization decision context
 
-Quyết định quyền có thể được mô tả bằng bốn thành phần:
+An authorization decision can be described with four components:
 
 ```text
 Decision = authorize(
@@ -40,16 +40,16 @@ Decision = authorize(
 )
 ```
 
-- `principal`: tác nhân đã xác thực, có thể là người dùng hoặc dịch vụ.
-- `action`: hành động cụ thể như `AUDIT_SEARCH`, `AUDIT_READ_DETAIL`, `AUDIT_EXPORT`.
-- `resource`: sự kiện, tập đối tượng, bằng chứng hoặc tệp export cần truy cập.
-- `trustedContext`: tenant, quan hệ với đối tượng, trạng thái tài khoản, phạm vi được giao, hồ sơ điều tra và phiên bản chính sách thích hợp.
+- `principal`: authenticated actor, which may be a user or a service.
+- `action`: concrete action such as `AUDIT_SEARCH`, `AUDIT_READ_DETAIL`, `AUDIT_EXPORT`.
+- `resource`: event, object set, evidence, or export file being accessed.
+- `trustedContext`: tenant, relationship to the object, account status, assigned scope, investigation case, and relevant policy version.
 
-### 2.1. Vai trò là điều kiện ban đầu, chưa đủ cho quyết định cuối
+### 2.1. Role is an initial condition, insufficient for the final decision
 
-Một vai trò như `AUDITOR` có thể cho phép sử dụng chức năng xem audit. Phạm vi dữ liệu vẫn cần xét theo tenant, nhóm đối tượng, hồ sơ được phân công và trường dữ liệu.
+A role like `AUDITOR` may allow using the audit-viewing feature. Data scope still requires checking tenant, object group, assigned cases, and data fields.
 
-Có thể kết hợp quyền theo vai trò với quyền theo thuộc tính hoặc quan hệ:
+Role-based permissions can be combined with attribute- or relationship-based permissions:
 
 ```text
 allowRead(event, principal) =
@@ -59,47 +59,47 @@ allowRead(event, principal) =
     AND event.classification is within principal.clearance
 ```
 
-Đây là mô tả quy tắc, không phải lý do để tin các thuộc tính do client tự khai. `trustedTenant` phải được máy chủ phân giải từ danh tính, tư cách thành viên và ngữ cảnh được phép chọn. Header `X-Tenant-Id` hoặc tham số URL chỉ là đầu vào cần xác minh.
+This is a rule specification, not a license to trust client-declared attributes. `trustedTenant` must be resolved by the server from identity, membership, and selectable context. An `X-Tenant-Id` header or URL parameter is merely an input to verify.
 
-### 2.2. Người tạo sự kiện không mặc nhiên được xem toàn bộ sự kiện
+### 2.2. Event creators are not automatically allowed to view the entire event
 
-Một nhân viên có thể là `actorId` trong audit vì từng thao tác trên một tài nguyên, nhưng sau đó chuyển nhóm hoặc mất quyền. Điều kiện `event.actorId == currentUser.id` không tự cấp lại quyền đọc dữ liệu cũ.
+A staff member might appear as `actorId` in an audit because they once operated on a resource, yet later transfer teams or lose access. The condition `event.actorId == currentUser.id` does not automatically re-grant permission to read historical data.
 
-Tương tự, chủ thể bị tác động không mặc nhiên được xem mọi thông tin điều tra nội bộ xuất hiện trong cùng sự kiện. Nếu sản phẩm cung cấp lịch sử cho người dùng, nên định nghĩa một hình chiếu dữ liệu phù hợp thay vì trả nguyên bản ghi nội bộ.
+Similarly, an affected subject is not automatically allowed to view all internal investigative details appearing in the same event. If the product offers user-facing history, define a suitable projection rather than returning raw internal records.
 
-### 2.3. Sự kiện có nhiều đối tượng cần quy tắc rõ ràng
+### 2.3. Multi-object events require explicit rules
 
-Một sự kiện chuyển tiền có thể liên quan hai tài khoản; một thay đổi nhóm có thể liên quan nhiều người. Quyền đọc một đối tượng không đương nhiên cho phép thấy toàn bộ phần còn lại.
+A money-transfer event can involve two accounts; a group change can involve multiple people. Permission to read one object does not inherently allow seeing everything else.
 
-Có hai hướng thiết kế thường dùng:
+Two common design patterns exist:
 
-- Chỉ cho xem sự kiện đầy đủ khi đủ quyền với tất cả đối tượng và trường liên quan.
-- Tạo hình chiếu theo đối tượng, trong đó phần không được phép bị loại bỏ hoặc thay bằng biểu diễn an toàn theo chính sách.
+- Allow viewing the full event only when authorized for all involved objects and fields.
+- Produce a per-object projection where unauthorized parts are omitted or replaced with policy-safe representations.
 
-Không nên lấy “đối tượng đầu tiên trong danh sách” làm căn cứ duy nhất rồi trả toàn bộ payload. Metadata, tên hiển thị, đường dẫn tài liệu và phần chênh lệch trước/sau đều có thể tiết lộ đối tượng khác.
+Never use "the first object in the list" as the sole basis and return the entire payload. Metadata, display labels, file paths, and before/after diffs can all disclose other objects.
 
-## 3. Các bất biến cần duy trì
+## 3. Invariants to maintain
 
-| Bất biến | Ví dụ vi phạm logic nghiệp vụ |
+| Invariant | Example business logic violation |
 | --- | --- |
-| Mọi kết quả nằm trong phạm vi được phép của tác nhân | Bộ lọc tenant có trên màn hình nhưng thiếu ở API tải CSV |
-| Quyền đọc chi tiết không được suy ra từ việc biết mã sự kiện | Đổi `eventId` để xem lịch sử đối tượng khác |
-| Chính sách trường dữ liệu áp dụng ở mọi định dạng | JSON đã che số tiền nhưng export vẫn chứa giá trị gốc |
-| Phê duyệt gắn với đúng yêu cầu và phạm vi bất biến | Được duyệt xuất một nhóm rồi sửa job thành toàn tổ chức |
-| Người yêu cầu không tự đáp ứng điều kiện người phê duyệt độc lập | Dùng hai tài khoản cùng một người để vượt nguyên tắc phân tách nhiệm vụ |
-| Job nền không biến quyền cũ thành quyền vĩnh viễn | Quyền đã thu hồi nhưng job vẫn xuất dữ liệu bằng tài khoản dịch vụ rộng quyền |
-| Retry không tạo thêm job hoặc tiêu thụ quota nhiều lần | Client timeout rồi tạo nhiều bản export cùng dữ liệu |
-| Chính sách và dấu vết thay đổi của nó được bảo vệ | Người đang bị điều tra tự cấp quyền đọc hoặc xóa dấu vết |
-| Số lượng, facet và lỗi API không làm lộ dữ liệu ngoài phạm vi | Kết quả rỗng nhưng `totalCount` đếm cả sự kiện bị cấm |
-| Truy cập audit nhạy cảm có dấu vết phù hợp | Tải tệp hàng loạt mà không xác định được ai đã tải, dựa vào quyền nào |
+| Every result stays within the actor's allowed scope | Tenant filter exists in the UI but is missing in the CSV download API |
+| Detail read permission is never inferred from knowing an event ID | Swapping `eventId` to view another object's history |
+| Field data policies apply across all formats | JSON redacts amounts, yet exports still contain raw values |
+| Approval binds to the exact request and immutable scope | Approved to export one team, then job edited to whole organization |
+| Requesters cannot satisfy independent approver conditions themselves | Using two accounts of the same person to bypass separation of duties |
+| Background jobs do not turn old permissions into permanent rights | Permissions revoked, yet job still exports using a broad service account |
+| Retries do not spawn extra jobs or consume quota multiple times | Client times out and creates multiple exports of the same data |
+| Policies and their change trails are protected | Someone under investigation grants themselves read rights or deletes traces |
+| Counts, facets, and API errors do not leak out-of-scope data | Empty result set, yet `totalCount` counts forbidden events |
+| Sensitive audit access leaves an appropriate trail | Bulk file downloads without knowing who downloaded or under which permission |
 
-Những bất biến này phải giữ đúng với API trực tiếp, giao diện quản trị, worker, công cụ hỗ trợ và truy vấn bằng tài khoản dịch vụ. Một đường truy cập “nội bộ” vẫn có thể trở thành đường vòng nếu được gọi qua đầu vào của người dùng.
+These invariants must hold for direct APIs, admin UIs, workers, support tools, and service-account queries. An "internal" access path can still become a bypass if invoked through user input.
 
-## 4. Áp dụng quyền trước khi tìm kiếm và tổng hợp
+## 4. Enforcing authorization before searching and aggregating
 
-### 4.1. Tránh lọc dữ liệu sau khi phân trang
+### 4.1. Avoid filtering data after pagination
 
-Một triển khai dễ sai có dạng:
+An error-prone implementation looks like:
 
 ```text
 rows = repository.search(clientQuery)
@@ -107,9 +107,9 @@ page = paginate(rows)
 return page.filter(row -> userCanRead(row))
 ```
 
-Cách này có thể tải dữ liệu ngoài quyền vào tầng ứng dụng, tạo trang thiếu bất thường, trả `totalCount` sai và để lộ thông tin qua facet hoặc gợi ý tìm kiếm. Nếu vòng lặp chỉ kiểm tra quyền trên một số trường, payload phụ còn có thể lọt ra ngoài.
+This approach can load unauthorized data into the application layer, produce abnormally short pages, return wrong `totalCount` values, and leak information through facets or search suggestions. If the loop checks permissions on only some fields, secondary payloads can still slip through.
 
-Nên tạo kế hoạch truy vấn đã có ràng buộc quyền từ đầu:
+Build a query plan already constrained by authorization from the start:
 
 ```text
 trustedContext = resolveAuthenticatedContext()
@@ -119,11 +119,11 @@ page = repository.searchWithin(readPlan)
 return projectAllowedFields(page, readPlan)
 ```
 
-`readPlan` là dữ liệu nội bộ do máy chủ tạo. Không nhận một `allowedObjectIds` hoặc biểu thức quyền từ client rồi coi đó là kế hoạch tin cậy.
+`readPlan` is internal server-generated data. Never accept an `allowedObjectIds` list or permission expression from the client and treat it as a trusted plan.
 
-### 4.2. Minh họa truy vấn với phạm vi theo đối tượng
+### 4.2. Illustrating queries with object-level scoping
 
-Giả sử mỗi sự kiện trong ví dụ có một đối tượng chính, và bảng phạm vi có tối đa một hàng quyền hiện hành cho mỗi tác nhân, tenant và đối tượng:
+Suppose each event in the example has one primary object, and the scope table holds at most one active permission row per actor, tenant, and object:
 
 ```sql
 SELECT
@@ -148,60 +148,60 @@ WHERE e.tenant_id = :trustedTenantId
 ORDER BY e.occurred_at, e.event_id
 ```
 
-Các giá trị phải được bind bằng cơ chế tham số của thư viện truy cập dữ liệu. Tên cột sắp xếp hoặc tên trường cần qua danh sách cho phép, không nối chuỗi tùy ý từ request. Giới hạn số hàng, khoảng thời gian và thời gian chạy truy vấn phải do máy chủ áp đặt theo kế hoạch đã được phép.
+Values must be bound via the data access library's parameterization mechanism. Sort column names or field names must pass an allowlist, never arbitrary string concatenation from requests. Row limits, time spans, and query execution timeouts must be enforced server-side per the authorized plan.
 
-`audit_read_scope` ở đây là mô hình minh họa nguồn quyền có hiệu lực tại mốc quyết định. Nếu nó chỉ là projection cập nhật chậm, cần giải quyết độ trễ thu hồi quyền trước khi dùng cho đường đọc nhạy cảm. SQL có điều kiện quyền nhưng đọc nguồn quyền lỗi thời vẫn có thể cho kết quả sai.
+Here `audit_read_scope` models the authoritative permission source effective at decision time. If it is merely an eventually consistent projection, address permission revocation lag before using it on sensitive read paths. SQL with permission predicates that reads stale permission sources can still yield wrong results.
 
-Với sự kiện có nhiều đối tượng, phải thay điều kiện một đối tượng trong ví dụ bằng quy tắc đầy đủ hoặc một hình chiếu an toàn. Truy vấn minh họa cũng không trả `raw_payload`; phần dữ liệu chi tiết cần chính sách trường riêng.
+For multi-object events, replace the single-object predicate in the example with complete rules or a safe projection. The illustrative query also does not return `raw_payload`; detailed data requires its own field policy.
 
-Một lỗi cần kiểm thử đặc biệt là kết hợp `AND` và `OR` không có nhóm đúng:
+A bug warranting special testing is combining `AND` and `OR` without proper grouping:
 
 ```sql
--- Sai: nhánh event_type = :typeB có thể vượt các điều kiện trước.
+-- Wrong: the event_type = :typeB branch can bypass preceding conditions.
 WHERE tenant_id = :trustedTenantId
   AND object_id = :allowedObjectId
   AND event_type = :typeA
    OR event_type = :typeB
 ```
 
-Phải diễn đạt đúng ý định bằng nhóm điều kiện hoặc tập giá trị, chẳng hạn `AND event_type IN (:typeA, :typeB)`. Query builder không tự bảo đảm biểu thức quyền được kết hợp đúng nếu ứng dụng xây sai cây điều kiện.
+Express intent properly using grouped conditions or value sets, such as `AND event_type IN (:typeA, :typeB)`. Query builders do not guarantee permission expressions combine safely if the application builds the condition tree incorrectly.
 
-### 4.3. Áp dụng cùng phạm vi cho các kết quả dẫn xuất
+### 4.3. Apply the same scope to derived results
 
-`totalCount`, biểu đồ theo loại sự kiện, giá trị gợi ý và facet phải được tính sau khi áp dụng cùng điều kiện quyền với danh sách. Nếu không, người dùng có thể suy ra rằng một giao dịch, nhân viên hoặc hồ sơ bị ẩn đang tồn tại.
+`totalCount`, event-type charts, autocomplete suggestions, and facets must be computed after applying the exact same permission predicates as the list query. Otherwise, users can infer that a hidden transaction, employee, or case exists.
 
-API xem chi tiết nên kiểm tra tenant và đối tượng trước khi trả nội dung. Thiết kế phản hồi cho trường hợp không tồn tại và không được phép cần tránh tiết lộ ngoài ý muốn; mã lỗi cụ thể phụ thuộc hợp đồng API. Không đưa tên đối tượng bị cấm hoặc payload nhạy cảm vào thông báo lỗi.
+Detail-view APIs should verify tenant and object before returning content. Error response design for nonexistent vs. unauthorized cases should avoid unintended disclosure; exact status codes depend on the API contract. Never include forbidden object names or sensitive payloads in error messages.
 
-## 5. Kiểm soát đến trường dữ liệu và bằng chứng
+## 5. Field-level and evidence-level controls
 
-Quyền theo hàng trả lời “được xem sự kiện nào”. Quyền theo trường trả lời “được xem phần nào của sự kiện đó”. Hai quyết định đều cần thiết.
+Row-level permissions answer "which events may be viewed." Field-level permissions answer "which parts of that event may be viewed." Both decisions are necessary.
 
-Ví dụ một sự kiện điều chỉnh giá:
+Example of a price-adjustment event:
 
-| Trường | Nhân viên hỗ trợ | Người kiểm toán được giao phạm vi phù hợp |
+| Field | Support staff | Auditor assigned appropriate scope |
 | --- | --- | --- |
-| Mã sự kiện, thời gian, loại thao tác | Có thể được xem | Được xem |
-| Kết quả thành công hoặc thất bại | Có thể được xem | Được xem |
-| Giá trị giá trước và sau | Chỉ khi có quyền với dữ liệu giá | Theo quyền cụ thể |
-| Ghi chú điều tra nội bộ | Thường bị loại khỏi hình chiếu hỗ trợ | Theo phạm vi hồ sơ |
-| Định danh kỹ thuật của tác nhân | Hình chiếu cần thiết cho hỗ trợ | Chi tiết hơn nếu được phép |
-| Token, mật khẩu, bí mật xác thực | Không đưa vào audit | Không đưa vào audit |
+| Event ID, timestamp, operation type | May view | Allowed |
+| Success or failure outcome | May view | Allowed |
+| Before and after price values | Only if authorized for pricing data | Per specific permission |
+| Internal investigative notes | Typically excluded from support projection | Per case scope |
+| Technical actor identifier | Projection needed for support | More detailed if permitted |
+| Tokens, passwords, auth secrets | Excluded from audit | Excluded from audit |
 
-Bảng này minh họa cách phân chia; chính sách thực tế phải xuất phát từ yêu cầu của sản phẩm. Không mặc định một chức danh được xem mọi loại dữ liệu.
+This table illustrates separation; real policies must derive from product requirements. Never assume a job title grants access to every category of data.
 
-Một số nguyên tắc triển khai:
+Implementation principles:
 
-- Ưu tiên danh sách trường được phép thay vì lấy toàn bộ payload rồi xóa một vài khóa đã biết. Trường mới xuất hiện sẽ không tự lộ ra nếu chưa được duyệt.
-- Áp dụng cùng hình chiếu cho JSON, CSV, báo cáo tải xuống, thông báo và phần xem trước.
-- Kiểm tra cả dữ liệu lồng nhau, mảng, nhãn hiển thị và diff trước/sau. Che trường hiện tại nhưng để nguyên `beforeValue` vẫn làm lộ thông tin.
-- Dùng tham chiếu bằng chứng có kiểm tra quyền khi mở. Một đường dẫn tải trực tiếp không được trở thành cách bỏ qua quyền của sự kiện.
-- Không chỉ che ở giao diện. Dữ liệu không được phép không nên nằm trong response hoặc tệp được gửi cho người dùng.
+- Prefer field allowlists over taking the entire payload and stripping a few known keys. Newly added fields will not accidentally leak before being reviewed.
+- Apply the same projection across JSON, CSV, downloadable reports, notifications, and previews.
+- Check nested data, arrays, display labels, and before/after diffs. Redacting a current field while leaving `beforeValue` intact still leaks information.
+- Use evidence references with permission checks upon access. A direct download path must never become a bypass around event permissions.
+- Do not mask only in the UI. Unauthorized data must not appear in responses or files sent to the user.
 
-Việc che một giá trị cũng cần ngữ nghĩa rõ ràng. Giá trị bị che không nên bị diễn giải thành `null`, chuỗi rỗng hoặc “chưa từng có thay đổi”. Có thể dùng cấu trúc phản hồi chỉ rõ trường không được cung cấp trong hình chiếu này, nếu thông tin đó phù hợp với chính sách.
+Redacting a value also needs clear semantics. Redacted values must not be misread as `null`, empty strings, or "never changed." A response structure explicitly noting a field was omitted from this projection can be used if consistent with policy.
 
-## 6. Thiết kế đường đọc ở tầng dịch vụ
+## 6. Designing the read path at the service layer
 
-Mã giả sau mô tả trách nhiệm của một dịch vụ đọc audit:
+The following pseudocode outlines the responsibilities of an audit reading service:
 
 ```text
 readAudit(query, authenticatedContext):
@@ -232,23 +232,23 @@ readAudit(query, authenticatedContext):
     return result
 ```
 
-Đây là thuật toán minh họa, chưa phải mã Java hoàn chỉnh. Các điểm cần giữ khi triển khai:
+This is an illustrative algorithm, not complete Java code. Key points to uphold in implementation:
 
-1. Tầng dịch vụ thực thi quyền, kể cả khi request đã qua một bộ lọc bảo mật ở controller. Bộ lọc vai trò chung không thay thế quyền theo đối tượng.
-2. Dữ liệu dùng để tạo `plan` phải đến từ nguồn quyền được kiểm soát. Một reason string do người dùng tự nhập chưa chứng minh họ có quyền điều tra; nếu dùng mã hồ sơ, phải xác minh quyền với hồ sơ đó.
-3. Repository nhận kế hoạch nội bộ hoặc các tham số an toàn tương đương. Tránh để cùng một hàm dễ dàng được gọi với truy vấn bỏ điều kiện tenant.
-4. Response cuối cùng dùng danh sách trường đã được phép. Không serialize trực tiếp entity nội bộ vốn chứa nhiều dữ liệu hơn.
-5. Nếu quyền có thể thay đổi trong lúc một truy vấn dài chạy, cần quy định mốc quyết định. Đường đọc nhạy cảm có thể cần hủy hoặc kiểm tra lại trước khi trả dữ liệu; không mặc định một lần kiểm tra lúc bắt đầu đủ cho mọi yêu cầu.
+1. The service layer enforces authorization, even when requests have passed a controller security filter. Broad role filters do not replace object-level permissions.
+2. Data used to build `plan` must come from controlled permission sources. A user-supplied reason string does not prove investigative authority; if a case code is used, verify permission on that case.
+3. Repositories accept internal plans or equivalent safe parameters. Avoid exposing functions easily called with queries omitting tenant conditions.
+4. The final response uses the allowlisted fields. Never serialize internal entities that hold broader data directly.
+5. If permissions can change while a long query runs, define a decision point. Sensitive read paths may need cancellation or re-verification before returning data; never assume one check at start suffices for every request.
 
-Cơ chế kiểm soát quyền ở cơ sở dữ liệu có thể bổ sung lớp bảo vệ. Nếu truyền danh tính qua ngữ cảnh kết nối, phải bảo đảm gán đúng cho từng request và xóa hoặc khôi phục trước khi trả kết nối về pool. Một session database dùng nhầm tenant có thể phá vỡ chính lớp bảo vệ này.
+Database-level access controls can add another layer of defense. If passing identity via connection context, ensure it is bound per request and cleared or reset before returning connections to the pool. A database session carrying the wrong tenant can defeat that very defense layer.
 
-## 7. Export audit là một quy trình nghiệp vụ riêng
+## 7. Audit exports are a separate business workflow
 
-Export gom nhiều bản ghi thành một tài nguyên mới. Phạm vi lớn và thời gian thực hiện dài khiến nó cần quy tắc riêng, dù người yêu cầu đã có quyền xem từng trang.
+Exports aggregate many records into a new resource. Large scope and long execution times require dedicated rules, even when the requester can view individual pages.
 
-### 7.1. Đóng băng nội dung yêu cầu được phê duyệt
+### 7.1. Freeze the approved request content
 
-Một yêu cầu export nên có:
+An export request should contain:
 
 ```text
 ExportRequest:
@@ -267,182 +267,182 @@ ExportRequest:
     version
 ```
 
-Fingerprint cần gắn với các trường ảnh hưởng đến phạm vi và nội dung export: tenant, đối tượng, bộ lọc, khoảng thời gian, trường dữ liệu, mục đích và mốc dữ liệu. Dùng biểu diễn chuẩn khi tính fingerprint. Không coi hash là đủ nếu người dùng còn có thể sửa cả yêu cầu lẫn bản ghi phê duyệt.
+The fingerprint must cover fields affecting export scope and content: tenant, targets, filters, time range, field list, purpose, and data cutoff. Use a canonical representation when computing the fingerprint. Never treat a hash as sufficient if users can still edit both the request and the approval record.
 
-Nếu muốn đổi phạm vi sau khi đã phê duyệt, tạo yêu cầu mới hoặc đưa yêu cầu trở lại bước phê duyệt theo một chuyển tiếp được định nghĩa rõ. Không cho sửa JSON của job đã duyệt rồi giữ nguyên trạng thái `APPROVED`.
+To change scope after approval, create a new request or transition the request back to the approval step via an explicitly defined transition. Never allow modifying an approved job's JSON while keeping state `APPROVED`.
 
-Mốc dữ liệu cần có ý nghĩa cụ thể. Một timestamp theo thời điểm ghi nhận nghiệp vụ không tự bảo đảm bản ghi đến muộn sẽ được bao gồm. Nếu cần tập dữ liệu tái lập, dùng snapshot hoặc watermark phù hợp với kho dữ liệu và ghi lại cách diễn giải nó.
+Data cutoffs need concrete semantics. A business-event timestamp does not automatically guarantee late-arriving records are included. If a reproducible dataset is needed, use an appropriate snapshot or watermark for the store and document how it is interpreted.
 
-### 7.2. State machine ngăn bỏ qua phê duyệt
+### 7.2. State machine preventing approval bypass
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> APPROVED: Đủ quyền và điều kiện phê duyệt
-    PENDING --> REJECTED: Từ chối
-    PENDING --> CANCELLED: Hủy yêu cầu
-    APPROVED --> RUNNING: Worker kiểm tra lại quyền và phạm vi
-    APPROVED --> CANCELLED: Hủy hoặc không còn đủ điều kiện
-    RUNNING --> READY: Hoàn tất và công bố artifact
-    RUNNING --> CANCELLED: Dừng theo quy tắc xử lý
-    READY --> EXPIRED: Hết hạn tải
-    READY --> REVOKED: Thu hồi quyền tải theo chính sách
+    PENDING --> APPROVED: Valid permissions and approval conditions
+    PENDING --> REJECTED: Rejected
+    PENDING --> CANCELLED: Request cancelled
+    APPROVED --> RUNNING: Worker re-verifies permissions and scope
+    APPROVED --> CANCELLED: Cancelled or no longer eligible
+    RUNNING --> READY: Completed and artifact published
+    RUNNING --> CANCELLED: Stopped per handling rules
+    READY --> EXPIRED: Download expired
+    READY --> REVOKED: Download permission revoked per policy
 ```
 
-Không cho client đặt trực tiếp `state = READY` hoặc gọi endpoint worker để bỏ qua `APPROVED`. Các chuyển tiếp do máy chủ kiểm soát và có kiểm tra phiên bản.
+Do not allow clients to set `state = READY` directly or invoke worker endpoints to bypass `APPROVED`. Transitions are server-controlled and version-checked.
 
-Nếu yêu cầu cần người phê duyệt độc lập, phải kiểm tra danh tính người thật hoặc định danh chuẩn mà hệ thống dùng cho nguyên tắc này. Hai tài khoản hoặc hai vai trò của cùng một người không tự tạo được hai bên độc lập. Đồng thời, người phê duyệt phải có quyền trên đúng tenant và phạm vi export.
+If the request requires an independent approver, verify the real human identity or canonical identifier used by the system for that rule. Two accounts or two roles belonging to the same person do not create two independent parties. Furthermore, the approver must hold permissions for the right tenant and export scope.
 
-Phê duyệt nên gắn với `requestFingerprint` và phiên bản yêu cầu. Trong một transaction, hệ thống kiểm tra trạng thái hiện tại, điều kiện độc lập, quyền phê duyệt, sau đó ghi kết quả chuyển trạng thái và sự kiện tương ứng. Có thể dùng khóa hàng hoặc cập nhật có điều kiện theo phiên bản; nếu không khớp, không ghi sự kiện thành công.
+Approval should bind to `requestFingerprint` and request version. Within one transaction, the system checks current state, independence rules, and approval permission, then persists the state transition and corresponding event. Use row locks or version-conditioned updates; if mismatched, emit no success event.
 
-Khi cần phát lệnh chạy job, ghi bản ghi outbox trong cùng transaction với chuyển trạng thái. Worker xử lý thông điệp lặp bằng mã job và trạng thái đã lưu, không tạo thêm nhiều artifact vì cùng một lần phê duyệt được phát lại.
+When dispatching a job run command, write an outbox record in the same transaction as the state transition. Workers handle duplicate messages using job ID and stored state, never creating extra artifacts merely because a single approval was redelivered.
 
-### 7.3. Không để tài khoản dịch vụ mở rộng quyền người yêu cầu
+### 7.3. Do not let service accounts expand requester permissions
 
-Worker thường có quyền kỹ thuật để đọc kho audit. Quyền đó phục vụ thực thi, không có nghĩa worker được xuất mọi dữ liệu theo tham số từ client.
+Workers often possess technical permissions to read the audit store. Those permissions serve execution, not exporting arbitrary data based on client parameters.
 
-Tại mốc bắt đầu chạy, worker cần nạp yêu cầu đã lưu và kiểm tra:
+When execution starts, the worker must load the saved request and verify:
 
-- Trạng thái, phiên bản và fingerprint còn khớp với phê duyệt.
-- Người yêu cầu còn hoạt động và còn quyền với phạm vi liên quan theo chính sách hiện hành.
-- Điều kiện phê duyệt còn được đáp ứng theo quy tắc của sản phẩm.
-- Phạm vi và danh sách trường thực thi không rộng hơn nội dung đã được duyệt.
-- Quota, thời hạn và điều kiện bảo mật của job vẫn hợp lệ.
+- State, version, and fingerprint still match the approval.
+- The requester remains active and still holds permissions for the relevant scope under current policy.
+- Approval conditions remain satisfied per product rules.
+- Execution scope and field projection are no broader than what was approved.
+- Quotas, expirations, and job security conditions remain valid.
 
-Ngữ cảnh ủy nhiệm cần được ràng buộc với người yêu cầu, tenant, job và hành động. Không để một chuỗi `requesterId` tùy ý biến service identity thành quyền truy cập của người khác. Cũng không cần giữ token đăng nhập dài hạn của người dùng chỉ để worker tiếp tục chạy.
+Delegation context must bind to requester, tenant, job, and action. Never let an arbitrary `requesterId` string turn a service identity into someone else's access rights. Nor should long-lived user login tokens be stored merely to keep a worker running.
 
-Với job kéo dài, xác định thêm các mốc kiểm tra quyền hoặc tín hiệu hủy. Một thiết kế có thể yêu cầu cả kiểm tra lúc chạy lẫn trước công bố artifact. Nếu dùng chính sách chụp quyền tại thời điểm phê duyệt cho một trường hợp đặc biệt, đó phải là quy tắc được định nghĩa rõ; không để nó xuất hiện ngầm do worker chỉ đọc dữ liệu đã cache.
+For long-running jobs, define additional permission checkpoints or cancellation signals. A design may require checks both at execution start and before artifact publication. If a special case uses a policy snapshotting permissions at approval time, that must be an explicitly defined rule—never an accidental side effect of workers reading stale caches.
 
-### 7.4. Quyền tải artifact được kiểm tra riêng
+### 7.4. Artifact download permissions are checked separately
 
-Tệp export phải giữ mức bảo vệ tương ứng với nội dung bên trong. Biết `jobId` hoặc đường dẫn tệp không đủ để tải.
+Export files must maintain protection matching their contents. Knowing `jobId` or a file path is insufficient to download.
 
-Endpoint tải cần xác thực người dùng, tenant, quyền với artifact và trạng thái còn được phép tải. Kho lưu trữ nên để riêng tư. Nếu dùng URL ký có thời hạn, cần hiểu khả năng thu hồi: một URL đã phát có thể còn dùng được đến khi hết hạn nếu hệ thống lưu trữ không hỗ trợ chặn sớm theo cách đang dùng.
+Download endpoints must authenticate the user, tenant, artifact permission, and whether status still allows downloading. Storage buckets should remain private. If using time-limited signed URLs, understand revocation limits: an already issued URL may remain usable until expiry if the storage system does not support early invalidation as used.
 
-Nếu cần kiểm tra quyền ở mỗi lần tải, có thể dùng gateway tải có xác thực và kiểm tra lại trạng thái artifact. Thời hạn ngắn giảm khoảng rủi ro của URL tạm nhưng không tự tạo kiểm tra quyền liên tục.
+If permission checks are required on every download, use an authenticated download gateway that re-checks artifact state. Short lifetimes narrow the risk window of temporary URLs without creating continuous permission checks on their own.
 
-Thu hồi quyền tải không lấy lại bản sao mà người dùng đã tải xong. Nhật ký nên phân biệt cấp quyền tải, bắt đầu truyền và hoàn tất truyền theo quan sát của máy chủ, thay vì khẳng định người dùng đã đọc nội dung.
+Revoking download permission does not retrieve copies the user already finished downloading. Logs should distinguish granting download access, starting transfer, and completing transfer as observed by the server, rather than asserting the user read the content.
 
-## 8. Idempotency, quota và cache không được trở thành đường vòng
+## 8. Idempotency, quotas, and caches must not become bypasses
 
-### 8.1. Tạo export có idempotency
+### 8.1. Idempotent export creation
 
-Có thể đặt ràng buộc duy nhất:
+A unique constraint can be defined:
 
 ```text
 UNIQUE (tenantId, requesterPrincipalId, idempotencyKey)
 ```
 
-Trong transaction tạo job:
+Inside the job-creation transaction:
 
-1. Kiểm tra quyền hiện tại đối với yêu cầu.
-2. Tìm hoặc chiếm khóa idempotency bằng ràng buộc duy nhất.
-3. Nếu cùng khóa và cùng fingerprint, trả kết quả đã lưu theo quyền hiện tại, không tạo job mới.
-4. Nếu cùng khóa nhưng khác fingerprint, từ chối xung đột.
-5. Nếu là yêu cầu mới, tạo job, ghi nhận quota và receipt trong cùng transaction hoặc cơ chế nhất quán tương đương.
+1. Check current permission for the request.
+2. Find or claim the idempotency slot via the unique constraint.
+3. If same key and same fingerprint, return stored result per current permissions without creating a new job.
+4. If same key but different fingerprint, reject as conflict.
+5. If new request, create job, record quota usage, and save receipt in the same transaction or an equivalent consistent mechanism.
 
-Không bỏ qua xác thực hoặc kiểm tra quyền chỉ vì tìm thấy receipt. Một lần retry sau khi mất quyền không được dùng receipt để đọc metadata hoặc tải artifact ngoài phạm vi hiện tại.
+Never skip authentication or authorization checks merely because a receipt is found. A retry after losing permissions must not use a receipt to read metadata or download artifacts outside current scope.
 
-Quota cũng là bất biến nghiệp vụ. Hai request đồng thời không được cùng đọc “còn một lượt” rồi tạo hai export. Cần cập nhật có điều kiện hoặc khóa phù hợp, và định nghĩa rõ job bị hủy hay thất bại được hoàn quota khi nào. Idempotency không thay thế giới hạn theo người, tenant hoặc mức dữ liệu.
+Quotas are also business invariants. Two concurrent requests must not both read "one slot left" and create two exports. Use conditional updates or proper locking, and define clearly when cancelled or failed jobs refund quota. Idempotency does not replace per-user, per-tenant, or data-volume limits.
 
-### 8.2. Cache và cursor phải giữ ngữ cảnh quyền
+### 8.2. Caches and cursors must retain permission context
 
-Cache kết quả chỉ theo URL hoặc bộ lọc có thể trả dữ liệu của người A cho người B. Khóa cache cần phản ánh tenant, tác nhân hoặc lớp quyền tương đương đã được chứng minh, phạm vi, hình chiếu trường và các phiên bản liên quan.
+Caching results solely by URL or filter can serve person A's data to person B. Cache keys must reflect tenant, actor or proven-equivalent permission class, scope, field projection, and relevant versions.
 
-Phiên bản chính sách trong cache key không đủ nếu quyền thành viên thay đổi mà phiên bản đó không tăng. Cơ chế vô hiệu hóa cần bao phủ các yếu tố thực sự quyết định quyền, hoặc đường đọc nhạy cảm phải kiểm tra lại từ nguồn phù hợp.
+Policy version in a cache key is insufficient if membership permissions change without incrementing that version. Invalidation mechanisms must cover the factors actually determining permissions, or sensitive read paths must re-check against authoritative sources.
 
-Cursor phân trang không phải một vé quyền. Cursor cần được bảo vệ khỏi sửa đổi và ràng buộc với ngữ cảnh thích hợp như tenant, truy vấn chuẩn hóa và thứ tự sắp xếp. Máy chủ vẫn phải kiểm tra quyền hiện tại khi dùng cursor. Một cursor hợp lệ về chữ ký không cấp lại quyền đã mất.
+Pagination cursors are not authorization tickets. Cursors must be tamper-protected and bound to appropriate context such as tenant, normalized query, and sort order. The server must still check current permissions when using a cursor. A validly signed cursor never restores revoked access.
 
-Trường hợp quyền đổi giữa các trang cần quy tắc rõ: dựng lại phạm vi, từ chối và yêu cầu bắt đầu lại, hoặc dùng cơ chế khác đã được sản phẩm định nghĩa. Không tự tiếp tục với tập quyền cũ chỉ vì trang đầu tiên từng được cho phép.
+Cases where permissions change between pages need clear rules: rebuild scope, deny and require restarting, or follow another product-defined behavior. Never continue with stale permissions simply because page one was allowed.
 
-## 9. Ghi dấu vết của chính việc truy cập audit
+## 9. Recording trails of audit access itself
 
-Nhật ký truy cập audit giúp phát hiện lạm dụng chức năng điều tra. Nó khác với sự kiện nghiệp vụ gốc đang được người dùng xem.
+Audit access logs help detect abuse of investigative features. They are distinct from the original business events the user is viewing.
 
-Một bản ghi quyết định truy cập có thể gồm:
+An access decision record may include:
 
-| Nhóm | Thông tin minh họa |
+| Group | Illustrative information |
 | --- | --- |
-| Danh tính | Tác nhân đã xác thực, tác nhân ủy nhiệm nếu có, loại dịch vụ |
-| Phạm vi | Tenant, loại tài nguyên, mã job hoặc digest của phạm vi truy vấn |
-| Hành động | Search, xem chi tiết, phê duyệt, xuất, tải bằng chứng |
-| Quyết định | Cho phép hoặc từ chối, mã lý do an toàn |
-| Căn cứ | Phiên bản chính sách, hồ sơ được phân công, tham chiếu phê duyệt |
-| Kết quả quan sát | Số kết quả đã chuẩn bị, mã artifact, trạng thái truyền nếu biết |
-| Tương quan | Request ID, correlation ID, thời điểm ghi nhận |
+| Identity | Authenticated actor, delegating actor if any, service type |
+| Scope | Tenant, resource type, job ID, or digest of query scope |
+| Action | Search, view details, approve, export, download evidence |
+| Decision | Allow or deny, safe reason code |
+| Basis | Policy version, assigned case, approval reference |
+| Observed outcome | Prepared result count, artifact ID, transfer status if known |
+| Correlation | Request ID, correlation ID, recording timestamp |
 
-Không sao chép toàn bộ dữ liệu vừa trả về vào nhật ký truy cập. Bộ lọc tìm kiếm cũng có thể chứa thông tin nhạy cảm; cân nhắc lưu cấu trúc đã lọc, tham chiếu hoặc fingerprint thay vì chuỗi tìm kiếm thô. Không ghi token hoặc session cookie.
+Do not copy the entire returned dataset into the access log. Search filters can also hold sensitive data; consider storing sanitized structures, references, or fingerprints instead of raw search strings. Never log tokens or session cookies.
 
-Dùng cấu trúc dữ liệu thay vì ghép chuỗi log từ reason do người dùng nhập. Kiểm soát ký tự xuống dòng, độ dài và trường văn bản giúp giảm khả năng giả mạo dòng log hoặc làm bẩn công cụ xem.
+Use structured data rather than string-concatenating logs from user-entered reasons. Controlling newlines, lengths, and text fields reduces log-line spoofing or viewer corruption.
 
-### 9.1. Phân biệt điều hệ thống biết với điều hệ thống suy đoán
+### 9.1. Distinguish what the system knows from what it guesses
 
-Một bản ghi `ALLOW` có thể chứng minh hệ thống đã cho phép tại mốc quyết định. Bản ghi `RESPONSE_PREPARED` có thể chứng minh dữ liệu đã được chuẩn bị. Nếu tiến trình dừng hoặc kết nối đứt, không nên tự khẳng định client đã nhận và đọc đủ dữ liệu.
+An `ALLOW` record proves the system permitted access at decision time. A `RESPONSE_PREPARED` record proves data was prepared. If the process crashes or the connection drops, do not assert the client received and read all data.
 
-Với đường truy cập nhạy cảm, có thể yêu cầu lưu dấu vết bền vững trước khi trả dữ liệu hoặc cấp quyền tải. Nếu nơi nhận log trung tâm không sẵn sàng, một hàng đợi cục bộ bền vững hoặc outbox có thể là một phần thiết kế; log chỉ nằm trong bộ nhớ chưa đáp ứng điều kiện đó. Quy tắc chặn, chờ hoặc tiếp tục phải được xác định theo loại thao tác và yêu cầu auditability.
+For sensitive access paths, durable trail persistence can be required before returning data or granting download rights. If the central log receiver is unavailable, a durable local queue or outbox can be part of the design; in-memory-only logs do not satisfy that requirement. Blocking, waiting, or continuing rules must be defined per operation type and auditability requirements.
 
-### 9.2. Tránh vòng lặp ghi audit vô hạn
+### 9.2. Avoid infinite audit-logging loops
 
-Đọc audit cần sinh dấu vết, nhưng dịch vụ ghi dấu vết không nên kích hoạt lại cùng luồng đọc rồi tự ghi lặp vô hạn. Tách đường ghi nội bộ, loại sự kiện và quyền dịch vụ với mục đích rõ ràng.
+Reading audits must produce traces, yet the trace-writing service must not re-trigger the same read flow and loop infinitely. Separate internal write paths, event types, and service permissions with explicit purpose.
 
-Không cho client gắn `internal = true` để tắt audit truy cập. Chỉ thành phần được tin cậy mới được dùng đường ghi nội bộ. Các nhật ký về truy cập audit và thay đổi chính sách cũng cần quyền đọc riêng, vì chúng có thể tiết lộ hoạt động điều tra.
+Never allow clients to set `internal = true` to disable access auditing. Only trusted components may use internal write paths. Logs of audit access and policy changes also require their own read permissions, as they can disclose active investigations.
 
-## 10. Bảo vệ quyền quản trị và đường ghi audit
+## 10. Protecting administrative rights and audit write paths
 
-Quyền đọc, quyền tạo sự kiện và quyền quản trị kho audit cần được phân biệt. Một dịch vụ ghi sự kiện nghiệp vụ không nhất thiết cần đọc toàn bộ lịch sử. Một người kiểm toán có quyền đọc không nhất thiết được sửa thời hạn lưu hoặc thay chính sách phân quyền.
+Read permissions, event-creation permissions, and audit-store administration rights must be separated. A service writing business events does not necessarily need to read all history. An auditor with read permissions does not necessarily hold rights to change retention periods or edit authorization policies.
 
-Đối với các thao tác quản trị nhạy cảm:
+For sensitive administrative operations:
 
-- Kiểm tra quyền trên đúng phạm vi tenant hoặc nền tảng; không dùng tenant rỗng như một ký hiệu “được xem tất cả”.
-- Ghi thay đổi chính sách, người thực hiện, căn cứ và phiên bản trước/sau ở mức cần thiết.
-- Áp dụng điều kiện phê duyệt độc lập nếu quy trình yêu cầu, đặc biệt khi thay đổi có thể làm lộ hoặc mất bằng chứng.
-- Giữ đường hiệu chỉnh lịch sử có ngữ nghĩa rõ ràng; không biến quyền quản trị thành một API sửa hoặc xóa tùy ý mà không để lại dấu vết.
-- Kiểm soát cả tài khoản truy cập database, công cụ hỗ trợ và bản sao phân tích, vì API an toàn không bảo vệ được một bản sao được cấp quyền quá rộng.
+- Enforce permissions on the exact tenant or platform scope; never use an empty tenant as a wildcard to "view everything."
+- Record policy changes, operator, basis, and before/after versions as required.
+- Apply independent approval conditions where workflows require them, especially when changes can expose or lose evidence.
+- Maintain a clear-semantics history correction path; never turn admin rights into an unlogged arbitrary edit or delete API.
+- Control database accounts, support tools, and analytics replicas as well, since a secure API cannot protect an overly permissive replica.
 
-Quyền truy cập khẩn cấp, nếu sản phẩm cần, phải là một quy trình có phạm vi, thời hạn, lý do được xác minh và dấu vết. Nó không nên là một query parameter bật tắt kiểm tra quyền. Thay đổi trạng thái khẩn cấp cũng cần được bảo vệ để người đang truy cập không tự mở rộng hoặc kéo dài quyền.
+Emergency access, if required by the product, must be a scoped, time-bounded workflow with a verified reason and audit trail. It must never be a query parameter toggling permission checks off. Emergency state changes must also be protected so the accessing user cannot self-extend or widen access.
 
-Với đường ghi, danh tính tác nhân, tenant và mã tương quan cần lấy từ ngữ cảnh tin cậy hoặc sự kiện nguồn đã được xác thực. Nếu người dùng tự truyền `actorId` rồi hệ thống ghi nguyên trạng, bản audit có thể trông hợp lệ nhưng gán hành vi cho người khác.
+On write paths, actor identity, tenant, and correlation IDs must come from trusted context or authenticated source events. If a user supplies `actorId` and the system logs it verbatim, the audit record may appear valid while attributing actions to someone else.
 
-## 11. Kiểm thử các tình huống lạm dụng
+## 11. Testing abuse scenarios
 
-Kiểm thử cần quan sát response, hàng dữ liệu được truy xuất hoặc trả về, trạng thái job, artifact, quota và nhật ký quyết định. HTTP 403 không đủ nếu một file đã được tạo ở nơi tải công khai trước khi trả lỗi.
+Tests must observe responses, retrieved or returned rows, job state, artifacts, quotas, and decision logs. HTTP 403 is insufficient if a file was already written to a public download location prior to returning the error.
 
-| Tình huống | Cách thử | Điều cần chứng minh |
+| Scenario | Test method | What to prove |
 | --- | --- | --- |
-| Vượt tenant | Đổi tenant trong header, query, đường dẫn hoặc job | Không đọc, đếm hoặc xuất được dữ liệu ngoài tenant hợp lệ |
-| Vượt đối tượng | Biết `eventId` của đối tượng khác rồi gọi endpoint chi tiết | Mã sự kiện không thay thế quyền; không lộ payload hoặc bằng chứng |
-| Lạm dụng actor | Tìm mọi sự kiện có `actorId` là mình sau khi đã mất quyền nhóm | Không khôi phục quyền đọc chỉ vì từng là tác nhân |
-| Lộ qua tổng hợp | So sánh danh sách với count, facet và gợi ý | Các kết quả dẫn xuất dùng cùng phạm vi được phép |
-| Lỗi nhóm điều kiện | Kết hợp tenant với nhiều nhánh `OR` của bộ lọc | Không có nhánh nào bỏ qua điều kiện quyền |
-| Lộ trường nhạy cảm | So sánh JSON, diff, CSV và tải bằng chứng | Hình chiếu trường nhất quán, không lộ qua dữ liệu lồng nhau |
-| Sự kiện nhiều đối tượng | Chỉ có quyền với một phía của sự kiện | Áp dụng đúng quy tắc toàn sự kiện hoặc hình chiếu an toàn |
-| Bỏ qua phê duyệt | Gọi trực tiếp endpoint chạy job hoặc đặt state ở request | Không chuyển trạng thái ngoài state machine |
-| Tự phê duyệt | Người yêu cầu dùng tài khoản hoặc vai trò khác của cùng danh tính | Không vượt điều kiện độc lập của quy trình |
-| Sửa phạm vi sau duyệt | Đổi bộ lọc, projection hoặc mốc dữ liệu của job | Phê duyệt cũ không hợp lệ cho nội dung mới |
-| Thu hồi quyền lúc chờ | Thu hồi quyền sau APPROVED, trước khi worker chạy | Worker không xuất bằng service identity rộng quyền |
-| Thu hồi lúc tải | Thu hồi quyền sau READY, trước khi gọi tải | Endpoint tải kiểm tra lại; hành vi URL đã cấp đúng với thiết kế |
-| Retry đồng thời | Nhiều request tạo export cùng key và fingerprint | Một job, một receipt; quota không bị nhân hoặc vượt |
-| Dùng lại key khác nội dung | Giữ key nhưng đổi đối tượng hoặc trường cần xuất | Từ chối xung đột, không mở rộng job cũ |
-| Race phê duyệt và hủy | Hai lệnh cùng phiên bản chạy đồng thời | Chỉ chuyển tiếp hợp lệ thắng; sự kiện khớp trạng thái commit |
-| Cache sai quyền | Hai người hoặc hai tenant dùng cùng bộ lọc | Không dùng chung dữ liệu ngoài lớp quyền đã chứng minh tương đương |
-| Cursor cũ | Dùng lại cursor sau khi mất quyền hoặc đổi tenant | Cursor không cấp lại quyền và không chuyển phạm vi |
-| Gián đoạn ghi dấu vết | Làm nơi ghi log hoặc outbox lỗi tại ranh giới đã chọn | Hành vi chặn/chờ/tiếp tục đúng hợp đồng, không báo đã ghi bền vững khi chưa ghi |
-| Đường vòng nội bộ | Gọi worker, công cụ hỗ trợ hoặc truy vấn sao chép bằng phạm vi giả | Mọi đường thực thi vẫn giữ tenant và quyền đối tượng |
+| Cross-tenant bypass | Swap tenant in header, query, path, or job | Cannot read, count, or export data outside valid tenant |
+| Cross-object bypass | Know another object's `eventId` and call detail endpoint | Event ID does not substitute for permission; no payload or evidence leaked |
+| Actor abuse | Search all events with own `actorId` after losing team access | Read permission not restored merely for having been the actor |
+| Aggregation leakage | Compare list with counts, facets, and suggestions | Derived results enforce the same permitted scope |
+| Condition grouping bug | Combine tenant with multiple filter `OR` branches | No branch bypasses permission predicates |
+| Sensitive field leakage | Compare JSON, diffs, CSV, and evidence downloads | Consistent field projection, no leakage via nested data |
+| Multi-object event | Hold access to only one side of an event | Enforces whole-event rule or safe projection accurately |
+| Approval bypass | Call job execution endpoint directly or set state in request | No state transitions outside state machine |
+| Self-approval | Requester uses another account or role of same identity | Does not bypass workflow independence requirements |
+| Edit scope post-approval | Change job filter, projection, or data cutoff | Old approval invalid for new content |
+| Revocation while pending | Revoke permission after APPROVED, before worker runs | Worker does not export using broad service identity |
+| Revocation at download | Revoke permission after READY, before download call | Download endpoint re-checks; issued URL behaves per design |
+| Concurrent retries | Multiple export creation requests with same key and fingerprint | One job, one receipt; quota never multiplied or exceeded |
+| Reuse key with different content | Keep key while changing target or export fields | Conflict rejected; old job not expanded |
+| Approval vs. cancel race | Run both commands on same version concurrently | Only valid transition wins; event matches committed state |
+| Cache permission bug | Two users or two tenants use identical filters | No data shared across unverified-equivalent permission classes |
+| Stale cursor | Reuse cursor after losing permissions or changing tenant | Cursor does not restore access or switch scope |
+| Trail write interruption | Inject failure at chosen log or outbox boundary | Block/wait/continue follows contract; never claims durable write prematurely |
+| Internal bypass | Invoke worker, support tool, or replica query with spoofed scope | Every execution path preserves tenant and object authorization |
 
-Với kiểm thử cạnh tranh, cần đồng bộ các request để chúng thực sự tranh cùng điều kiện ban đầu. Sau đó đối chiếu số job, phiên bản, receipt, quota và sự kiện. Với kiểm thử thu hồi quyền, cần điều khiển được mốc trước thực thi, trước công bố hoặc trước tải để chứng minh chính xác ranh giới đã chọn.
+For concurrency tests, synchronize requests so they genuinely contend on the same initial state. Then compare job counts, versions, receipts, quotas, and events. For revocation tests, control timing before execution, before publication, or before download to verify the exact chosen boundary.
 
-Các lần bị từ chối có thể tạo security log riêng. Kỳ vọng “không có thay đổi trái phép” không có nghĩa là phải xóa dấu vết của lần tấn công.
+Denied attempts may generate separate security logs. Expecting "no unauthorized changes" does not mean erasing traces of the attack attempt.
 
-## 12. Tiêu chí hoàn thành một thiết kế
+## 12. Criteria for a complete design
 
-Một thiết kế kiểm soát truy cập audit cần trả lời được bằng quy tắc và dữ liệu cụ thể:
+An audit access control design must answer with concrete rules and data:
 
-- Ai được thực hiện từng hành động, trên đối tượng nào và được xem những trường nào?
-- Điều kiện tenant và đối tượng có đi xuyên suốt search, count, detail, bằng chứng, export và download không?
-- Phê duyệt gắn với phạm vi nào, phiên bản nào, và thay đổi nào buộc phải phê duyệt lại?
-- Quyền được kiểm tra ở những mốc nào khi job kéo dài hoặc quyền bị thu hồi?
-- Retry và request đồng thời có giữ được trạng thái, quota và dấu vết nhất quán không?
-- Nhật ký truy cập có mô tả đúng điều hệ thống quan sát được mà không sao chép thêm dữ liệu nhạy cảm không?
-- Những tài khoản có thể thay chính sách hoặc tác động vào kho audit được kiểm soát và theo dõi thế nào?
+- Who may perform each action, on which objects, and view which fields?
+- Do tenant and object predicates carry through search, count, detail, evidence, export, and download?
+- Which scope and version does approval bind to, and which edits require re-approval?
+- At which milestones are permissions checked during long jobs or revocations?
+- Do retries and concurrent requests preserve consistent state, quotas, and trails?
+- Do access logs accurately describe what the system observed without duplicating extra sensitive data?
+- How are accounts able to alter policies or touch the audit store controlled and monitored?
 
-Khi các câu hỏi này có câu trả lời kiểm chứng được, audit vừa hỗ trợ điều tra nghiệp vụ vừa tránh trở thành một kênh truy cập dữ liệu vượt quyền hoặc một công cụ che giấu hành vi lạm dụng.
+When these questions have verifiable answers, audits support business investigations while avoiding becoming an unauthorized data-access channel or a tool for concealing abuse.

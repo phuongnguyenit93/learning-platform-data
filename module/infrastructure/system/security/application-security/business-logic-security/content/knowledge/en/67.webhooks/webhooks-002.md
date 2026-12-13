@@ -1,69 +1,69 @@
-# Xác minh chữ ký webhook (Webhook signature validation)
+# Webhook signature validation
 
-Trong chương **Webhooks** của module **Bảo mật logic nghiệp vụ**, bài học này giải thích cách kiểm tra chữ ký webhook và gắn kết quả xác minh với quyết định nghiệp vụ. Mục tiêu là ngăn việc giả mạo sự kiện, sửa giá trị giao dịch, gửi lại yêu cầu đã xử lý hoặc mượn một thông báo hợp lệ để tác động sai đối tượng.
+In the **Webhooks** chapter of the **Business Logic Security** module, this lesson explains how to validate webhook signatures and bind verification results to business decisions. The goal is to prevent event spoofing, altering transaction values, replaying already-processed requests, or borrowing a valid notification to affect the wrong object.
 
-Webhook là yêu cầu HTTP do một hệ thống gửi tới hệ thống khác khi có sự kiện. Ví dụ, nhà cung cấp thanh toán thông báo đã thu tiền, hoàn tiền hoặc hủy giao dịch. Một endpoint nhận webhook có thể dẫn tới cập nhật trạng thái đơn hàng, ghi nhận tiền hoặc cấp quyền sử dụng dịch vụ, nên dữ liệu đầu vào cần được kiểm chứng trước khi tạo tác động.
+A webhook is an HTTP request sent by one system to another when an event occurs. For example, a payment provider notifies that funds have been captured, refunded, or a transaction cancelled. A webhook receiving endpoint can trigger order status updates, revenue posting, or service entitlement grants, so incoming data must be verified before causing effects.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích chữ ký webhook chứng minh điều gì và cần thêm điều kiện nào để thực thi nghiệp vụ.
-- Xác minh đúng bytes của nội dung theo hợp đồng ký, tránh lỗi do phân tích hoặc tái tạo JSON.
-- Thiết kế việc chọn khóa, so sánh mã xác thực, kiểm tra thời gian và xử lý quay vòng khóa.
-- Kết hợp cửa sổ thời gian, định danh sự kiện, idempotency và transaction để chống phát lại.
-- Ràng buộc nguồn đã xác minh với đơn vị, giao dịch, số tiền, loại tiền và chuyển trạng thái.
-- Kiểm thử thông điệp bị sửa, chữ ký sai, khóa sai, giao lại đồng thời và sự kiện đến muộn.
+- Explain what a webhook signature proves and what additional conditions are needed to execute business logic.
+- Validate the exact content bytes according to the signing contract, avoiding errors from JSON parsing or re-serialization.
+- Design key selection, authentication tag comparison, time checks, and key rotation handling.
+- Combine time windows, event identifiers, idempotency, and transactions to prevent replay.
+- Bind verified sources to tenants, transactions, amounts, currencies, and state transitions.
+- Test tampered messages, invalid signatures, wrong keys, concurrent redeliveries, and late-arriving events.
 
-## 2. Chữ ký đứng ở đâu trong luồng bảo vệ?
+## 2. Where does the signature sit in the protection flow?
 
-Một luồng nhận webhook có thể gồm:
+A webhook receiving flow may consist of:
 
 ```text
 HTTP request
-  -> kiểm tra giới hạn và hình thức yêu cầu
-  -> lấy đúng nội dung cần xác minh
-  -> xác minh chữ ký và điều kiện thời gian
-  -> phân tích, kiểm tra schema
-  -> ràng buộc nguồn với đối tượng nghiệp vụ
-  -> chống trùng và kiểm tra chuyển trạng thái
-  -> commit tác động cùng bằng chứng cần thiết
-  -> phản hồi theo hợp đồng giao nhận
+  -> check request limits and format
+  -> extract exact content to verify
+  -> verify signature and time conditions
+  -> parse and validate schema
+  -> bind source to business object
+  -> deduplicate and validate state transition
+  -> commit effect along with required evidence
+  -> respond according to delivery contract
 ```
 
-Với HMAC và một bí mật dùng chung, mã xác thực hợp lệ cho thấy nội dung khớp với bên có khả năng sử dụng bí mật đó, trong các giả định bảo mật của cơ chế. Bên nhận cũng giữ bí mật và có thể tạo HMAC, nên không dùng HMAC làm bằng chứng không thể chối bỏ giữa hai bên.
+With HMAC and a shared secret, a valid authentication tag shows that the content matches a party capable of using that secret, under the mechanism's security assumptions. The receiver also holds the secret and can compute HMAC, so HMAC should not be used as non-repudiation proof between the two parties.
 
-Với chữ ký bất đối xứng, bên ký dùng khóa riêng và bên nhận xác minh bằng khóa công khai tin cậy. Cách xây dữ liệu ký, quản lý khóa và thuật toán phải theo hợp đồng cụ thể.
+With asymmetric signatures, the signer uses a private key and the receiver verifies using a trusted public key. How signed data is constructed, key management, and algorithms must follow the specific contract.
 
-Một chữ ký hợp lệ cần được gắn với những điều kiện tiếp theo:
+A valid signature needs to be paired with subsequent conditions:
 
-| Điều cần chứng minh | Kiểm soát phù hợp |
+| What needs to be proven | Appropriate control |
 | --- | --- |
-| Nội dung thuộc nguồn tin cậy và không bị sửa ngoài giao thức | Xác minh chữ ký hoặc MAC với khóa được cấu hình đúng |
-| Yêu cầu không quá cũ hoặc quá xa trong tương lai | Thời gian được bảo vệ bởi chữ ký và chính sách độ lệch |
-| Cùng sự kiện không tạo tác động lặp | Inbox, ràng buộc duy nhất và khóa nghĩa vụ nghiệp vụ |
-| Nguồn được phép tác động đối tượng này | Ánh xạ tài khoản nguồn, đơn vị và đối tượng |
-| Trạng thái, số tiền và phê duyệt vẫn hợp lệ | Kiểm tra nghiệp vụ tại điểm áp dụng |
+| Content comes from a trusted source and was not altered outside the protocol | Verify signature or MAC with properly configured key |
+| Request is not too old or too far in the future | Timestamp protected by signature and skew policy |
+| Same event does not create duplicate effects | Inbox, unique constraints, and business obligation locks |
+| Source is permitted to affect this object | Mapping of source account, tenant, and object |
+| State, amount, and approvals are still valid | Business checks at the point of application |
 
-TLS bảo vệ kết nối và vẫn cần được dùng. Địa chỉ IP, một đường dẫn khó đoán hoặc chuỗi `User-Agent` không thay thế việc xác minh thông điệp theo hợp đồng.
+TLS protects the transport connection and must still be used. IP addresses, an unguessable path, or a `User-Agent` string do not replace message verification per contract.
 
-## 3. Xác định chính xác dữ liệu được ký
+## 3. Identifying the exact signed data
 
-Đây là bước dễ sai nhất. Hai hệ thống chỉ xác minh được cùng một mã nếu cùng tính toán trên đúng dữ liệu và cùng quy tắc.
+This is the easiest step to get wrong. Two systems only verify the same tag if both compute over the exact same data using the exact same rules.
 
-Hợp đồng phải xác định:
+The contract must specify:
 
-- Thuật toán, cách biểu diễn chữ ký và phiên bản giao thức.
-- Các thành phần tham gia dữ liệu ký: body, timestamp, định danh sự kiện, đích nhận hoặc thành phần khác.
-- Thứ tự ghép, dấu phân cách, bảng mã và cách xử lý giá trị không hợp lệ.
-- Cách xử lý nhiều chữ ký hoặc nhiều khóa trong giai đoạn quay vòng.
-- Chính xác bytes nào của nội dung HTTP được dùng.
+- Algorithm, signature encoding, and protocol version.
+- Components participating in the signed data: body, timestamp, event identifier, destination, or other elements.
+- Concatenation order, delimiters, character encoding, and handling of invalid values.
+- How multiple signatures or multiple keys are handled during rotation periods.
+- Exactly which bytes of the HTTP content are used.
 
-Không tự suy đoán công thức ký từ tên header. Khi tích hợp một nhà cung cấp cụ thể, phải dùng đặc tả và bộ kiểm chứng tương ứng của nhà cung cấp đó.
+Do not guess the signing formula from header names. When integrating a specific provider, use that provider's specification and corresponding test vectors.
 
-### 3.1. Không phân tích rồi tạo lại JSON trước khi xác minh
+### 3.1. Do not parse and re-serialize JSON before verification
 
-Hai nội dung sau có thể biểu diễn dữ liệu giống nhau nhưng có bytes khác nhau:
+The following two contents may represent the same data while having different bytes:
 
 ```json
 {"amount":1000,"currency":"VND"}
@@ -73,35 +73,35 @@ Hai nội dung sau có thể biểu diễn dữ liệu giống nhau nhưng có b
 { "currency": "VND", "amount": 1000 }
 ```
 
-Khác biệt còn có thể đến từ thứ tự trường, ký tự Unicode, dấu xuống dòng, khoảng trắng, cách biểu diễn số hoặc ký tự escape.
+Differences can also arise from field order, Unicode characters, line breaks, whitespace, number formatting, or escape characters.
 
-Nếu giao thức ký raw body, phải giữ raw body theo đúng hợp đồng và xác minh trước khi chuyển thành đối tượng nghiệp vụ. Không dùng `toString()` của một object, không tự sắp xếp trường và không đổi bảng mã rồi hy vọng chữ ký vẫn đúng.
+If the protocol signs the raw body, keep the raw body strictly per contract and verify before converting into business objects. Do not call `toString()` on an object, sort fields yourself, or change character encoding and hope the signature still matches.
 
-Có giao thức sử dụng biểu diễn chuẩn hóa riêng. Khi đó, cả hai phía phải thực hiện đúng quy tắc chuẩn hóa đó; không tự thay nó bằng việc serialize JSON theo mặc định của framework.
+Some protocols use their own canonical representation. In that case, both sides must follow that exact canonicalization rule; do not replace it with a framework's default JSON serialization.
 
-### 3.2. Phân biệt body với đóng gói truyền tải
+### 3.2. Distinguishing body from transport framing
 
-Raw body không bao gồm các dòng đóng gói chunk của HTTP. Cần xác định ảnh hưởng của proxy, middleware, giải nén và bộ lọc đọc request.
+The raw body does not include HTTP chunked transfer framing lines. The impact of proxies, middleware, decompression, and request-reading filters must be determined.
 
-Ví dụ, nếu bên gửi ký bytes trước nén nhưng framework cung cấp dữ liệu sau một cách biến đổi khác, phải làm rõ tại đâu lấy đúng dữ liệu. Không để middleware tự chuẩn hóa văn bản trước khi bộ xác minh chạy.
+For example, if the sender signs bytes before compression but the framework provides data after a different transformation, clarify where to obtain the exact bytes. Do not let middleware normalize text before the verifier runs.
 
-Trong giao thức minh họa của bài này, endpoint chỉ chấp nhận body không dùng content encoding, định dạng JSON UTF-8 và giới hạn kích thước trước khi giữ nội dung trong bộ nhớ. Đây là lựa chọn của ví dụ, không phải quy tắc chung của mọi webhook.
+In this lesson's illustrative protocol, the endpoint accepts only bodies without content encoding, UTF-8 JSON format, and enforces a size limit before holding content in memory. This is an example design choice, not a universal rule for all webhooks.
 
-## 4. Một giao thức HMAC minh họa có hợp đồng rõ
+## 4. An illustrative HMAC protocol with an explicit contract
 
-Phần này tự định nghĩa giao thức phục vụ học tập; các header và công thức dưới đây không đại diện cho một nhà cung cấp cụ thể.
+This section defines a custom protocol for educational purposes; the headers and formula below do not represent any specific provider.
 
-Bên gửi và bên nhận thống nhất:
+Sender and receiver agree on:
 
-- Thuật toán: HMAC-SHA-256.
-- Body: bytes JSON UTF-8 đúng như gửi, không thêm hoặc bớt ký tự.
-- Chữ ký: 32 bytes biểu diễn bằng 64 ký tự hex chữ thường, có tiền tố `v1=`.
-- Mỗi header được liệt kê chỉ xuất hiện đúng một lần.
-- ID sử dụng tập ký tự ASCII giới hạn, không chứa dấu xuống dòng.
-- Timestamp là số giây Unix dạng thập phân chuẩn, được đưa vào dữ liệu ký.
-- Định danh tích hợp lấy từ cấu hình endpoint tin cậy và giống nhau ở hai phía.
+- Algorithm: HMAC-SHA-256.
+- Body: UTF-8 JSON bytes exactly as sent, without adding or removing characters.
+- Signature: 32 bytes represented as 64 lowercase hex characters, prefixed with `v1=`.
+- Each listed header appears strictly once.
+- IDs use a restricted ASCII character set, containing no line breaks.
+- Timestamp is standard decimal Unix seconds, included in the signed data.
+- Integration identifier is taken from trusted endpoint configuration and matches on both sides.
 
-Các header ví dụ:
+Example headers:
 
 ```text
 X-Hook-Key-Id: key-2026-a
@@ -110,7 +110,7 @@ X-Hook-Event-Id: evt-731
 X-Hook-Signature: v1=<64-lowercase-hex-characters>
 ```
 
-Dữ liệu ký:
+Signed data:
 
 ```text
 prefix = ASCII(
@@ -125,40 +125,40 @@ signedBytes = prefix || rawBodyBytes
 signature = HMAC-SHA-256(secret, signedBytes)
 ```
 
-Ở đây, `\n` trong công thức biểu diễn một byte xuống dòng LF. Body bắt đầu ngay sau dấu xuống dòng kết thúc prefix; không tự thêm một dấu xuống dòng ở cuối body.
+Here, `\n` in the formula represents a single LF newline byte. The body starts immediately after the newline terminating the prefix; do not append an extra newline at the end of the body.
 
-Định danh tích hợp giúp ràng buộc nội dung với đích logic đã thống nhất. Khi cần bảo vệ thêm phương thức hoặc đường dẫn, hợp đồng phải đưa chúng vào dữ liệu ký theo cách chuẩn hóa rõ. Không tự đưa `Host` hoặc header chuyển tiếp chưa đáng tin vào công thức rồi coi đó là đích đã xác thực.
+The integration identifier binds the content to the agreed logical destination. When method or path also need protection, the contract must include them in the signed data in an explicitly canonicalized form. Do not automatically feed `Host` or untrusted forwarding headers into the formula and treat that as an authenticated destination.
 
-Giới hạn ký tự của ID và hình thức timestamp giúp dữ liệu ghép không mơ hồ. Phiên bản `v1` cũng phân tách cách diễn giải hiện tại với một giao thức khác trong tương lai.
+Restricting ID characters and timestamp format prevents ambiguous concatenation. The `v1` version also separates the current interpretation from a future protocol version.
 
-## 5. Chọn khóa từ nguồn tin cậy
+## 5. Selecting keys from a trusted source
 
-Một `keyId` trong header là dữ liệu chưa được xác minh. Nó có thể được dùng để tra một tập khóa cho phép, nhưng không được dùng để mở một đường dẫn tùy ý, tải khóa từ URL do người gọi chọn hoặc tự quyết định thuật toán.
+A `keyId` in a header is unverified data. It may be used to look up an allowlisted set of keys, but must not be used to open an arbitrary file path, fetch a key from a caller-chosen URL, or dictate the algorithm.
 
-Một mô hình tra khóa phù hợp:
+An appropriate key lookup model:
 
 ```text
 trusted endpoint configuration
   -> integrationId
   -> allowlisted keyId
-  -> key material và trạng thái cho phép xác minh
+  -> key material and verification-permitted state
 ```
 
-Những nguyên tắc cần giữ:
+Principles to maintain:
 
-- Khóa được giới hạn theo tích hợp hoặc tài khoản nguồn phù hợp.
-- Không thử mọi bí mật của mọi khách hàng khi một khóa không khớp.
-- Không suy ra đơn vị được tác động chỉ từ `tenantId` trong payload.
-- Không để giá trị `alg` do request tự chọn thay thuật toán đã cấu hình.
-- Bảo vệ khóa khỏi log, thông báo lỗi, mã nguồn và giao diện không cần truy cập.
+- Keys are scoped to the appropriate integration or source account.
+- Do not try every secret of every customer when one key fails to match.
+- Do not infer the affected tenant solely from `tenantId` in the payload.
+- Do not let a request-supplied `alg` value override the configured algorithm.
+- Protect keys from logs, error messages, source code, and UIs that do not need access.
 
-Nếu một endpoint phục vụ nhiều tài khoản, việc chọn cấu hình xác minh phải có ánh xạ được kiểm soát. Một định danh định tuyến có thể giúp tìm cấu hình ứng viên, nhưng quyền của nguồn với đơn vị và đối tượng vẫn phải được xác minh trước tác động.
+If an endpoint serves multiple accounts, selecting the verification configuration must use a controlled mapping. A routing identifier can help locate a candidate configuration, but the source's authority over the tenant and object must still be verified before taking action.
 
-## 6. Minh họa xác minh bằng Java
+## 6. Java verification illustration
 
-Mã sau minh họa phần mật mã và kiểm tra thời gian của giao thức vừa định nghĩa, dùng các API có trong Java 17 trở lên. Adapter HTTP, kho khóa và kiểu lỗi ứng dụng được lược bỏ.
+The following code illustrates the cryptographic and time-check parts of the protocol defined above, using APIs available in Java 17 and above. HTTP adapters, key stores, and application error types are omitted.
 
-Trước khi gọi hàm, adapter phải bảo đảm mỗi header bắt buộc xuất hiện đúng một lần, body được đọc có giới hạn, định dạng nội dung được phép và không có phép biến đổi ngoài hợp đồng.
+Before calling the function, the adapter must ensure each required header appears strictly once, the body is read within bounds, the content format is allowed, and no out-of-contract transformations occurred.
 
 ```java
 record HookHeaders(
@@ -198,7 +198,7 @@ VerifiedWebhook verify(
     requirePattern(headers.timestampText(), "0|[1-9][0-9]{0,11}");
     requirePattern(headers.signature(), "v1=[0-9a-f]{64}");
 
-    // integrationId được kiểm tra hình thức khi nạp cấu hình.
+    // integrationId is format-checked when loading configuration.
     Instant receivedAt = clock.instant();
     VerificationKey key = keys.requireVerifyingKey(
         config.integrationId(), headers.keyId(), receivedAt
@@ -239,138 +239,138 @@ VerifiedWebhook verify(
 }
 ```
 
-Cần import các lớp tương ứng trong `java.time`, `java.security`, `javax.crypto`, `java.nio.charset` và `java.util`.
+Import the corresponding classes from `java.time`, `java.security`, `javax.crypto`, `java.nio.charset`, and `java.util`.
 
-Các hợp đồng của thành phần được lược bỏ:
+Contracts of the omitted components:
 
-- `requirePattern` từ chối giá trị thiếu, null, quá dài hoặc không khớp toàn bộ mẫu; không tự trim hay đổi cách biểu diễn.
-- `WebhookConfig` chỉ chứa cấu hình tin cậy; thời lượng là giá trị không âm có giới hạn và `integrationId` thuộc tập ASCII đã quy định.
-- `requireVerifyingKey` chỉ trả khóa được phép xác minh cho đúng tích hợp tại thời điểm nhận, theo chính sách quay vòng và thu hồi.
-- `secretKey()` cung cấp khóa cho HMAC-SHA-256 từ kho được bảo vệ.
-- `WebhookVerificationException` là lỗi quyết định xác minh; không đưa khóa hoặc dữ liệu nhạy cảm vào thông báo.
+- `requirePattern` rejects missing, null, overly long, or non-full-matching values; it does not auto-trim or alter representation.
+- `WebhookConfig` holds only trusted configuration; durations are bounded non-negative values and `integrationId` belongs to the specified ASCII set.
+- `requireVerifyingKey` returns only a key permitted for verification for the exact integration at reception time, per rotation and revocation policies.
+- `secretKey()` provides the HMAC-SHA-256 key from a protected store.
+- `WebhookVerificationException` is a verification decision error; do not include keys or sensitive data in its message.
 
-Chữ ký được giải mã thành bytes và được yêu cầu có đúng độ dài trước khi so sánh. `MessageDigest.isEqual` phù hợp cho so sánh mã xác thực có độ dài đã kiểm soát, tránh tự viết vòng lặp trả về ngay ở byte đầu tiên khác nhau.
+The signature is decoded to bytes and required to have the exact length before comparison. `MessageDigest.isEqual` is suitable for comparing length-checked authentication tags, avoiding hand-rolled loops that return immediately on the first differing byte.
 
-Hàm xác minh phải làm việc trên buffer body mà request sở hữu ổn định trong suốt lần gọi. Dữ liệu trả về được sao chép để phần xử lý sau sử dụng đúng nội dung đã xác minh, không phải đọc lại request hoặc nhận một mảng đã bị thay đổi.
+The verification function must operate on a body buffer stably owned by the request throughout the call. Returned data is cloned so downstream processing uses the exact verified content rather than re-reading the request or receiving a mutated array.
 
-Lỗi cấu hình hoặc lỗi hạ tầng mật mã cần được xử lý và quan sát riêng với chữ ký không hợp lệ. Không biến lỗi nội bộ thành kết quả “xác minh thành công” để tiếp tục nghiệp vụ.
+Configuration errors or cryptographic infrastructure errors should be handled and observed separately from invalid signatures. Do not turn internal errors into a "verification succeeded" result to continue business processing.
 
-## 7. Timestamp và cửa sổ chấp nhận
+## 7. Timestamps and acceptance windows
 
-Timestamp chỉ hỗ trợ chống phát lại khi nó thuộc dữ liệu được xác minh. Nếu người gọi có thể thay timestamp mà không làm chữ ký sai, cửa sổ thời gian không giới hạn được tuổi của yêu cầu.
+A timestamp only aids replay prevention when it is part of the verified data. If a caller can alter the timestamp without invalidating the signature, the time window cannot bound the age of the request.
 
-Cần phân biệt:
+Distinguish:
 
-- `signedAt`: thời gian bên gửi gắn với lần ký hoặc giao theo hợp đồng.
-- `receivedAt`: thời gian có thẩm quyền của bên nhận tại điểm kiểm tra.
-- `occurredAt`: thời gian sự kiện nghiệp vụ xảy ra, nếu payload có trường này.
-- Thời điểm xử lý và hoàn tất nghiệp vụ ở bên nhận.
+- `signedAt`: time attached by the sender to the signing or delivery per contract.
+- `receivedAt`: authoritative time of the receiver at the check point.
+- `occurredAt`: time the business event occurred, if the payload contains this field.
+- Time of processing and business completion on the receiver side.
 
-Một sự kiện xảy ra hôm trước có thể được giao lại hôm nay với timestamp giao mới hợp lệ, nếu giao thức cho phép. Không dùng tuổi của sự kiện thay cho tuổi của lần ký mà chưa hiểu hợp đồng.
+An event that occurred yesterday may be redelivered today with a valid new delivery timestamp, if the protocol allows. Do not substitute event age for signature age without understanding the contract.
 
-Cửa sổ chấp nhận cần cân bằng thời gian giao, retry và độ lệch đồng hồ phù hợp. Ví dụ một cửa sổ vài phút chỉ là lựa chọn triển khai, không phải chuẩn dùng chung.
+The acceptance window should balance delivery latency, retries, and appropriate clock skew. For example, a window of a few minutes is only an implementation choice, not a universal standard.
 
-Trong mã minh họa, hai biên được chấp nhận: `signedAt` không cũ hơn `receivedAt - maxAge` và không muộn hơn `receivedAt + maxFutureSkew`. Một hệ thống chọn quy tắc khác phải ghi rõ để kiểm thử đúng đầu mút.
+In the illustrative code, both boundaries are inclusive: `signedAt` not older than `receivedAt - maxAge` and not later than `receivedAt + maxFutureSkew`. A system choosing a different rule must document it clearly so boundary tests are accurate.
 
-Timestamp trong cửa sổ vẫn cho phép cùng một yêu cầu bị gửi lại nhiều lần trong cửa sổ đó. Cần chống trùng bền vững riêng, đồng thời bảo vệ các điều kiện nghiệp vụ tại thời điểm thực thi.
+A timestamp within the window still allows the same request to be replayed multiple times within that window. Separate durable deduplication is needed, alongside protecting business conditions at execution time.
 
-## 8. Chống phát lại bằng trạng thái bền vững
+## 8. Replay prevention with durable state
 
-Chống phát lại có hai lớp bổ sung cho nhau:
+Replay prevention has two complementary layers:
 
-1. Cửa sổ thời gian giới hạn tuổi của lần ký hoặc giao theo hợp đồng.
-2. Bản ghi sự kiện và bất biến nghiệp vụ ngăn cùng tác động xảy ra nhiều lần.
+1. A time window limits the age of the signing or delivery per contract.
+2. Event records and business invariants prevent the same effect from occurring multiple times.
 
-Trong giao thức minh họa, khi retry, bên gửi giữ nguyên `eventId` và body, còn timestamp và chữ ký có thể được tạo lại. Quay vòng khóa cũng có thể làm `keyId` thay đổi. Vì vậy, khóa chống trùng không được dựa riêng vào chữ ký, timestamp hoặc khóa ký.
+In the illustrative protocol, on retry the sender keeps `eventId` and body unchanged, while timestamp and signature may be regenerated. Key rotation can also change `keyId`. Therefore, deduplication keys must not rely solely on signature, timestamp, or signing key.
 
-Một lựa chọn cho giao thức này là:
+One option for this protocol is:
 
 ```text
 event identity = (trustedIntegrationId, verifiedEventId)
 delivery evidence = keyId + signedAt + receivedAt + bodyDigest
 ```
 
-Nếu một nguồn có định danh sự kiện chỉ duy nhất trong từng tài khoản, khóa phải bổ sung tài khoản nguồn đã được xác minh và ràng buộc đúng. Không giả định mọi nhà cung cấp có cùng phạm vi duy nhất.
+If a source has event identifiers unique only per account, the key must add the verified and properly bound source account. Do not assume all providers share the same uniqueness scope.
 
-Những điều cần tránh:
+Things to avoid:
 
-- Chỉ giữ tập ID trong bộ nhớ của một instance.
-- Ghi ID vào kho chống trùng trước khi xác minh, khiến người không có khóa chiếm trước ID của sự kiện thật.
-- Đánh dấu đã hoàn tất trước khi tác động nghiệp vụ được commit.
-- Coi cùng ID nhưng nội dung khác là một bản sao bình thường.
-- Xóa dấu vết sớm rồi cho rằng chữ ký hợp lệ làm phát sinh quyền thực hiện lại.
+- Keeping the ID set only in the memory of a single instance.
+- Writing the ID into the deduplication store before verification, allowing an unauthenticated party without the key to pre-claim the real event's ID.
+- Marking completed before the business effect is committed.
+- Treating the same ID with different content as a normal duplicate.
+- Deleting trails early and assuming a valid signature grants permission to execute again.
 
-Trong giao thức minh họa, cùng sự kiện phải có body bất biến, nên cùng ID nhưng body khác cần bị xử lý như xung đột. Với giao thức cho phép một số trường giao nhận thay đổi, cần tách bằng chứng bytes từng lần giao khỏi dấu vân tay các trường nghiệp vụ bất biến theo hợp đồng. Không tùy tiện bỏ các trường số tiền, người nhận hoặc đối tượng khỏi phép so sánh.
+In the illustrative protocol, the same event must have an immutable body, so the same ID with a different body must be handled as a conflict. For protocols allowing certain delivery fields to change, separate per-delivery byte evidence from a fingerprint of contractually immutable business fields. Do not arbitrarily omit amount, recipient, or target object fields from the comparison.
 
-Ngoài chống trùng theo sự kiện, cần khóa nghĩa vụ nghiệp vụ. Hai sự kiện khác ID vẫn có thể cùng nói về một giao dịch hoặc cùng yêu cầu ghi nhận một lần thanh toán. Inbox không tự bảo đảm sổ cái hoặc đơn hàng không được cập nhật hai lần.
+Beyond event-level deduplication, lock the business obligation. Two events with different IDs may still refer to the same transaction or both request recording a single payment. An inbox alone does not guarantee a ledger or order will not be updated twice.
 
-## 9. Transaction, inbox và phản hồi HTTP
+## 9. Transactions, inbox, and HTTP responses
 
-Với xử lý đồng bộ trong một cơ sở dữ liệu, có thể tổ chức:
+For synchronous processing in a single database, one can organize:
 
 ```text
-1. Xác minh request và phân tích đúng body đã xác minh.
-2. Xác định nguồn, tài khoản và phạm vi đối tượng hợp lệ.
-3. Bắt đầu transaction.
-4. Tạo hoặc khóa inbox theo định danh sự kiện đã xác minh.
-5. Kiểm tra nội dung sự kiện có khớp bản ghi trước hay không.
-6. Nếu đã hoàn tất nguyên vẹn, không tạo tác động mới.
-7. Khóa đối tượng và kiểm tra nghĩa vụ, tham số, trạng thái.
-8. Áp dụng tác động, lưu biên nhận, audit và outbox cần thiết.
-9. Đánh dấu sự kiện đã xử lý và commit.
-10. Phản hồi thành công theo hợp đồng của bên gửi.
+1. Verify request and parse exact verified body.
+2. Determine valid source, account, and object scope.
+3. Begin transaction.
+4. Create or lock inbox by verified event identity.
+5. Check whether event content matches prior record.
+6. If already completed intact, do not create a new effect.
+7. Lock target objects and verify obligation, parameters, and state.
+8. Apply effect, persist receipt, audit, and required outbox.
+9. Mark event processed and commit.
+10. Return success response per sender's contract.
 ```
 
-Inbox cần ràng buộc duy nhất thực sự trong cơ sở dữ liệu. Hai request đến đồng thời không được đều thấy “chưa có” rồi cùng thực hiện.
+The inbox needs a real unique constraint in the database. Two concurrent requests must not both see "not present yet" and both execute.
 
-Nếu server chết sau commit nhưng trước khi trả phản hồi, bên gửi có thể retry. Lần giao lại phải đọc được biên nhận và tránh tác động thứ hai.
+If the server crashes after commit but before returning a response, the sender may retry. The redelivery must read the receipt and avoid a second effect.
 
-Nếu lỗi xảy ra trước commit, bản ghi không được mang trạng thái đã hoàn tất. Chỉ lưu một dòng “đã nhìn thấy ID” rồi bỏ qua mọi lần tiếp theo có thể làm mất vĩnh viễn nghiệp vụ chưa xử lý.
+If an error occurs before commit, the record must not carry a completed status. Merely saving a "seen ID" row and ignoring all subsequent attempts can permanently drop unprocessed business work.
 
-### 9.1. Khi tiếp nhận rồi xử lý bất đồng bộ
+### 9.1. Receiving first and processing asynchronously
 
-Endpoint có thể phản hồi sau khi đã lưu bền vững sự kiện cùng ý định xử lý. Khi đó, cần phân biệt:
+An endpoint may respond after durably storing the event along with the processing intent. When doing so, distinguish:
 
-- **Đã tiếp nhận:** hệ thống đã chịu trách nhiệm giữ và tiếp tục xử lý.
-- **Đã áp dụng:** tác động nghiệp vụ đã hoàn tất theo điều kiện.
+- **Accepted:** the system has taken responsibility to retain and continue processing.
+- **Applied:** the business effect has completed according to conditions.
 
-Không phản hồi thành công chỉ vì đã đưa dữ liệu vào một hàng đợi trong bộ nhớ. Nếu dùng kho tiếp nhận và outbox, việc lưu bằng chứng cùng ý định phát nội bộ cần nhất quán. Sau khi đã xác nhận tiếp nhận, cơ chế nội bộ phải có retry, đối soát và chuyển xử lý phù hợp.
+Do not return success merely for putting data into an in-memory queue. When using an intake store and outbox, persisting evidence alongside the internal dispatch intent must be consistent. Once intake is acknowledged, internal mechanisms must have appropriate retries, reconciliation, and escalation.
 
-Consumer nội bộ cần biết sự kiện đã được xác minh tại thời điểm nhận thông qua bản ghi hoặc kênh tin cậy. Một trường `verified=true` do payload tự khai không phải bằng chứng.
+Internal consumers must know the event was verified at intake time via a trusted record or channel. A self-declared `verified=true` field in the payload is not evidence.
 
-Cửa sổ chữ ký dùng cho thời điểm tiếp nhận theo hợp đồng. Không mặc nhiên xác minh lại với đồng hồ nhiều giờ sau rồi loại bỏ một sự kiện đã được nhận hợp lệ chỉ vì nó chờ trong hàng đợi. Những điều kiện nghiệp vụ như thời hạn phê duyệt hoặc trạng thái đối tượng vẫn phải được xét tại điểm áp dụng tương ứng.
+The signature window applies to intake time per contract. Do not automatically re-verify against the clock hours later and drop a validly received event just because it waited in a queue. Business conditions such as approval deadlines or object state must still be evaluated at the point of application.
 
-### 9.2. Khi tạo tác động ở hệ thống khác
+### 9.2. Causing effects in external systems
 
-Transaction cơ sở dữ liệu không làm một lệnh HTTP bên ngoài trở thành commit nguyên tử. Cần ý định bền vững, khóa idempotency ở nơi nhận nếu có, xác nhận kết quả và đối soát khi chưa rõ.
+A database transaction does not make an external HTTP call an atomic commit. Durable intent, a receiver-side idempotency key if available, outcome confirmation, and reconciliation when unknown are required.
 
-Webhook hợp lệ không miễn trừ rủi ro “đã gửi lệnh nhưng mất phản hồi”. Không tạo lệnh nghiệp vụ mới với ID mới chỉ vì lần gọi trước timeout.
+A valid webhook does not exempt you from the "command sent but response lost" risk. Do not create a new business command with a new ID just because the previous call timed out.
 
-## 10. Ràng buộc chữ ký với tài khoản và đối tượng nghiệp vụ
+## 10. Binding signatures to accounts and business objects
 
-Giả sử một webhook đã được xác minh thông báo thanh toán thành công. Trước khi đánh dấu đơn hàng đã thanh toán, hệ thống còn cần kiểm tra:
+Suppose a verified webhook reports a successful payment. Before marking an order paid, the system still needs to verify:
 
-- Nguồn và môi trường đã xác minh đúng với cấu hình tích hợp, chẳng hạn môi trường thử nghiệm hay thực tế.
-- Tài khoản người bán trong sự kiện khớp tài khoản được cấu hình cho đơn vị.
-- Giao dịch ngoài hệ thống khớp lần thanh toán đã được tạo và lưu trước đó.
-- Đơn hàng thuộc đúng đơn vị và đúng quan hệ với lần thanh toán.
-- Số tiền, loại tiền và các thành phần liên quan đáp ứng hợp đồng nghiệp vụ.
-- Loại sự kiện cho phép chuyển trạng thái đang xét.
-- Chưa có biên nhận ghi nhận cùng tác động hoặc nghĩa vụ đã hoàn tất.
+- The verified source and environment match the integration configuration, such as sandbox versus production.
+- The merchant account in the event matches the account configured for the tenant.
+- The external transaction matches a previously created and stored payment attempt.
+- The order belongs to the right tenant and matches the relationship to the payment.
+- The amount, currency, and related components satisfy the business contract.
+- The event type permits the state transition under consideration.
+- No receipt already records the same effect or completed obligation.
 
-Không chỉ tìm đơn hàng theo `orderId` trong body rồi đặt `paid = true`. Một giá trị metadata do khách hàng từng nhập vẫn có thể xuất hiện trong một webhook được ký đúng.
+Do not simply look up the order by `orderId` in the body and set `paid = true`. A metadata value previously entered by a customer can still appear inside a validly signed webhook.
 
-Ví dụ, khách hàng được phép ghi một mã tham chiếu tùy ý khi khởi tạo thanh toán. Việc nhà cung cấp ký lại mã tham chiếu đó chỉ chứng minh nội dung thông báo được bảo vệ theo giao thức; nó không biến mã tham chiếu thành bằng chứng rằng khách hàng sở hữu đơn hàng mang mã đó.
+For example, a customer was allowed to enter an arbitrary reference code when initiating payment. Having the provider sign that reference code only proves the notification content was protected under the protocol; it does not turn the reference code into proof that the customer owns the order bearing that code.
 
-Vì vậy, cần đối chiếu với các liên kết máy chủ đã lưu: nguồn, tài khoản, mã thanh toán, đơn vị, đơn hàng và giá trị được phê duyệt. Kiểu số và đơn vị tiền cũng phải theo hợp đồng; không so sánh một số tính theo đơn vị nhỏ nhất với một số được hiểu theo đơn vị tiền chính.
+Therefore, cross-check against server-stored bindings: source, account, payment ID, tenant, order, and approved values. Number types and currency units must also follow the contract; do not compare an amount in minor units against an amount interpreted in major currency units.
 
-Nếu cần lấy thêm dữ liệu để xác nhận, chỉ gọi API của nguồn từ cấu hình tin cậy và dùng đúng danh tính tích hợp. Không tải một URL do payload tự chỉ định rồi coi phản hồi đó là bằng chứng.
+If additional data is needed for confirmation, call only the source's API from trusted configuration using the proper integration identity. Do not fetch a URL specified by the payload itself and treat that response as evidence.
 
-## 11. Chữ ký hợp lệ và máy trạng thái nghiệp vụ
+## 11. Valid signatures and business state machines
 
-Sự kiện có thể hợp lệ về nguồn nhưng đến muộn hoặc sai thứ tự. Việc xác minh chữ ký không giải quyết thứ tự nghiệp vụ.
+An event can be valid in origin yet arrive late or out of order. Signature validation does not resolve business ordering.
 
-Ví dụ:
+Example:
 
 ```text
 PENDING -> PAID
@@ -378,160 +378,160 @@ PENDING -> PAYMENT_FAILED
 PAID -> REFUNDED
 ```
 
-Đây chỉ là mô hình minh họa. Một sự kiện thất bại của lần thanh toán cũ không được hạ đơn đã thanh toán bằng một lần khác về chưa thanh toán.
+This is only an illustrative model. A failure event from an old payment attempt must not downgrade an order already paid by another attempt back to unpaid.
 
-Cần kiểm tra mã lần thanh toán, phiên bản hoặc trình tự do nguồn bảo đảm nếu có, cùng trạng thái miền hiện tại. Không chỉ dùng timestamp trong payload để ghi đè giá trị đang có.
+Check the payment attempt ID, provider-guaranteed version or sequence if available, and current domain state. Do not rely solely on a payload timestamp to overwrite existing values.
 
-Một đơn hàng đã hủy vẫn có thể nhận thông báo thu tiền thật xảy ra trước đó. Không được xóa hoặc phủ nhận khoản thu chỉ để giữ trạng thái đơn hàng đơn giản. Có thể cần ghi nhận sự thật thanh toán và tạo nghĩa vụ xử lý ngoại lệ hoặc hoàn tiền theo chính sách riêng.
+An already-cancelled order can still receive a real payment capture notification that occurred earlier. Do not delete or deny the captured funds just to keep order state simple. It may be necessary to record the payment fact and create an exception-handling or refund obligation under separate policy.
 
-Những chuyển trạng thái có ảnh hưởng tiền, giá hoặc quyền phải giữ bất biến tương ứng:
+State transitions affecting money, prices, or entitlements must preserve their invariants:
 
-- Không ghi nhận một khoản thu hai lần.
-- Không hoàn vượt số tiền được phép.
-- Không cấp quyền cho đối tượng ngoài phạm vi.
-- Không biến sự kiện hoàn tất thành phê duyệt cho một hành động khác.
-- Không sửa lịch sử để che một sự kiện đã tạo tác động.
+- Do not record a single capture twice.
+- Do not refund beyond the permitted amount.
+- Do not grant entitlements to an out-of-scope object.
+- Do not turn a completion event into approval for another action.
+- Do not rewrite history to hide an event that already produced an effect.
 
-## 12. Quay vòng và thu hồi khóa
+## 12. Key rotation and revocation
 
-Một chính sách quay vòng cần phân biệt khóa dùng để ký mới với khóa còn được phép xác minh các lần giao hợp lệ.
+A rotation policy must distinguish the key used for new signatures from keys still permitted to verify valid deliveries.
 
-Một tiến trình ví dụ:
+An example sequence:
 
-1. Tạo khóa mới trong kho được bảo vệ và gắn với đúng tích hợp.
-2. Cập nhật bên nhận để nhận biết khóa mới theo chính sách đã thống nhất.
-3. Chuyển bên gửi sang ký bằng khóa mới.
-4. Giữ khóa cũ để xác minh trong khoảng chuyển tiếp được giới hạn.
-5. Ngừng chấp nhận khóa cũ theo thời hạn và điều kiện đã định.
-6. Theo dõi các lần giao vẫn dùng khóa cũ và xử lý tồn đọng.
+1. Generate a new key in a protected store and bind it to the right integration.
+2. Update the receiver to recognize the new key per agreed policy.
+3. Switch the sender to sign with the new key.
+4. Keep the old key for verification during a bounded transition period.
+5. Stop accepting the old key according to defined deadlines and conditions.
+6. Monitor deliveries still using the old key and handle backlog.
 
-Không giữ khóa cũ vô thời hạn vì còn một số retry. Cũng không giả định mọi lần giao cũ dùng timestamp lúc sự kiện xảy ra; cần hiểu quy tắc ký lại của nguồn.
+Do not keep the old key indefinitely because some retries remain. Nor assume all old deliveries use the timestamp of when the event occurred; understand the source's re-signing rules.
 
-Thu hồi do nghi lộ khóa là tình huống riêng. Một HMAC đúng với khóa đã lộ không còn tạo cùng mức tin cậy. Hệ thống cần chính sách dừng chấp nhận khóa, đối soát sự kiện liên quan và khôi phục quan hệ tin cậy.
+Revocation due to suspected key compromise is a separate scenario. A valid HMAC under a compromised key no longer carries the same trust level. The system needs a policy to stop accepting the key, reconcile affected events, and restore trust.
 
-Bằng chứng trước đó phải được giữ nguyên để điều tra. Nếu cần đánh giá lại các sự kiện đã nhận, thực hiện theo một quy trình rõ thay vì âm thầm xóa inbox rồi phát lại mọi thứ.
+Prior evidence must be preserved intact for investigation. If received events need re-evaluation, follow an explicit workflow rather than silently deleting the inbox and replaying everything.
 
-Một số giao thức hỗ trợ nhiều chữ ký trong cùng request khi chuyển khóa. Khi triển khai giao thức đó, phải phân tích đúng danh sách, giới hạn số lượng và chỉ chấp nhận chữ ký hợp lệ thuộc thuật toán, phiên bản và khóa được phép. Ví dụ HMAC trong bài cố ý yêu cầu một header chữ ký duy nhất; không tự mở rộng cú pháp của nó mà bỏ qua kiểm soát.
+Some protocols support multiple signatures in the same request during key rollover. When implementing such a protocol, parse the list strictly, bound the count, and accept only a valid signature belonging to an allowed algorithm, version, and key. The HMAC example in this lesson intentionally requires a single signature header; do not expand its syntax while bypassing controls.
 
-## 13. Lỗi triển khai thường gặp
+## 13. Common implementation mistakes
 
-### 13.1. Xác minh sau khi đã tạo tác động
+### 13.1. Verifying after causing an effect
 
-Nếu đã cập nhật đơn hoặc gọi cấp quyền rồi mới kiểm tra chữ ký, thao tác từ chối phía sau không làm biến mất tác động trước đó. Mọi quyết định tạo tác động phải dùng kết quả xác minh thành công.
+If the order is updated or entitlement granted before checking the signature, rejecting afterward does not undo the prior effect. Every effect-producing decision must depend on a successful verification result.
 
-### 13.2. Tin thông tin tự khai để chọn thẩm quyền
+### 13.2. Trusting self-declared fields to choose authority
 
-Các trường `verified`, `role`, `tenantId`, `isAdmin` hoặc `provider` trong body không tự tạo quyền. Nguồn đã xác minh và dữ liệu máy chủ mới là căn cứ ràng buộc phạm vi.
+Fields like `verified`, `role`, `tenantId`, `isAdmin`, or `provider` in the body do not grant authority. Only the verified source and server-side data anchor the scope.
 
-### 13.3. Cho phép bỏ chữ ký trong môi trường thực
+### 13.3. Allowing signature bypass in production
 
-Một cờ kiểu `skipSignature=true`, một header gỡ lỗi hoặc nhánh xử lý khi thiếu bí mật có thể mở đường giả mạo. Cấu hình nhận thực tế phải kiểm tra được yêu cầu xác minh trước khi phục vụ.
+A flag like `skipSignature=true`, a debug header, or a fallback branch when a secret is missing can open the door to spoofing. Production receiving configuration must validate verification requirements before serving traffic.
 
-Dữ liệu thử và dữ liệu thật cần được tách theo cấu hình, khóa và liên kết đối tượng phù hợp. Một thông điệp được ký đúng bằng khóa thử không được tạo tác động thực.
+Test and production data must be separated by configuration, keys, and object bindings. A message validly signed with a test key must not cause real effects.
 
-### 13.4. Lùi về cơ chế yếu hơn khi xác minh thất bại
+### 13.4. Falling back to weaker mechanisms on verification failure
 
-Không chuyển từ chữ ký sai sang “chấp nhận nếu IP đúng” hoặc “tin vì có mã đơn”. Kiểm soát bổ sung không nên trở thành đường bỏ qua yêu cầu chữ ký đã đặt ra.
+Do not fall back from a failed signature to "accept if IP matches" or "trust because it has an order ID". Supplementary controls should not become a bypass around required signatures.
 
-Nếu nguồn có cơ chế xác minh dự phòng chính thức, nó phải được cấu hình và triển khai theo hợp đồng riêng có điều kiện rõ.
+If a source has an official fallback verification mechanism, it must be configured and implemented per its own explicit conditional contract.
 
-### 13.5. Header trùng hoặc phép phân tích không nhất quán
+### 13.5. Duplicate headers or inconsistent parsing
 
-Một tầng đọc header đầu tiên, tầng khác đọc header cuối cùng có thể tạo cách hiểu khác nhau. Adapter phải xử lý số lần xuất hiện theo đúng hợp đồng.
+One layer reading the first header while another reads the last header can yield different interpretations. The adapter must enforce occurrence counts strictly per contract.
 
-Tương tự, JSON có tên trường trùng hoặc số không đúng kiểu có thể bị các parser diễn giải khác nhau. Sau xác minh, hãy phân tích bằng quy tắc chặt chẽ, từ chối nội dung mơ hồ và dùng đúng đối tượng đã phân tích cho quyết định nghiệp vụ.
+Similarly, JSON with duplicate keys or wrongly typed numbers can be interpreted differently across parsers. After verification, parse with strict rules, reject ambiguous content, and use the exact parsed object for business decisions.
 
-### 13.6. Dùng chữ ký hoặc timestamp làm khóa chống trùng
+### 13.6. Using signature or timestamp as the deduplication key
 
-Một sự kiện được ký lại có thể có chữ ký mới nhưng vẫn là cùng nghĩa vụ. Khóa sự kiện và khóa tác động phải dựa trên định danh ổn định theo phạm vi được bảo đảm.
+A re-signed event can have a new signature while representing the same obligation. Event keys and effect keys must rely on identifiers stable within the guaranteed scope.
 
-## 14. Phản hồi, log và xử lý lỗi
+## 14. Responses, logging, and error handling
 
-Phản hồi ra ngoài nên theo hợp đồng tích hợp và đủ ổn định để bên gửi quyết định retry. Không trả bí mật, chữ ký tính lại hoặc thông tin đối tượng nội bộ cho một request chưa xác minh.
+External responses should follow the integration contract and be stable enough for the sender to decide on retries. Do not return secrets, recomputed signatures, or internal object details to an unverified request.
 
-Các nhóm lỗi cần được phân biệt trong quan sát nội bộ:
+Error categories should be separated in internal observability:
 
-| Nhóm | Ví dụ | Hướng xử lý |
+| Category | Example | Handling direction |
 | --- | --- | --- |
-| Hình thức không hợp lệ | Thiếu header, chữ ký sai độ dài, body quá lớn | Từ chối trước nghiệp vụ |
-| Không xác minh được | Khóa không được phép, HMAC không khớp | Từ chối, lưu bằng chứng tối thiểu phù hợp |
-| Ngoài cửa sổ | Timestamp cũ hoặc quá xa tương lai | Từ chối lần giao theo chính sách; có đường đối soát nếu cần |
-| Hạ tầng tạm thời lỗi | Kho tiếp nhận chưa ghi được | Không xác nhận tiếp nhận bền vững khi chưa lưu được |
-| Xung đột sự kiện | Cùng ID nhưng nội dung nghiệp vụ không khớp | Cách ly hoặc chuyển điều tra |
-| Nghiệp vụ chưa phù hợp | Sai tài khoản, sai tiền, trạng thái không cho phép | Không tạo tác động; ghi nhận và xử lý theo miền |
+| Invalid format | Missing header, wrong signature length, oversized body | Reject before business logic |
+| Unverifiable | Disallowed key, HMAC mismatch | Reject, store appropriate minimal evidence |
+| Outside time window | Timestamp too old or too far in the future | Reject delivery per policy; provide reconciliation path if needed |
+| Transient infrastructure error | Intake store could not write | Do not acknowledge durable receipt when not saved |
+| Event conflict | Same ID but non-matching business content | Quarantine or escalate for investigation |
+| Business mismatch | Wrong account, wrong amount, disallowed state | Do not apply effect; record and handle per domain |
 
-Không ghi toàn bộ header xác thực, bí mật hoặc payload nhạy cảm chỉ để kiểm tra lỗi. Log có thể dùng định danh tích hợp tin cậy, định danh sự kiện với nguồn gốc rõ, mã lý do, thời gian nhận và dấu vân tay nội dung phù hợp.
+Do not log full authentication headers, secrets, or sensitive payloads just for debugging errors. Logs can use trusted integration identifiers, event identifiers with clear provenance, reason codes, reception timestamps, and appropriate content digests.
 
-Đối với request chưa xác minh, mọi ID tự khai cần giới hạn độ dài và được xử lý như dữ liệu chưa đáng tin. Không để chúng giả mạo dòng log hoặc tạo vô hạn nhãn theo dõi.
+For unverified requests, any self-declared IDs must have bounded length and be treated as untrusted input. Do not let them forge log lines or create unbounded monitoring label cardinality.
 
-Thông báo “đã nhận” không đồng nghĩa “đã áp dụng thành công”. Trạng thái nội bộ cần thể hiện điều này để vận hành không đóng một sự cố chỉ vì endpoint đã trả phản hồi thành công.
+Returning "received" does not mean "successfully applied". Internal states must reflect this so operations do not close an incident merely because the endpoint returned a success response.
 
-## 15. Tình huống xuyên suốt: xác nhận thanh toán
+## 15. End-to-end scenario: payment confirmation
 
-Giả sử máy chủ đã tạo lần thanh toán `payment-842` cho đơn `order-551` của `tenant-17`, với số tiền và loại tiền được lưu trước đó.
+Suppose the server created payment attempt `payment-842` for order `order-551` of `tenant-17`, with amount and currency stored beforehand.
 
-1. Endpoint nhận body có giới hạn và giữ nguyên bytes theo hợp đồng. Các header bắt buộc được kiểm tra không trùng và đúng hình thức.
-2. Cấu hình endpoint xác định tích hợp và tập khóa được phép. `keyId` chỉ chọn một khóa trong tập đó.
-3. Bộ xác minh tính HMAC trên prefix đã định và body, so sánh bytes, rồi kiểm tra timestamp.
-4. Hệ thống phân tích đúng body đã xác minh, kiểm tra schema và ánh xạ tài khoản nguồn với `tenant-17`.
-5. Trong transaction, hệ thống lấy hoặc tạo inbox theo sự kiện, đối chiếu nội dung, khóa lần thanh toán và đơn liên quan.
-6. Nó kiểm tra mã giao dịch, số tiền, loại tiền, trạng thái và khóa nghĩa vụ trước khi ghi nhận khoản thu.
-7. Kết quả, audit, sự kiện phát nội bộ và trạng thái inbox được commit theo mô hình đã chọn.
-8. Server mất kết nối trước phản hồi. Bên gửi retry cùng sự kiện với timestamp và chữ ký mới. Hệ thống xác minh lần giao mới, nhận ra nghĩa vụ đã xử lý và không ghi nhận tiền lần nữa.
-9. Nếu một sự kiện khác ID vẫn nói về cùng khoản thu, ràng buộc nghiệp vụ tiếp tục ngăn ghi nhận trùng.
-10. Nếu sự kiện có chữ ký đúng nhưng số tiền không khớp, hệ thống không tự sửa giá đơn hàng để làm cho nó khớp. Nó giữ bằng chứng và chuyển sang xử lý ngoại lệ hoặc đối soát.
+1. The endpoint receives the bounded body and preserves bytes per contract. Required headers are checked for no duplicates and valid format.
+2. Endpoint configuration determines the integration and allowed key set. `keyId` only selects a key within that set.
+3. The verifier computes HMAC over the defined prefix and body, compares bytes, and then checks the timestamp.
+4. The system parses the exact verified body, checks the schema, and maps the source account to `tenant-17`.
+5. Inside a transaction, the system fetches or creates the inbox entry by event, cross-checks content, and locks the payment and related order.
+6. It verifies the transaction ID, amount, currency, state, and obligation lock before recording the captured funds.
+7. The outcome, audit, internal outbox event, and inbox state are committed per the chosen model.
+8. The server loses connection before responding. The sender retries the same event with a new timestamp and signature. The system verifies the new delivery, recognizes the obligation is already processed, and does not credit funds again.
+9. If an event with a different ID refers to the same capture, business constraints continue to prevent duplicate posting.
+10. If an event has a valid signature but a mismatched amount, the system does not alter the order price to make it match. It preserves evidence and routes to exception handling or reconciliation.
 
-Người không có khóa không thể chỉ sửa `orderId` rồi giữ nguyên chữ ký. Nhưng một chữ ký đúng cũng không cho phép bỏ việc kiểm tra quan hệ đơn hàng, đơn vị và lần thanh toán đã lưu.
+Someone without the key cannot simply alter `orderId` while keeping the signature. Yet a valid signature also does not allow skipping checks on stored order, tenant, and payment relationships.
 
-## 16. Kiểm thử chữ ký và các tình huống lạm dụng
+## 16. Testing signatures and abuse scenarios
 
-Kiểm thử nên có bộ mẫu độc lập với hàm xác minh. Nếu bên tạo chữ ký kiểm thử và bên xác minh dùng chung một phép chuẩn hóa sai, cả hai có thể cùng sai mà ca kiểm thử vẫn qua.
+Tests should have test vectors independent of the verification function. If test signature generation and verification share the same buggy canonicalization, both can be wrong while tests still pass.
 
-Với giao thức minh họa, cần cố định body dưới dạng bytes, header, khóa thử và kết quả mong đợi. Các dữ liệu này chỉ phục vụ kiểm thử, không dùng bí mật thực tế.
+For the illustrative protocol, fix the body as raw bytes, headers, test key, and expected outcome. These fixtures are solely for testing; never use production secrets.
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Outcome to prove |
 | --- | --- |
-| Request hợp lệ với bytes gốc | Xác minh thành công; tiếp tục các kiểm tra nghiệp vụ |
-| Sửa một byte trong body | Không xác minh được |
-| Đổi khoảng trắng hoặc thứ tự trường sau khi ký raw body | Không xác minh được chữ ký cũ |
-| Body chứa Unicode hoặc xuống dòng cuối | Dùng chính xác bytes theo mẫu, không tự chuẩn hóa |
-| Thiếu header hoặc có nhiều giá trị theo cách bị cấm | Từ chối trước tác động |
-| Chữ ký sai độ dài, sai prefix hoặc sai encoding | Từ chối có kiểm soát |
-| Đổi timestamp, event ID hoặc key ID nhưng giữ chữ ký | Không vượt được xác minh theo công thức |
-| Dùng khóa của tích hợp khác | Không được chọn khóa ngoài phạm vi |
-| Timestamp đúng tại hai biên cửa sổ | Kết quả đúng theo quy tắc đầu mút đã công bố |
-| Timestamp quá cũ hoặc quá xa tương lai | Bị từ chối theo chính sách |
-| Gửi lại nguyên vẹn trong cửa sổ | Không tạo tác động thứ hai |
-| Retry cùng sự kiện với timestamp hoặc khóa mới | Chống trùng vẫn dựa trên định danh sự kiện và nghĩa vụ |
-| Hai request cùng sự kiện đến đồng thời | Một tác động, inbox và biên nhận nhất quán |
-| Cùng ID nhưng nội dung bất biến khác nhau | Xử lý xung đột thay vì âm thầm ghi đè |
-| Hai ID khác nhau cho cùng khoản thu | Không ghi nhận tiền trùng |
-| Chữ ký đúng nhưng sai tài khoản, đơn vị, tiền hoặc loại tiền | Không chuyển trạng thái trái bất biến |
-| Sự kiện đến muộn hoặc đảo thứ tự | Xử lý theo trạng thái và quan hệ giao dịch đúng |
-| Chết sau commit nhưng trước phản hồi | Retry không thực hiện lại tác động |
-| Ghi inbox, audit hoặc outbox lỗi trong transaction | Không đánh dấu hoàn tất một tác động chưa commit đúng |
-| Khóa cũ trong và ngoài giai đoạn cho phép xác minh | Kết quả tuân chính sách quay vòng |
-| Khóa bị thu hồi do nghi lộ | Không tiếp tục chấp nhận chỉ vì HMAC tính đúng |
-| Khóa thử được dùng để gửi sự kiện cho đối tượng thật | Không tạo tác động thực |
-| Consumer nội bộ xử lý muộn sau khi tiếp nhận hợp lệ | Dùng bằng chứng tiếp nhận tin cậy và kiểm tra nghiệp vụ hiện tại |
+| Valid request with original bytes | Verification succeeds; proceeds to business checks |
+| One byte modified in body | Fails verification |
+| Whitespace or field order changed after signing raw body | Old signature fails verification |
+| Body containing Unicode or trailing newline | Uses exact fixture bytes without auto-normalization |
+| Missing header or forbidden duplicate header values | Rejected before causing effects |
+| Wrong signature length, prefix, or encoding | Controlled rejection |
+| Changed timestamp, event ID, or key ID with unchanged signature | Cannot pass verification per formula |
+| Key from another integration used | Out-of-scope key cannot be selected |
+| Timestamp exactly at both window boundaries | Result matches published boundary inclusivity rules |
+| Timestamp too old or too far in the future | Rejected per policy |
+| Verbatim replay within the window | Does not create a second effect |
+| Retry of same event with new timestamp or key | Deduplication still relies on event identity and obligation |
+| Two requests for same event arriving concurrently | One effect, consistent inbox and receipt |
+| Same ID with different immutable content | Conflict handled instead of silent overwrite |
+| Two different IDs for the same capture | No duplicate funds posted |
+| Valid signature with wrong account, tenant, amount, or currency | No invariant-violating state transition |
+| Late or out-of-order event | Handled per state and transaction relationships |
+| Crash after commit but before response | Retry does not re-execute the effect |
+| Inbox, audit, or outbox write failure in transaction | Uncommitted effect is not marked completed |
+| Old key inside and outside permitted verification window | Behavior follows rotation policy |
+| Key revoked due to suspected compromise | No longer accepted merely because HMAC computes correctly |
+| Test key used to send events to production objects | Does not produce real effects |
+| Internal consumer processes late after valid intake | Uses trusted intake evidence and checks current business state |
 
-Không cần làm một kiểm thử thời gian chạy thiếu ổn định để tự chứng minh tính chống rò rỉ thời gian của mã so sánh. Chọn API mật mã phù hợp, kiểm soát độ dài và tránh viết phép so sánh trả về sớm.
+There is no need to write flaky runtime timing tests to prove constant-time comparison behavior. Choose appropriate cryptographic APIs, enforce lengths, and avoid early-return comparison loops.
 
-Với transaction và request đồng thời, điều khiển thứ tự bằng điểm đồng bộ hoặc cơ chế kiểm thử phù hợp. Với timestamp, dùng `Clock` có thể điều khiển để kiểm tra chính xác trước biên, tại biên và sau biên.
+For transactions and concurrent requests, control ordering via synchronization barriers or suitable test hooks. For timestamps, use a controllable `Clock` to test precisely before, at, and after boundaries.
 
-## 17. Những quyết định cần rõ trước khi triển khai
+## 17. Decisions needed before implementation
 
-Một thiết kế xác minh webhook đủ cụ thể cần trả lời được:
+A sufficiently concrete webhook verification design must answer:
 
-1. Giao thức ký bao phủ những bytes và trường nào, theo thuật toán và phiên bản nào?
-2. Body đi qua proxy và middleware ra sao trước khi được xác minh?
-3. Ai quản lý khóa, endpoint nào được chọn khóa nào và khi nào khóa hết quyền xác minh?
-4. Timestamp có được bảo vệ không, mang ý nghĩa gì và cửa sổ chấp nhận là bao nhiêu?
-5. Định danh sự kiện có phạm vi duy nhất nào, còn định danh nghĩa vụ nghiệp vụ là gì?
-6. Phản hồi thành công xác nhận đã tiếp nhận hay đã áp dụng, và bằng chứng nào đã bền vững lúc đó?
-7. Nguồn đã xác minh được phép tác động đơn vị, tài khoản và giao dịch nào?
-8. Những kiểm tra số tiền, loại tiền, phê duyệt và trạng thái phải đúng trước tác động?
-9. Retry, xử lý đồng thời và sự kiện sai thứ tự được bảo vệ bằng cơ chế nào?
-10. Khi có xung đột, khóa lộ hoặc kết quả nghiệp vụ chưa rõ, đường đối soát và chuyển xử lý là gì?
+1. Which bytes and fields does the signing protocol cover, under which algorithm and version?
+2. How does the body pass through proxies and middleware before verification?
+3. Who manages keys, which endpoint may select which keys, and when does a key lose verification eligibility?
+4. Is the timestamp protected, what does it mean, and what is the acceptance window?
+5. What is the uniqueness scope of the event identifier, and what is the business obligation identifier?
+6. Does a success response confirm acceptance or application, and what evidence is durable at that moment?
+7. Which tenants, accounts, and transactions is the verified source permitted to affect?
+8. What amount, currency, approval, and state checks must hold before causing an effect?
+9. What mechanisms protect retries, concurrency, and out-of-order events?
+10. When conflicts, key compromises, or ambiguous business outcomes occur, what are the reconciliation and escalation paths?
 
-Xác minh chữ ký tạo căn cứ tin cậy cho dữ liệu nhận được theo một hợp đồng cụ thể. Để bảo vệ logic nghiệp vụ, kết quả đó phải đi cùng giới hạn nguồn, kiểm tra đối tượng, máy trạng thái và chống trùng tại nơi tạo tác động.
+Signature validation establishes a trust basis for received data under a specific contract. To protect business logic, that result must be paired with source scoping, object validation, state machines, and deduplication at the point where effects are applied.

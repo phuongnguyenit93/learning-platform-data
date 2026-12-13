@@ -1,184 +1,184 @@
-# Privacy control evidence — Bằng chứng cho kiểm soát quyền riêng tư
+# Privacy control evidence
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Một hệ thống có thể công bố rằng dữ liệu khách hàng chỉ được dùng đúng mục đích, chỉ người có quyền mới được xuất dữ liệu và yêu cầu xóa sẽ được xử lý. Để đánh giá những khẳng định đó, cần bằng chứng cho thấy kiểm soát đã được thiết kế, triển khai và vận hành trong phạm vi cụ thể.
+A system may state that customer data is used only for approved purposes, only authorized individuals can export data, and deletion requests will be processed. Evaluating those claims requires evidence that controls were designed, implemented, and operated within a specific scope.
 
-**Privacy control evidence** là bằng chứng có thể kiểm tra về cách hệ thống giới hạn việc thu thập, truy cập, sử dụng, chia sẻ, lưu giữ và xử lý dữ liệu cá nhân theo chính sách áp dụng. Bằng chứng phải nối được một yêu cầu bảo vệ với quyết định và hiệu lực thực tế; việc có tài liệu chính sách hoặc nút “xóa” trên giao diện chưa đủ.
+**Privacy control evidence** is verifiable evidence of how a system restricts the collection, access, use, sharing, retention, and disposal of personal data in accordance with applicable policy. Evidence must link a protective requirement to actual decisions and effects; having a policy document or a “delete” button in the UI is not enough.
 
-Bài học thuộc chương Compliance của module SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY. Trọng tâm là quyền riêng tư trong logic nghiệp vụ: quyền theo đối tượng và trường dữ liệu, mục đích sử dụng, state machine, transaction, idempotency và các đường xử lý có thể bị lạm dụng như export, replay, sửa tham chiếu hoặc bỏ qua phê duyệt.
+This lesson belongs to the Compliance chapter of module SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY. The focus is privacy in business logic: object- and field-level authorization, purpose limitation, state machines, transactions, idempotency, and paths susceptible to abuse such as exports, replays, reference tampering, or approval bypass.
 
-Bài học sử dụng chính sách nội bộ giả định để minh họa cách tạo bằng chứng kỹ thuật. Yêu cầu áp dụng cho từng tổ chức phải được xác định riêng; một kết quả test hoặc bộ bằng chứng kỹ thuật không tự xác nhận mọi nghĩa vụ tuân thủ.
+This lesson uses hypothetical internal policies to illustrate how technical evidence is built. Requirements applicable to any given organization must be determined separately; a test result or technical evidence set does not by itself certify compliance with all obligations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chuyển yêu cầu quyền riêng tư thành bất biến và tuyên bố có thể kiểm chứng.
-- Phân biệt bằng chứng thiết kế, cấu hình triển khai, thực thi và đánh giá hiệu quả.
-- Thu thập bằng chứng cho luồng đồng bộ và bất đồng bộ mà không tạo thêm rò rỉ.
-- Kiểm thử export, thay đổi quyền, yêu cầu lặp và vòng đời dữ liệu.
-- Đóng gói kết quả có nguồn gốc, phạm vi, thời gian và giới hạn kết luận rõ ràng.
+- Translate privacy requirements into invariants and verifiable claims.
+- Distinguish design, deployment configuration, execution, and effectiveness evidence.
+- Collect evidence for synchronous and asynchronous flows without creating additional leakage.
+- Test exports, permission changes, repeated requests, and data lifecycles.
+- Package results with clear provenance, scope, timeframes, and conclusion limits.
 
-## 2. Từ yêu cầu quyền riêng tư đến bất biến nghiệp vụ
+## 2. From privacy requirements to business invariants
 
-“Dữ liệu được bảo vệ” quá rộng để làm một kết luận kiểm tra. Cần phân rã thành các điều kiện xác định theo chủ thể, hành động, tài nguyên, trường dữ liệu, mục đích và thời điểm.
+“Data is protected” is too broad to serve as a verification conclusion. It must be broken down into deterministic conditions by subject, action, resource, data field, purpose, and point in time.
 
-| Mã ví dụ | Bất biến | Dấu hiệu cần bằng chứng |
+| Example ID | Invariant | Signals requiring evidence |
 | --- | --- | --- |
-| PRIV-01 | Chỉ chủ thể có quyền mới tác động tới đúng đối tượng và phạm vi tổ chức | Quyết định quyền khớp tài nguyên thực sự được đọc, sửa hoặc xuất |
-| PRIV-02 | Tập trường được trả về nằm trong phạm vi được phép cho thao tác và mục đích | Artifact và response thực tế không chứa trường ngoài chính sách |
-| PRIV-03 | Job và đường tải dữ liệu tuân thủ chính sách quyền ở các thời điểm được quy định | Thay đổi quyền, ticket hoặc phạm vi không bị đường nền bỏ qua |
-| PRIV-04 | Thay đổi lựa chọn sử dụng dữ liệu được cấp quyền và áp dụng đúng trạng thái | Không giả mạo chủ thể, đảo trạng thái bằng replay hoặc bỏ qua bước xác nhận |
-| PRIV-05 | Dữ liệu hết hạn hoặc thuộc yêu cầu xử lý được đi qua đúng vòng đời | Không coi xóa ở bảng chính là hoàn tất mọi bản sao và mọi đích |
-| PRIV-06 | Bằng chứng đủ truy nguyên nhưng không chứa dữ liệu vượt nhu cầu điều tra | Có quyết định, hiệu lực và tham chiếu cần thiết mà không ghi bí mật hoặc payload đầy đủ |
+| PRIV-01 | Only authorized subjects act on the right object and organizational scope | Authorization decisions match the resources actually read, modified, or exported |
+| PRIV-02 | Returned field sets stay within the scope permitted for the operation and purpose | Actual artifacts and responses contain no out-of-policy fields |
+| PRIV-03 | Background jobs and download paths enforce authorization policies at specified points | Permission, ticket, or scope changes are not bypassed by background paths |
+| PRIV-04 | Changes to data-usage preferences are authorized and applied in valid state order | No subject spoofing, state reversal via replay, or confirmation bypass |
+| PRIV-05 | Expired or request-scoped data traverses the proper lifecycle | Deleting from the primary table is not treated as completing every copy and destination |
+| PRIV-06 | Evidence is traceable without containing data beyond investigative need | Contains required decisions, effects, and references without logging secrets or full payloads |
 
-Các mã chỉ là quy ước trong bài. Không áp chúng như yêu cầu pháp lý phổ quát.
+These codes are lesson conventions only. Do not apply them as universal legal requirements.
 
-Một số thuộc tính cần phân biệt:
+Several properties must be distinguished:
 
-- **Mục đích được khai báo:** chuỗi do người gọi gửi, chẳng hạn “hỗ trợ khách hàng”.
-- **Căn cứ được hệ thống chấp nhận:** ticket, quan hệ với đối tượng, quyền được cấp hoặc phê duyệt theo chính sách.
-- **Quyền thực sự được thực thi:** dữ liệu mà truy vấn, worker và đường tải đã cho phép sử dụng.
-- **Hiệu lực quan sát được:** trường và đối tượng thực sự có trong kết quả hoặc đã bị thay đổi.
+- **Declared purpose:** a string sent by the caller, such as “customer support”.
+- **System-accepted basis:** a ticket, relationship to the object, granted permission, or policy-compliant approval.
+- **Actually enforced permissions:** the data that queries, workers, and download paths allowed to be used.
+- **Observable effect:** the fields and objects actually present in outputs or modified.
 
-Nếu client chỉ cần tự gán purpose là “support” để đọc dữ liệu rộng hơn, hệ thống chưa chứng minh được ràng buộc mục đích. Tương tự, mã hóa đường truyền không chứng minh người nhận có quyền nhận dữ liệu đó.
+If a client merely tags purpose as “support” to read broader data, the system has not demonstrated purpose binding. Similarly, transport encryption does not prove the recipient is authorized to receive that data.
 
-## 3. Phân biệt các lớp bằng chứng
+## 3. Distinguishing evidence layers
 
-Một kiểm soát thường cần nhiều lớp bằng chứng bổ trợ nhau:
+A control usually requires multiple mutually reinforcing layers of evidence:
 
-| Lớp | Ví dụ | Điều có thể kết luận | Giới hạn |
+| Layer | Examples | What can be concluded | Limitations |
 | --- | --- | --- | --- |
-| Thiết kế | Quy tắc export, mô hình quyền và sơ đồ luồng dữ liệu | Kiểm soát được dự định hoạt động thế nào | Chưa chứng minh code hoặc cấu hình thực tế làm đúng |
-| Triển khai | Revision code, cấu hình quyền, bộ trường được phép | Một phiên bản có cơ chế liên quan | Chưa chứng minh phiên bản đó đang chạy ở đích cần đánh giá |
-| Triển khai vào môi trường | Build, cấu hình hiệu lực, thời điểm rollout | Kiểm soát nào được đưa vào môi trường nào | Chưa chứng minh mọi thao tác đều đi qua kiểm soát |
-| Vận hành | Quyết định quyền, trạng thái job, dấu vết tải và xử lý dữ liệu | Một hoạt động được ghi nhận trong thời gian cụ thể | Chưa bảo đảm log đầy đủ hoặc phản ánh đúng hiệu lực |
-| Hiệu quả | Test đối kháng, kiểm tra artifact, đối soát và rà soát mẫu | Kiểm soát giữ được điều kiện trong kịch bản đã đánh giá | Không tự mở rộng sang mọi kênh, mọi thời điểm |
+| Design | Export rules, authorization model, and data-flow diagrams | How the control is intended to operate | Does not prove actual code or configuration behaves properly |
+| Implementation | Code revisions, permission configs, allowed field sets | A version contains the relevant mechanism | Does not prove that version is running at the target to be assessed |
+| Environment deployment | Build, effective configuration, rollout timestamp | Which control was deployed to which environment | Does not prove all operations pass through the control |
+| Operational | Authorization decisions, job states, download and data-processing trails | An activity was recorded during a specific period | Does not guarantee complete logs or accurate actual effects |
+| Effectiveness | Adversarial tests, artifact inspections, reconciliation, and sample reviews | The control held conditions across evaluated scenarios | Does not automatically generalize to all channels and times |
 
-Ảnh chụp màn hình có thể hỗ trợ nhận diện cấu hình nhưng không thay bằng chứng từ API, worker, storage hoặc artifact thực tế. Một test bị mock toàn bộ tầng phân quyền cũng không chứng minh cấu hình production đang thực thi đúng.
+Screenshots can help identify settings, but cannot replace evidence from APIs, workers, storage, or real artifacts. A test that mocks out the entire authorization layer also does not prove production configurations enforce properly.
 
-Kết luận nên có dạng: “Build B, cấu hình C, trong môi trường E và khoảng thời gian T, các kịch bản S cho thấy tập trường và phạm vi export tuân thủ policy P.” Tránh nâng kết luận thành “toàn hệ thống luôn bảo vệ quyền riêng tư” khi phạm vi quan sát không đủ.
+Conclusions should take the form: “In build B, configuration C, environment E, and period T, scenarios S show export field sets and scope complied with policy P.” Avoid inflating conclusions to “the whole system always protects privacy” when observation scope is insufficient.
 
-## 4. Lập bản đồ dữ liệu và các đường tạo hiệu lực
+## 4. Mapping data and effect-producing paths
 
-Muốn chứng minh một kiểm soát có hiệu lực, trước hết cần biết các đường có thể đọc, sao chép hoặc thay đổi cùng loại dữ liệu.
+To prove a control is effective, first know every path that can read, copy, or modify the same data.
 
-Với dữ liệu khách hàng, phạm vi có thể gồm:
+For customer data, scope may include:
 
-- API chi tiết và danh sách, tìm kiếm, lọc và báo cáo.
-- Worker export, file tạm, object storage và đường download.
-- Cache, chỉ mục tìm kiếm, hệ thống phân tích và bản sao phục vụ đọc.
-- Message broker, retry queue, dead-letter queue và công cụ phát lại.
-- Log ứng dụng, trace, cảnh báo, công cụ hỗ trợ và bản sao điều tra.
-- Công cụ quản trị, tài khoản dịch vụ, tích hợp nhận dữ liệu.
-- Snapshot, backup và đường phục hồi dữ liệu.
+- Detail and list APIs, search, filtering, and reporting.
+- Export workers, temporary files, object storage, and download paths.
+- Caches, search indexes, analytics systems, and read replicas.
+- Message brokers, retry queues, dead-letter queues, and replay tools.
+- Application logs, traces, alerts, support tools, and investigation copies.
+- Admin tools, service accounts, and data-ingestion integrations.
+- Snapshots, backups, and data-restore paths.
 
-Không phải mọi đích có cùng vai trò hoặc cùng thời hạn xử lý. Bản đồ cần nói rõ dữ liệu nào tới đâu, ai có quyền, vì mục đích gì và kiểm soát nào chịu trách nhiệm ở từng ranh giới.
+Not every destination plays the same role or shares the same processing deadline. Maps must state which data goes where, who has access, for what purpose, and which control owns each boundary.
 
-Một ma trận kiểm soát tối thiểu:
+A minimal control matrix:
 
-| Luồng | Đối tượng và trường | Điểm quyết định | Hiệu lực cần kiểm tra | Nguồn bằng chứng |
+| Flow | Objects and fields | Decision points | Effect to verify | Evidence source |
 | --- | --- | --- | --- | --- |
-| Xem hồ sơ | Hồ sơ trong phạm vi được cấp | Quyền theo đối tượng và trường | Response thực tế | Quyết định quyền và bộ kiểm thử response |
-| Export | Tập hồ sơ và các cột được phép | Request, worker, publish và download theo policy | Nội dung file và người tải | Trạng thái job, artifact và log truy cập đã giảm dữ liệu |
-| Thay lựa chọn sử dụng | Lựa chọn của đúng chủ thể | Xác thực, đại diện hợp lệ và state machine | Phiên bản lựa chọn đã commit | Lịch sử thay đổi và xác nhận downstream |
-| Xử lý dữ liệu theo vòng đời | Các bản sao thuộc phạm vi đã xác định | Lịch lưu giữ và trạng thái yêu cầu | Hoàn tất hoặc còn tồn đọng ở từng đích | Kết quả tác vụ và đối soát |
+| View record | Records within granted scope | Object- and field-level authorization | Actual response | Authz decisions and response test suite |
+| Export | Permitted record set and columns | Request, worker, publish, and download per policy | File contents and downloader | Job state, artifacts, and data-minimized access logs |
+| Update usage preference | Preferences of the right subject | Authentication, valid representation, and state machine | Committed preference version | Change history and downstream confirmations |
+| Lifecycle data processing | Copies within defined scope | Retention schedule and request status | Completion or backlog at each destination | Task outcomes and reconciliation |
 
-Nếu chỉ kiểm tra endpoint chính nhưng worker dùng truy vấn rộng hơn, bằng chứng chưa bao phủ luồng nghiệp vụ. Việc thống kê đầy đủ các đường liên quan là một phần của kết luận về độ bao phủ.
+If only the main endpoint is tested while a worker runs a broader query, evidence does not cover the business flow. Completely enumerating related paths is part of the coverage conclusion.
 
-## 5. Chất lượng của bằng chứng
+## 5. Evidence quality
 
-### 5.1. Nguồn gốc và tính toàn vẹn
+### 5.1. Provenance and integrity
 
-Mỗi bằng chứng cần truy được hệ thống tạo, môi trường, phiên bản, thời điểm thu thập và thao tác liên quan. Người thu thập cũng cần có quyền phù hợp; không thu thêm dữ liệu chỉ vì công cụ có thể đọc được.
+Each piece of evidence must be traceable to its generating system, environment, version, collection timestamp, and related operation. Collectors also need appropriate permissions; do not collect extra data merely because a tool can read it.
 
-Có thể dùng digest, chữ ký, lịch sử thay đổi hoặc kho có giới hạn quyền sửa để hỗ trợ phát hiện thay đổi. Digest khớp chỉ cho thấy nội dung khớp với digest đang tin cậy; nó không chứng minh dữ liệu ban đầu đúng, bộ thu thập đầy đủ hay kiểm soát nghiệp vụ có hiệu quả.
+Digests, signatures, change histories, or write-restricted stores can help detect tampering. A matching digest only shows content matches a trusted digest; it does not prove initial data was accurate, collection was complete, or business controls were effective.
 
-Một chuỗi hash cũng không tự chứng minh không thiếu phần đầu, phần cuối hoặc cả một kênh dữ liệu. Cần điểm neo, phạm vi dự kiến và kiểm tra tính đầy đủ phù hợp thiết kế.
+A hash chain also does not by itself prove the beginning, end, or an entire data channel is not missing. Trust anchors, expected scope, and completeness checks matching the design are required.
 
-### 5.2. Thời gian, phiên bản và tính nhất quán
+### 5.2. Time, versions, and consistency
 
-Bằng chứng phải nói nó đại diện cho thời điểm nào. Quyền hiện tại không đủ để đánh giá thao tác cũ; ngược lại, quyền tại lúc tạo export chưa chắc đủ cho phép tải file sau khi bị thu hồi.
+Evidence must state what point in time it represents. Current permissions are insufficient to evaluate past actions; conversely, permissions at export-creation time may not suffice to allow file downloads after revocation.
 
-Khi đọc nhiều bảng, cần cách quan sát nhất quán theo câu hỏi. Ghép quyền ở T1 với trạng thái job ở T2 có thể tạo tổ hợp chưa từng tồn tại. Với nhiều hệ thống không có transaction chung, ghi mốc chốt, độ trễ và phần trạng thái chưa rõ thay vì gọi mọi lần đọc là snapshot nhất quán.
+When reading multiple tables, use an observation method consistent with the question. Joining permissions at T1 with job state at T2 can create a combination that never existed. Across systems without a shared transaction, record cutoffs, lag, and indeterminate states instead of calling every read a consistent snapshot.
 
-### 5.3. Đầy đủ trong phạm vi đã tuyên bố
+### 5.3. Completeness within declared scope
 
-Một log không ghi nhận truy cập bị từ chối không thể dùng để đếm toàn bộ nỗ lực vượt quyền. Một test không chạm đường download không chứng minh file không bị tải trái phép.
+Logs that do not record denied accesses cannot be used to count total unauthorized access attempts. Tests that never touch the download path do not prove files cannot be downloaded without authorization.
 
-Bộ bằng chứng cần nêu rõ:
+An evidence set must clearly state:
 
-1. Những kênh và loại thao tác đã kiểm tra.
-2. Khoảng thời gian và môi trường đại diện.
-3. Phần dữ liệu toàn bộ hay mẫu được chọn.
-4. Các nguồn bị thiếu hoặc thu thập lỗi.
-5. Ngoại lệ được phê duyệt và công việc còn tồn đọng.
+1. Which channels and operation types were inspected.
+2. Which time period and environment it represents.
+3. Whether the full population or a selected sample was inspected.
+4. Missing or failed-collection sources.
+5. Approved exceptions and remaining backlog.
 
-Không tìm thấy bản ghi có thể là không có thao tác, cũng có thể là lỗi thu thập. Kết luận phải phân biệt được hai khả năng này.
+Finding zero records could mean zero operations occurred, or it could mean a collection failure. Conclusions must distinguish these two possibilities.
 
-## 6. Bằng chứng cho quyết định quyền và mục đích
+## 6. Evidence for authorization and purpose decisions
 
-Một quyết định quyền có ích cần ràng buộc tối thiểu chủ thể đã xác thực, hành động, tài nguyên, phạm vi trường, ngữ cảnh và phiên bản chính sách. Nếu hành động được đại diện hoặc ủy quyền, cần tham chiếu căn cứ tương ứng.
+A useful authorization decision binds at least the authenticated subject, action, resource, field scope, context, and policy version. If the action is represented or delegated, it needs a reference to the corresponding basis.
 
-Các trường như tenantId, role, ownerId hoặc purpose trong request không tự có thẩm quyền. Bằng chứng cần chỉ ra hệ thống đã xác minh chúng bằng nguồn nào.
+Fields such as `tenantId`, `role`, `ownerId`, or `purpose` in a request are not self-authoritative. Evidence must indicate which source the system used to verify them.
 
-Không chỉ kiểm tra “đã gọi authorization service”. Cần xác nhận:
+Do not merely check “authorization service was called”. Verify:
 
-- Object ID đã kiểm tra là object ID thực sự bị truy cập.
-- Phạm vi tenant tới truy vấn và worker không bị thay bằng tham số do người gọi sửa.
-- Trường bị hạn chế không quay lại qua serializer, báo cáo hoặc cột phụ.
-- Quyết định không được tái sử dụng quá thời hạn hoặc ngoài ngữ cảnh được cấp.
-- Cùng quy tắc được áp dụng trên đường API, nền, quản trị và download liên quan.
-- Thông báo từ chối không làm lộ nội dung ngoài quyền.
+- The checked Object ID is the Object ID actually accessed.
+- Tenant scope reaching queries and workers cannot be replaced by caller-modified parameters.
+- Restricted fields do not return via serializers, reports, or auxiliary columns.
+- Decisions are not reused past expiration or outside granted context.
+- The same rules apply across relevant API, background, admin, and download paths.
+- Denial messages do not leak out-of-scope content.
 
-Decision ID giúp nối bằng chứng, nhưng không phải bằng chứng độc lập rằng quyết định cho phép là đúng. Cần đối chiếu với policy, dữ liệu cấp quyền và hiệu lực thực tế.
+A Decision ID helps link evidence, but is not independent proof that an allow decision was correct. Cross-check against policy, permission-grant data, and actual effect.
 
-Quyền riêng tư cũng không chỉ là từ chối người ngoài. Một người có quyền xem một hồ sơ vì xử lý ticket chưa mặc nhiên có quyền xuất toàn bộ hồ sơ của tổ chức hoặc sao chép chúng sang một mục đích khác.
+Privacy is also not merely denying outsiders. Someone authorized to view one record while handling a ticket does not implicitly hold permission to export the entire organization's records or copy them for another purpose.
 
-## 7. Ví dụ xuyên suốt: export dữ liệu hỗ trợ khách hàng
+## 7. Running example: customer support data export
 
-### 7.1. Chính sách của ví dụ
+### 7.1. Example policy
 
-Giả sử một ứng dụng nhiều tenant cho phép nhân viên hỗ trợ xuất bản tóm tắt hồ sơ theo ticket. Chính sách P3 của ví dụ quy định:
+Suppose a multi-tenant application allows support agents to export record summaries tied to a ticket. The example's policy P3 states:
 
-- Người tạo phải có quyền export trong tenant của ticket đang hoạt động.
-- Chỉ hai trường customer_ref và status được xuất; yêu cầu thêm email bị từ chối trước khi tạo job.
-- Worker xác minh lại phạm vi và điều kiện ticket trước khi đọc, đồng thời kiểm tra điều kiện được phép trước khi công bố artifact.
-- Người tải phải còn quyền tương ứng và ticket vẫn hoạt động tại lúc tải.
-- Artifact có thời hạn lưu và không được công khai qua đường storage khác.
-- Replay cùng thao tác không tạo thêm artifact hoặc quyền tải ngoài hợp đồng.
+- The requester must hold export permission in the tenant of an active ticket.
+- Only two fields, `customer_ref` and `status`, may be exported; requests adding `email` are rejected before job creation.
+- The worker re-verifies scope and ticket conditions before reading, and verifies authorization conditions before publishing the artifact.
+- The downloader must still hold matching permissions and the ticket must still be active at download time.
+- Artifacts have a retention TTL and must not be exposed publicly through other storage paths.
+- Replaying the same operation does not create additional artifacts or download rights outside the contract.
 
-Đây là chính sách giả định để có đáp án kiểm thử cụ thể. Hệ thống khác có thể dùng quyền đã cấp cho một khoảng thời gian xác định; khi đó bằng chứng phải phản ánh đúng hợp đồng đó thay vì áp chính sách P3 ngầm.
+This is a hypothetical policy to provide concrete test answers. Another system might grant permissions valid for a fixed window; in that case, evidence must reflect that exact contract rather than implicitly assuming policy P3.
 
-### 7.2. Bằng chứng tại từng ranh giới
+### 7.2. Evidence at each boundary
 
-| Ranh giới | Điều cần chứng minh | Bằng chứng có ích |
+| Boundary | What must be proven | Useful evidence |
 | --- | --- | --- |
-| Nhận yêu cầu | Chủ thể, ticket, tenant và tập trường hợp lệ | Quyết định quyền và trạng thái yêu cầu đã commit |
-| Xếp lịch | Job gắn với đúng nội dung đã được cấp quyền | Operation ID, revision yêu cầu, phạm vi và dấu vân tay nội dung |
-| Thực thi | Worker không mở rộng phạm vi hoặc bỏ qua thay đổi quyền theo P3 | Quyết định tại lúc chạy, phạm vi truy vấn và trạng thái ticket |
-| Công bố file | Artifact tương ứng đúng job và điều kiện công bố | Manifest, tập cột, phạm vi hàng, thời hạn và tham chiếu policy |
-| Tải file | Người nhận được phép ở thời điểm tải | Quyết định download, artifact ID, kết quả giao file |
-| Hết hạn | File và quyền sử dụng không tồn tại quá hợp đồng | Trạng thái thu hồi, kết quả dọn dữ liệu và đối soát |
+| Request intake | Valid subject, ticket, tenant, and field set | Authorization decision and committed request state |
+| Scheduling | Job bound to exact authorized content | Operation ID, request revision, scope, and content fingerprint |
+| Execution | Worker does not widen scope or ignore P3 permission changes | Runtime decision, query scope, and ticket state |
+| File publication | Artifact corresponds to exact job and publication conditions | Manifest, column set, row scope, TTL, and policy reference |
+| File download | Recipient is authorized at download time | Download decision, artifact ID, delivery outcome |
+| Expiration | File and usage rights do not outlive the contract | Revocation state, data-cleanup result, and reconciliation |
 
-Log “job thành công” không chứng minh file chỉ chứa dữ liệu đúng tenant. Cần kiểm tra kết quả thực tế và quan hệ giữa artifact với yêu cầu được cho phép.
+A “job succeeded” log does not prove the file contains only the right tenant's data. Inspect actual outputs and the link between the artifact and the authorized request.
 
-Nếu hệ thống dùng URL ký sẵn có tính chất bearer và người giữ URL có thể tải trực tiếp, việc kiểm tra quyền khi cấp URL không tự chứng minh quyền được kiểm tra lại ở mỗi lần tải. Muốn khẳng định thu hồi có hiệu lực tức thời phải có cơ chế thực sự đáp ứng điều đó, chẳng hạn đường tải được kiểm soát hoặc thu hồi khả năng truy cập tương ứng. Nếu chỉ bảo đảm hết hiệu lực sau TTL, bằng chứng và kết luận phải nói rõ cửa sổ đó.
+If a system uses bearer-like pre-signed URLs where anyone holding the URL can download directly, checking permissions when issuing the URL does not prove permissions are re-checked on every download. Claiming immediate revocation effectiveness requires a mechanism that actually enforces it, such as controlled download paths or revoking corresponding access capabilities. If expiration is only guaranteed after a TTL, evidence and conclusions must explicitly state that window.
 
-### 7.3. Những đường lạm dụng cần bao phủ
+### 7.3. Abuse paths to cover
 
-- Thay tenant hoặc ticket ID giữa lúc tạo yêu cầu và lúc worker nhận job.
-- Thêm trường không được phép, kể cả qua cấu hình cột phụ hoặc định dạng export khác.
-- Tạo job khi có quyền rồi tải sau khi quyền đã bị thu hồi.
-- Đọc artifact của người khác bằng cách sửa job ID hoặc artifact ID.
-- Gửi lại idempotency key với nội dung hoặc tenant khác.
-- Tải qua đường storage trực tiếp để né kiểm soát trên API.
-- Phát lại job cũ sau khi ticket đã đóng hoặc artifact đã hết hạn.
+- Swapping tenant or ticket ID between request creation and worker pickup.
+- Adding disallowed fields, including via auxiliary column configs or alternate export formats.
+- Creating a job while authorized, then downloading after permissions are revoked.
+- Reading someone else's artifact by modifying job ID or artifact ID.
+- Resubmitting an idempotency key with different content or a different tenant.
+- Downloading via direct storage paths to bypass API controls.
+- Replaying an old job after the ticket closed or the artifact expired.
 
-Mỗi biến thể cần kết quả mong đợi và bằng chứng ở đúng ranh giới. Từ chối trên giao diện không chứng minh endpoint nền hoặc storage đã từ chối.
+Each variant needs expected outcomes and evidence at the exact boundary. UI rejection does not prove background endpoints or storage rejected it.
 
-## 8. Mẫu bản ghi bằng chứng được giảm dữ liệu
+## 8. Sample data-minimized evidence record
 
-Một bản ghi minh họa cho ca export hợp lệ với dữ liệu tổng hợp:
+An illustrative record for a valid export using synthetic data:
 
 ```json
 {
@@ -208,29 +208,29 @@ Một bản ghi minh họa cho ca export hợp lệ với dữ liệu tổng h�
 }
 ```
 
-Bản ghi chỉ chứa tham chiếu, không nhúng toàn bộ file hoặc dữ liệu khách hàng. Artifact inspection là một bằng chứng riêng có phạm vi và kết quả; việc đặt một chuỗi vào evidenceRefs chưa chứng minh lần kiểm tra đó đã xảy ra.
+The record contains only references, not the full file or customer data. Artifact inspection is a separate piece of evidence with its own scope and result; putting a string inside `evidenceRefs` does not prove that inspection occurred.
 
-Các ID trong ví dụ là dữ liệu tổng hợp. Trong hệ thống thật, ID thay thế hoặc giá trị băm vẫn có thể liên kết tới một người qua nguồn khác. Không gọi chúng là dữ liệu vô danh chỉ vì không có tên hoặc email.
+The IDs in the example are synthetic data. In real systems, surrogate IDs or hashed values can still link back to a person through other sources. Never label them anonymous data simply because names or emails are absent.
 
-Nếu nhiều nguồn dùng chung định dạng bản ghi, danh tính nguồn phải được xác minh ngoài trường tự khai trong payload. Tên môi trường cũng cần gắn với nguồn triển khai đáng tin, tránh dùng kết quả test làm bằng chứng production do gắn nhãn sai.
+If multiple sources share the same record format, source identity must be verified outside self-declared payload fields. Environment names must also bind to a trusted deployment source to avoid mislabeling test results as production evidence.
 
-Một bản ghi evidence cần có schema version và quy tắc diễn giải ổn định. Khi thay đổi ý nghĩa outcome hoặc tập trường, giữ khả năng đọc lại dữ liệu cũ thay vì diễn giải mọi phiên bản theo cấu trúc mới.
+Evidence records need stable schema versions and interpretation rules. When changing outcome meanings or field sets, preserve readability of older data instead of interpreting every version under the new structure.
 
-## 9. Kiểm thử và thu bằng chứng từ artifact thực tế
+## 9. Testing and collecting evidence from actual artifacts
 
-### 9.1. Fixture có thể kiểm chứng độc lập
+### 9.1. Independently verifiable fixtures
 
-Chuẩn bị hai tenant A và B trong môi trường được kiểm soát:
+Prepare two tenants A and B in a controlled environment:
 
-- A có hai hồ sơ tổng hợp A1, A2; B có B1.
-- Mỗi hồ sơ có một giá trị email đánh dấu riêng để nhận ra rò rỉ trường.
-- Người hỗ trợ U-A chỉ có quyền với ticket T-A của tenant A.
-- Tập trường hợp lệ theo P3 là customer_ref và status.
-- Có nguồn thời gian điều khiển được để kiểm tra hết hạn khi phù hợp thiết kế.
+- A has two synthetic records A1, A2; B has B1.
+- Each record has a distinct canary email value to spot field leaks.
+- Support agent U-A has permissions only on ticket T-A in tenant A.
+- Permitted fields under P3 are `customer_ref` and `status`.
+- A controllable clock is available to test expiration when design-appropriate.
 
-Kỳ vọng được xác định trực tiếp từ fixture, không lấy chính hàm lọc production làm đáp án. Nếu test gọi lại hàm đang sai để tính tập hàng mong đợi, cả code và test có thể cùng bỏ lọt dữ liệu.
+Expectations are derived directly from the fixture, not by calling the production filter function as the oracle. If a test calls the buggy function to compute expected rows, both code and test can overlook the same leaked data.
 
-### 9.2. Ca hợp lệ và ca bị từ chối
+### 9.2. Valid and rejected cases
 
 ```text
 fixture = commitSyntheticFixture(A1, A2, B1, U_A, T_A, policy = P3)
@@ -255,52 +255,52 @@ assert denied matches the documented rejection contract
 assert no export job was accepted for denied.operationRef
 ```
 
-Đây là giả mã, không phải API của một framework. Test phải đọc file thực tế theo định dạng export, không chỉ nhìn danh sách trường trong metadata. Kiểm tra marker giúp phát hiện nội dung bị chèn ngoài các cột dự kiến, nhưng không thay thế việc parse và so sánh cấu trúc.
+This is pseudocode, not an API of any specific framework. Tests must parse the actual file in its export format, not merely inspect metadata field lists. Canary checks help catch content injected outside expected columns, but do not replace structural parsing and comparison.
 
-Với ca bị từ chối, kiểm tra dấu vết chấp nhận job và artifact trong phạm vi operation của test. Chỉ một mã lỗi trả về không chứng minh worker chưa nhận công việc.
+For denied cases, check job-acceptance trails and artifacts within the test's operation scope. A returned error code alone does not prove no worker picked up work.
 
-### 9.3. Thay đổi quyền giữa các bước
+### 9.3. Permission changes between steps
 
-Theo P3, tạo job lúc U-A có quyền, giữ worker ở điểm điều khiển trước đọc dữ liệu, thu hồi quyền rồi cho worker tiếp tục. Kỳ vọng là không tạo artifact khả dụng trái chính sách; trạng thái cuối và lý do phải phản ánh việc điều kiện không còn hợp lệ.
+Under P3, create a job while U-A holds permissions, pause the worker at a control point before reading data, revoke permissions, and let the worker resume. The expectation is that no usable out-of-policy artifact is created; terminal state and reason must reflect that conditions ceased to hold.
 
-Làm thêm ca đã có artifact nhưng quyền bị thu hồi trước khi tải. Kiểm tra đường download chính và mọi đường trực tiếp đã được phát hành trong phạm vi hỗ trợ. Không kết luận đã thu hồi chỉ vì nút tải biến mất.
+Add a case where the artifact already exists but permissions are revoked before download. Test both the main download path and any direct paths issued within supported scope. Do not conclude revocation worked just because the download button disappeared.
 
-Không có file được công bố chưa tự chứng minh worker chưa đọc dữ liệu ngoài quyền. Nếu cần kết luận về việc truy cập dữ liệu, thu thêm bằng chứng từ lớp truy cập hoặc nguồn kiểm toán phù hợp và xác nhận bộ thu thập đó hoạt động bằng ca đối chứng.
+Absence of a published file does not by itself prove the worker did not read unauthorized data. If conclusions about data access are required, collect additional evidence from the data-access layer or an appropriate audit source and confirm that collector works using a positive control case.
 
-### 9.4. Ma trận kịch bản
+### 9.4. Scenario matrix
 
-| Mã | Kịch bản | Kết quả cần chứng minh |
+| Code | Scenario | Outcome to prove |
 | --- | --- | --- |
-| PE-01 | Export hợp lệ | Đúng tập hàng, cột, người nhận và thời hạn |
-| PE-02 | Sửa tenant hoặc ticket | Không tác động hoặc đọc ngoài phạm vi được cấp |
-| PE-03 | Thêm trường bị hạn chế | Từ chối theo P3 trước chấp nhận job |
-| PE-04 | Thu hồi quyền trước khi worker chạy | Worker không tạo hiệu lực trái chính sách P3 |
-| PE-05 | Thu hồi quyền sau tạo file, trước tải | Đường tải thực thi đúng hợp đồng thu hồi |
-| PE-06 | Replay cùng operation và nội dung | Không tạo thêm artifact hoặc quyền ngoài hợp đồng |
-| PE-07 | Cùng khóa nhưng khác nội dung hoặc phạm vi | Không trả kết quả cũ ngoài quyền, phát hiện xung đột |
-| PE-08 | Sửa job ID hoặc artifact ID | Quyền theo đối tượng vẫn được kiểm tra |
-| PE-09 | Artifact hết hạn | Không tiếp tục cấp hoặc dùng quyền tải trái hợp đồng |
-| PE-10 | Retry sau lỗi hoặc restart | Phục hồi đúng phạm vi, không bỏ qua kiểm soát |
-| PE-11 | Lỗi ghi evidence hoặc nguồn quyền | Có kết quả theo chính sách lỗi và dấu vết tồn đọng |
-| PE-12 | Yêu cầu xử lý dữ liệu gặp bản sao hoặc backup | Bằng chứng chỉ rõ đích đã xử lý, giới hạn và công việc còn lại |
+| PE-01 | Valid export | Exact row set, columns, recipient, and TTL |
+| PE-02 | Modify tenant or ticket | No effects or reads outside granted scope |
+| PE-03 | Add restricted field | Rejected per P3 before accepting job |
+| PE-04 | Revoke permission before worker runs | Worker produces no effects violating P3 |
+| PE-05 | Revoke permission after file creation, before download | Download path enforces revocation contract |
+| PE-06 | Replay same operation and payload | No extra artifacts or out-of-contract permissions |
+| PE-07 | Same key with different payload or scope | Does not return stale out-of-scope results; detects conflict |
+| PE-08 | Modify job ID or artifact ID | Object-level authorization remains enforced |
+| PE-09 | Artifact expired | Does not continue granting or using out-of-contract download rights |
+| PE-10 | Retry after failure or restart | Recovers within proper scope without bypassing controls |
+| PE-11 | Evidence-write or authz-source failure | Outcome follows failure policy with backlog trail |
+| PE-12 | Data-processing request encounters copies or backups | Evidence states processed targets, limits, and remaining work |
 
-Các điểm chờ phải có thời hạn, đường giải phóng và cách cô lập công việc còn chạy. Hàng đợi trống chưa chứng minh job, download hoặc tác vụ dọn dữ liệu đã kết thúc.
+Wait points must have timeouts, release paths, and isolation for in-flight work. An empty queue does not prove jobs, downloads, or cleanup tasks have finished.
 
-## 10. Bằng chứng cho thay đổi lựa chọn và xử lý dữ liệu
+## 10. Evidence for preference changes and data disposal
 
-### 10.1. Thay đổi lựa chọn sử dụng dữ liệu
+### 10.1. Changing data-usage preferences
 
-Nếu hệ thống cho phép thay đổi lựa chọn nhận thông tin hoặc giới hạn sử dụng dữ liệu, cần biết ai được phép thay đổi cho chủ thể nào và hiệu lực bắt đầu khi nào.
+If a system lets users change communication preferences or restrict data usage, you must know who is authorized to change them for which subject and when changes take effect.
 
-Bằng chứng có thể gồm phiên bản trước và sau, chủ thể đã xác thực, căn cứ đại diện nếu có, nguồn thay đổi, thời điểm commit và trạng thái áp dụng ở các đích liên quan.
+Evidence may include before and after versions, authenticated subject, delegation basis if any, change source, commit timestamp, and propagation status across relevant destinations.
 
-Không dùng một cờ chung để đại diện cho mọi mục đích nếu chính sách phân biệt chúng. Lựa chọn cho kênh A không mặc nhiên cho phép kênh B. Sự kiện cũ được phát lại cũng không được đảo lựa chọn mới nếu hợp đồng yêu cầu phiên bản mới hơn thắng.
+Do not use one global flag to represent all purposes if policy distinguishes them. Opting into channel A does not implicitly permit channel B. Replayed stale events must also not overwrite newer choices if the contract requires newer versions to win.
 
-Nếu downstream áp dụng bất đồng bộ, ghi rõ độ trễ được phép, xác nhận đã áp dụng và đường xử lý tồn đọng. Việc API trả thành công chỉ có thể chứng minh yêu cầu hoặc trạng thái nguồn đã được chấp nhận theo hợp đồng, chưa chứng minh mọi bên nhận đã cập nhật.
+If downstream propagation is asynchronous, specify permitted lag, applied confirmations, and backlog handling. An API returning success can only prove the request or source state was accepted per contract, not that every consumer has updated.
 
-### 10.2. Yêu cầu xóa hoặc giới hạn dữ liệu
+### 10.2. Deletion or restriction requests
 
-Một state machine minh họa:
+An illustrative state machine:
 
 ```text
 RECEIVED -> AUTHORITY_VERIFIED -> SCOPED -> PROCESSING
@@ -309,185 +309,185 @@ RECEIVED -> AUTHORITY_VERIFIED -> SCOPED -> PROCESSING
                                             -> NEEDS_REVIEW
 ```
 
-Tên trạng thái không thay thế tiêu chí hoàn tất. Cần xác định phạm vi dữ liệu, các đích, yêu cầu giữ lại được phê duyệt, kết quả từng bước và những phần không thể xử lý ngay theo chính sách.
+State names do not replace completion criteria. Define data scope, targets, approved retention requirements, per-step results, and portions that cannot be processed immediately per policy.
 
-Soft delete, vô hiệu hóa tài khoản và xóa nội dung là các hiệu lực khác nhau. Nếu hệ thống chỉ ẩn bản ghi khỏi API, không ghi bằng chứng như thể mọi bản sao đã bị xóa.
+Soft delete, account deactivation, and content erasure are different effects. If the system only hides records from APIs, do not record evidence as if all copies were deleted.
 
-Với cache, chỉ mục và dữ liệu phân tích, cần bằng chứng tác vụ đã áp dụng hoặc đã đối soát theo phạm vi. Với backup, mô tả chính sách vòng đời và đường phục hồi: dữ liệu nào còn ở bản sao, khi nào hết hạn, và cách ngăn dữ liệu bị xử lý trước đó quay lại phục vụ sau restore. Không tuyên bố xóa vật lý tức thời khỏi mọi backup nếu không có cơ chế và bằng chứng tương ứng.
+For caches, indexes, and analytics data, you need evidence tasks applied or reconciled within scope. For backups, describe lifecycle policies and restore paths: what data remains in copies, when it expires, and how previously processed data is prevented from returning to service after restore. Never claim instant physical deletion from all backups without corresponding mechanisms and evidence.
 
-Retry tác vụ xử lý dữ liệu cần idempotency, trạng thái bền vững và phạm vi không đổi ngoài quy trình được cấp quyền. Một bước thất bại không được bị che bằng trạng thái “hoàn tất” toàn bộ.
+Retries of data-processing tasks require idempotency, durable state, and unchanged scope outside authorized procedures. A failed step must not be masked under an overall “completed” status.
 
-## 11. Bản thân bằng chứng cũng cần bảo vệ quyền riêng tư
+## 11. Evidence itself needs privacy protection
 
-Kho evidence có thể tập trung ID người dùng, lịch sử truy cập, quyết định quyền và tham chiếu dữ liệu nhạy cảm. Nếu thu thập quá mức, công cụ chứng minh kiểm soát có thể tạo một bản sao dữ liệu khó quản lý hơn hệ thống gốc.
+Evidence stores can centralize user IDs, access history, authorization decisions, and sensitive data references. If collected excessively, the compliance-proving tool can create a data copy harder to govern than the source system.
 
-Áp dụng các nguyên tắc:
+Apply these principles:
 
-- Thu đúng trường cần cho tuyên bố và bước xác minh.
-- Dùng dữ liệu tổng hợp trong kiểm thử khi đáp ứng được mục tiêu.
-- Phân tách kết quả tổng hợp khỏi bằng chứng chi tiết có hạn chế truy cập.
-- Hạn chế quyền đọc, sửa, xuất và chia sẻ theo vai trò thực tế.
-- Mã hóa và quản lý khóa theo kiến trúc, đồng thời kiểm tra đường truy cập dữ liệu sau giải mã.
-- Có thời hạn lưu và tác vụ xử lý evidence phù hợp nhu cầu đã xác định.
-- Ghi nhận việc truy cập hoặc xuất bộ bằng chứng khi cần truy nguyên.
+- Collect only the fields needed for claims and verification steps.
+- Use synthetic data in testing whenever objectives can be met.
+- Separate aggregated outcomes from access-restricted detailed evidence.
+- Restrict read, edit, export, and sharing permissions by actual role.
+- Encrypt and manage keys per architecture, while checking post-decryption data access paths.
+- Enforce retention limits and evidence disposal matching defined needs.
+- Log reads or exports of evidence packages when traceability is required.
 
-Che dữ liệu trên dashboard không đủ nếu log gốc, trace, file tải hoặc message lỗi vẫn chứa bản rõ. Kiểm thử cả exception, retry, dead-letter queue và thông báo cảnh báo vì đây là nơi payload thường bị sao chép ngoài đường chính.
+Masking data on a dashboard is insufficient if raw logs, traces, downloaded files, or error messages still contain plaintext. Test exceptions, retries, dead-letter queues, and alert notifications, because payloads are often copied there outside the main path.
 
-Không đưa URL tải có quyền truy cập trực tiếp, token hoặc khóa ký vào bộ evidence chia sẻ rộng. Dùng tham chiếu tới kho được kiểm soát; quyền mở bằng chứng phải được kiểm tra riêng.
+Do not place directly accessible download URLs, tokens, or signing keys in widely shared evidence packages. Use references to access-controlled stores; permission to open evidence must be checked separately.
 
-Băm email hoặc số điện thoại không tự biến chúng thành dữ liệu vô danh, đặc biệt khi không gian giá trị có thể đoán được hoặc còn bảng liên kết. Chỉ dùng kỹ thuật thay thế định danh với mục tiêu và mô hình đe dọa rõ ràng.
+Hashing emails or phone numbers does not automatically make them anonymous data, especially when the value space is guessable or lookup tables remain. Use identifier replacement techniques only with clear objectives and threat models.
 
-## 12. Transaction, idempotency và tính đầy đủ khi thu thập
+## 12. Transactions, idempotency, and collection completeness
 
-### 12.1. Nối quyết định với hiệu lực đã commit
+### 12.1. Linking decisions to committed effects
 
-Không ghi “đã xóa”, “đã tải” hoặc “đã công bố file” chỉ vì thao tác bắt đầu. Sự kiện trước commit và kết quả sau commit cần phân biệt rõ.
+Do not record “deleted”, “downloaded”, or “file published” merely because an operation started. Pre-commit events and post-commit outcomes must be clearly distinguished.
 
-Khi cùng database, có thể ghi thay đổi nghiệp vụ và sự kiện outbox trong một transaction. Sau đó, bộ thu thập phát hành và lưu bằng chứng theo thiết kế chịu được retry. Ràng buộc này giúp tránh sự kiện báo thành công cho thay đổi đã rollback, nhưng không tự bao phủ storage, dịch vụ ngoài hay toàn bộ pipeline kiểm toán.
+When sharing a database, business changes and outbox events can be written in one transaction. Afterward, collectors publish and persist evidence under a retry-resilient design. This constraint prevents events from reporting success for rolled-back changes, though it does not by itself cover storage, external services, or the entire audit pipeline.
 
-Với artifact ở object storage, cần state machine thể hiện các bước tạo, xác minh, công bố và dọn khi thất bại. Transaction database không tự hoàn tác file đã tạo bên ngoài.
+For artifacts in object storage, a state machine is needed covering creation, verification, publication, and cleanup on failure. Database transactions do not automatically roll back externally created files.
 
-### 12.2. Không nhầm lần giao với hiệu lực
+### 12.2. Do not confuse deliveries with effects
 
-Event ID nhận diện sự kiện trong nguồn đã xác thực; operation ID nhận diện thao tác nghiệp vụ; artifact ID nhận diện kết quả cụ thể. Ba giá trị không thay thế nhau.
+Event IDs identify events within a verified source; operation IDs identify business operations; artifact IDs identify specific outputs. These three values are not interchangeable.
 
-Bộ thu thập phải chịu được cùng sự kiện tới nhiều lần mà không đếm thành nhiều export hoặc nhiều yêu cầu xử lý dữ liệu. Ngược lại, hai artifact thực sự khác nhau không được bị gộp mất chỉ vì cùng một request ID do người gọi tự khai.
+Collectors must tolerate receiving the same event multiple times without counting it as multiple exports or multiple data-processing requests. Conversely, two genuinely distinct artifacts must not be collapsed just because a caller self-declared the same request ID.
 
-Idempotency key cần có phạm vi phù hợp và ràng buộc nội dung. Đường trả kết quả cũ vẫn phải thực thi quyền theo chính sách hiện hành của luồng; không trả artifact ngoài quyền chỉ vì đã tìm thấy khóa.
+Idempotency keys must have proper scope and content binding. Paths returning cached/prior results must still enforce current flow policies; never return an unauthorized artifact merely because a key matched.
 
-### 12.3. Phân biệt quyết định, giao dữ liệu và người đã đọc
+### 12.3. Distinguishing decisions, data delivery, and human reading
 
-Dấu vết cho phép download không chứng minh dữ liệu đã được giao hết. Lượt phản hồi hoàn tất ở server cũng không chắc chứng minh người nhận đã mở và đọc nội dung. Dùng tên sự kiện phản ánh đúng quan sát, tránh ghi “người dùng đã đọc” khi hệ thống chỉ biết đã cấp URL.
+An authorization trail allowing download does not prove all data was delivered. Server-side response completion also does not prove the recipient opened and read the contents. Use event names reflecting actual observations; avoid logging “user read” when the system only knows it issued a URL.
 
-Tương tự, xác nhận đã gửi lệnh xóa tới downstream không chứng minh downstream đã xử lý. Cần trạng thái và bằng chứng ở ranh giới có thẩm quyền tương ứng.
+Similarly, confirming a deletion command was sent downstream does not prove the downstream processed it. State and evidence at the authoritative boundary are required.
 
-## 13. Thu thập liên tục và phát hiện lệch cấu hình
+## 13. Continuous collection and configuration-drift detection
 
-Bằng chứng tại một thời điểm có thể hết tính đại diện khi code, policy, quyền storage hoặc đường tích hợp thay đổi. Cần xác định sự kiện nào khiến kết quả cũ phải được đánh giá lại.
+Point-in-time evidence can lose representativeness when code, policies, storage permissions, or integrations change. Define which events require re-evaluating prior results.
 
-Ví dụ:
+Examples:
 
-- Thêm trường vào serializer hoặc mẫu export.
-- Thêm tenant, loại tài khoản hoặc quan hệ ủy quyền.
-- Đổi cách cấp URL tải hoặc thời hạn artifact.
-- Thay worker, hàng đợi retry hoặc đường quản trị.
-- Đổi lịch lưu giữ, phạm vi xóa hoặc quy trình restore.
-- Thay cấu hình kho evidence và quyền mở bằng chứng.
+- Adding fields to serializers or export templates.
+- Adding tenants, account types, or delegation relationships.
+- Changing download URL issuance or artifact TTLs.
+- Changing workers, retry queues, or admin paths.
+- Changing retention schedules, deletion scope, or restore procedures.
+- Changing evidence store configs and permission to view evidence.
 
-Có thể kết hợp kiểm tra cấu hình, test tích hợp, đối soát trạng thái và rà soát mẫu hoạt động. Mỗi phương pháp có giới hạn: cấu hình đúng chưa chứng minh mọi đường dùng nó, còn một mẫu hoạt động không đại diện tự động cho toàn bộ kỳ đánh giá.
+Configuration checks, integration tests, state reconciliation, and operational sample reviews can be combined. Each method has limits: right configuration does not prove every path uses it, and an operational sample does not automatically represent the entire assessment period.
 
-Nếu lấy mẫu, cần ghi tổng thể dự kiến, cách chọn, khoảng thời gian và các nhóm được bao phủ. Chỉ chọn các job thành công sẽ bỏ qua lỗi và tác vụ treo. Các luồng rủi ro cao hoặc ngoại lệ cần cách kiểm tra phù hợp thay vì chỉ dựa vào mẫu thuận tiện.
+If sampling, record the expected population, selection method, time window, and covered cohorts. Selecting only succeeded jobs misses failures and stuck tasks. High-risk or exception flows require appropriate verification rather than relying solely on convenience samples.
 
-Một chỉ số độ bao phủ có thể là số tổ hợp kiểm soát, luồng và môi trường đã có bằng chứng hợp lệ so với tổng tổ hợp bắt buộc trong phạm vi đã thống nhất. Mẫu số phải được quản lý; không tự tăng độ bao phủ bằng cách bỏ luồng chưa kiểm tra khỏi danh sách.
+One coverage metric can be the count of control, flow, and environment combinations with valid evidence versus total mandatory combinations within agreed scope. The denominator must be governed; never inflate coverage by dropping uninspected flows from the list.
 
-Theo dõi độ trễ thu thập, checkpoint, lỗi schema, khoảng thiếu dữ liệu và tuổi bằng chứng. Sau sự cố pipeline, khôi phục hoặc đối soát khoảng thiếu rồi mới tuyên bố đã có bằng chứng cho cả khoảng thời gian.
+Monitor collection lag, checkpoints, schema errors, data gaps, and evidence age. After pipeline incidents, recover or reconcile gaps before claiming evidence covers the entire period.
 
-Khi dùng tín hiệu thử có kiểm soát trong môi trường vận hành, phải có phạm vi và quyền phù hợp, dữ liệu thích hợp và cách tránh tạo nghĩa vụ thật ngoài dự kiến. Kết quả từ môi trường tổng hợp cần được phân biệt với quan sát hành vi thực tế.
+When using controlled canary signals in operational environments, ensure proper scope, authorization, appropriate data, and safeguards against unintended real obligations. Results from synthetic environments must be kept distinct from observations of real behavior.
 
-## 14. Xử lý thiếu bằng chứng và lỗi thu thập
+## 14. Handling missing evidence and collection failures
 
-Bộ đánh giá nên phân biệt tối thiểu:
+Evaluators should distinguish at least:
 
-| Kết quả | Ý nghĩa | Ví dụ |
+| Outcome | Meaning | Example |
 | --- | --- | --- |
-| Đạt trong phạm vi đánh giá | Có bằng chứng phù hợp cho điều kiện và kịch bản đã nêu | Artifact tổng hợp đúng hàng, cột và quyền tải theo P3 |
-| Không đạt | Có bằng chứng kiểm soát bị phá | File chứa marker email bị cấm hoặc dữ liệu của tenant khác |
-| Chưa kết luận | Thiếu bằng chứng hoặc điều kiện quan sát chưa hoàn tất | Không đọc được artifact, job còn chạy hoặc nguồn quyền bị thiếu |
-| Ngoại lệ được chấp nhận có phạm vi | Có quyết định ngoại lệ theo quy trình | Giữ dữ liệu nhất định trong thời hạn đã phê duyệt, có kiểm soát bù trừ |
+| Pass within assessed scope | Appropriate evidence exists for stated conditions and scenarios | Synthetic artifact has exact rows, columns, and P3 download permissions |
+| Fail | Evidence shows the control was broken | File contains forbidden email canary or another tenant's data |
+| Inconclusive | Missing evidence or incomplete observation conditions | Artifact unreadable, job still running, or authz source missing |
+| Scoped accepted exception | Formal exception decision per procedure | Retain certain data for an approved duration with compensating controls |
 
-Ngoại lệ không có nghĩa kiểm soát gốc đã đạt. Cần ghi người chấp nhận, lý do, phạm vi, thời hạn và cách theo dõi phần rủi ro còn lại.
+An exception does not mean the underlying control passed. Record the approver, rationale, scope, expiration, and how residual risk is monitored.
 
-Nếu evidence pipeline lỗi, không mặc định mọi thao tác đều đạt hoặc đều vi phạm quyền riêng tư. Ghi nhận mất khả năng quan sát và xác định hoạt động nào có thể bị ảnh hưởng.
+If the evidence pipeline fails, do not assume every operation passed or violated privacy. Record the loss of observability and identify which activities may be affected.
 
-Hành vi của luồng nghiệp vụ khi không lưu được bằng chứng phải do chính sách quy định. Chẳng hạn, nếu P3 yêu cầu lưu quyết định bền vững trước khi công bố export, bước công bố phải bị giữ lại khi điều kiện này chưa đáp ứng. Một đường fallback âm thầm bỏ qua yêu cầu đó làm bộ bằng chứng mất giá trị.
+Business-flow behavior when evidence cannot be saved must be governed by policy. For instance, if P3 requires durable decision persistence before publishing an export, publication must be held when that condition is unmet. A fallback path that silently skips that requirement renders the evidence package worthless.
 
-Không dùng log payload đầy đủ như phương án dự phòng cho kho evidence hỏng. Nếu có bộ đệm bền vững, nó cũng cần giảm dữ liệu, quyền truy cập, giới hạn dung lượng, thời hạn và cơ chế xử lý lại.
+Never use full-payload logging as a fallback for a broken evidence store. If a durable buffer exists, it too requires data minimization, access controls, size limits, retention, and replay mechanisms.
 
-Khi tìm thấy rò rỉ trong bộ bằng chứng hoặc artifact, bảo vệ phạm vi truy cập, giữ dấu vết cần thiết và chuyển sang quy trình ứng phó được cấp quyền. Không phát tán file bị lỗi sang nhiều kênh chỉ để chứng minh rằng file đã lộ dữ liệu.
+When a leak is discovered in an evidence package or artifact, restrict access scope, preserve necessary trails, and escalate to authorized incident response. Never distribute the defective file across multiple channels just to prove it leaked data.
 
-## 15. Đóng gói bộ bằng chứng có thể đánh giá lại
+## 15. Packaging re-assessable evidence sets
 
-Một gói bằng chứng nên giúp người đánh giá hiểu tuyên bố, nguồn và giới hạn mà không phải tự suy đoán từ các file rời rạc.
+An evidence package should let an assessor understand claims, sources, and limitations without guessing across scattered files.
 
-Ví dụ cấu trúc logic, không phải yêu cầu tạo thư mục hay định dạng cố định:
+An illustrative logical structure, not a mandatory directory layout or format:
 
-| Thành phần | Nội dung |
+| Component | Contents |
 | --- | --- |
-| Tuyên bố kiểm soát | PRIV-01 đến PRIV-03 trên luồng export hỗ trợ theo P3 |
-| Phạm vi | Môi trường, build, cấu hình, tenant tổng hợp và mốc thời gian |
-| Mô hình luồng | Request, worker, publish, storage, download và cleanup |
-| Danh mục bằng chứng | Evidence ID, loại, nguồn, thời điểm, revision và digest nếu dùng |
-| Kịch bản | Tiền điều kiện, lịch thực thi, đầu vào và kết quả kỳ vọng |
-| Kết quả quan sát | Trạng thái đã commit, artifact inspection và quyết định quyền liên quan |
-| Khoảng trống | Kênh chưa kiểm tra, dữ liệu thiếu, tác vụ còn chạy hoặc kết quả chưa rõ |
-| Ngoại lệ | Quyết định được phê duyệt, phạm vi, thời hạn và kiểm soát đi kèm |
-| Kết luận | Đạt, không đạt hoặc chưa kết luận cho từng tuyên bố cụ thể |
-| Trách nhiệm | Người tạo, người rà soát, thời hạn lưu và quyền truy cập |
+| Control claims | PRIV-01 through PRIV-03 on the support export flow under P3 |
+| Scope | Environment, build, configuration, synthetic tenants, and timestamps |
+| Flow model | Request, worker, publish, storage, download, and cleanup |
+| Evidence inventory | Evidence ID, type, source, timestamp, revision, and digest if used |
+| Scenarios | Preconditions, execution schedule, inputs, and expected outcomes |
+| Observed results | Committed states, artifact inspections, and related authz decisions |
+| Gaps | Unchecked channels, missing data, in-flight tasks, or undetermined outcomes |
+| Exceptions | Approved decisions, scope, expiration, and accompanying controls |
+| Conclusions | Pass, fail, or inconclusive per specific claim |
+| Accountability | Producer, reviewer, retention period, and access permissions |
 
-Các tham chiếu phải mở được bởi đúng người đánh giá và trỏ tới phiên bản phù hợp. Link tới bản cấu hình “mới nhất” có thể không đại diện cho cấu hình đã dùng trong lần kiểm tra.
+References must be openable by authorized assessors and point to the exact version. Links to the “latest” configuration may not represent the config used during testing.
 
-Nếu xuất gói ra ngoài hệ thống evidence, kiểm tra lại tập dữ liệu, quyền người nhận, thời hạn và cơ chế thu hồi theo hợp đồng chia sẻ. Việc nguồn gốc có quyền chặt không bảo đảm bản sao được gửi đi cũng có quyền tương đương.
+If exporting a package outside the evidence system, re-verify dataset scope, recipient permissions, expiration, and revocation mechanisms per sharing agreements. Strict permissions at the source do not guarantee exported copies carry equivalent protections.
 
-Một kết luận minh họa:
+An illustrative conclusion:
 
-> Trong môi trường kiểm thử tích hợp, build B27 và policy P3, các ca PE-01 đến PE-10 đã hoàn tất theo fixture tổng hợp. Kiểm tra artifact xác nhận chỉ có A1, A2 và hai trường được phép. Đường tải được kiểm tra sau thu hồi quyền theo P3. Kết quả chưa đánh giá cấu hình production hoặc việc xử lý backup.
+> In the integration test environment, build B27 and policy P3, cases PE-01 through PE-10 completed against synthetic fixtures. Artifact inspection confirmed only A1, A2 and the two permitted fields were present. The download path was tested after permission revocation per P3. Results do not assess production configuration or backup handling.
 
-Đây là ví dụ cách diễn đạt kết luận có giới hạn, không phải báo cáo rằng các ca đó đã được chạy trong bài học. Bộ bằng chứng thật phải chứa kết quả thực thi, thời điểm và nguồn tương ứng.
+This is an example of phrasing a bounded conclusion, not a report that those cases were executed in this lesson. Real evidence packages must contain actual execution results, timestamps, and corresponding sources.
 
-Không thay khoảng trống bằng câu chung “đã kiểm tra bảo mật”. Nếu một ca chưa chạy, một nguồn không sẵn sàng hoặc một đích chưa đối soát, ghi rõ điều đó.
+Never replace gaps with a vague phrase like “security checked”. If a case did not run, a source was unavailable, or a destination was not reconciled, state that explicitly.
 
-## 16. Trách nhiệm, lưu giữ và đánh giá lại
+## 16. Accountability, retention, and reassessment
 
-Các vai trò cần được phân định theo mô hình tổ chức:
+Roles should be assigned per the organizational model:
 
-- Chủ sở hữu nghiệp vụ xác định mục đích, đối tượng, trường và vòng đời được phép.
-- Nhóm phát triển triển khai kiểm soát, tạo khả năng quan sát và duy trì ca hồi quy.
-- Nhóm vận hành xác nhận môi trường, cấu hình và trạng thái pipeline.
-- Người rà soát kiểm tra tính phù hợp, độ đầy đủ và giới hạn của bằng chứng.
-- Chủ sở hữu dữ liệu hoặc chức năng liên quan phê duyệt ngoại lệ và yêu cầu giữ lại theo quy trình.
+- Business owners define permitted purposes, objects, fields, and lifecycles.
+- Development teams implement controls, build observability, and maintain regression cases.
+- Operations teams verify environments, configurations, and pipeline health.
+- Reviewers check suitability, completeness, and limitations of evidence.
+- Data or function owners approve exceptions and retention holds per procedure.
 
-Không cần áp cùng một mô hình tách vai trò cho mọi hệ thống, nhưng tránh để một người tự thay policy, tự sửa bằng chứng và tự xác nhận không có khoảng trống mà không có cơ chế kiểm tra phù hợp.
+Not every system needs the exact same role separation, but avoid letting one person alter policy, edit evidence, and self-certify zero gaps without appropriate verification mechanisms.
 
-Bằng chứng cũng có vòng đời. Xác định thời hạn theo mục tiêu đánh giá, nhu cầu điều tra và yêu cầu áp dụng đã được tổ chức xác định. Không giữ vô hạn mọi payload chỉ vì có thể hữu ích sau này.
+Evidence itself has a lifecycle. Determine durations based on assessment goals, investigative needs, and organization-defined requirements. Do not keep every payload indefinitely just in case it might be useful later.
 
-Khi đến hạn xử lý evidence, cần biết bản sao ở đâu, tham chiếu nào bị ảnh hưởng và thông tin tối thiểu nào còn cần cho truy nguyên. Một gói đã xuất hoặc một file đính kèm có thể tồn tại ngoài kho chính.
+When evidence reaches end-of-retention, know where copies reside, which references are affected, and what minimum info remains needed for traceability. Exported packages or attachments may exist outside the primary store.
 
-Các chỉ số hữu ích gồm tuổi bằng chứng so với lần thay đổi kiểm soát gần nhất, số luồng chưa có bằng chứng, số ngoại lệ quá hạn, khoảng thiếu dữ liệu, số phát hiện chưa xử lý và thời gian hoàn tất công việc đối soát.
+Useful metrics include evidence age relative to the most recent control change, count of flows lacking evidence, overdue exceptions, data gaps, unresolved findings, and reconciliation completion time.
 
-Số file evidence hoặc dung lượng log không phải thước đo chất lượng. Một bộ ngắn, có phạm vi, có ca âm và ca dương, nối được đến hiệu lực thực tế thường hữu ích hơn nhiều bản sao payload không có ngữ cảnh.
+File counts or log volume are not quality metrics. A concise, scoped package containing negative and positive cases linked to actual effects is usually far more valuable than contextless payload copies.
 
-## 17. Sai lầm thường gặp
+## 17. Common mistakes
 
-| Sai lầm | Vì sao không đủ | Cách điều chỉnh |
+| Mistake | Why it is insufficient | Remediation |
 | --- | --- | --- |
-| Có tài liệu chính sách nên kết luận kiểm soát đang hiệu quả | Chưa nối đến phiên bản đang chạy và hiệu lực thực tế | Kết hợp thiết kế, triển khai, vận hành và kiểm tra kết quả |
-| Chỉ chụp màn hình phân quyền | Không bao phủ API, worker hoặc storage | Kiểm tra đường tạo và giao dữ liệu thực tế |
-| Coi dữ liệu đã mã hóa là được truy cập đúng quyền | Người có khả năng giải mã vẫn có thể đọc ngoài phạm vi | Kiểm tra quyền theo đối tượng, trường và mục đích |
-| Chỉ tin metadata export | Metadata đúng nhưng file có thể chứa thêm dữ liệu | Parse artifact và so sánh với fixture độc lập |
-| Kiểm tra quyền lúc tạo job rồi bỏ qua mọi bước sau | Thay đổi quyền hoặc trạng thái có thể không còn được áp dụng | Thực thi và chứng minh đúng hợp đồng ở từng ranh giới |
-| Dùng cùng khóa replay để trả file mà không kiểm tra quyền | Kết quả cũ có thể lộ cho chủ thể hoặc phạm vi khác | Ràng buộc danh tính, nội dung và quyền truy xuất kết quả |
-| Coi HTTP thành công là mọi đích đã xử lý xong | Công việc nền hoặc downstream có thể còn lỗi | Theo dõi trạng thái từng đích và tiêu chí hoàn tất |
-| Gọi soft delete là xóa toàn bộ | Cache, file, phân tích và backup có thể còn dữ liệu | Nêu đúng hiệu lực và phạm vi từng bước |
-| Băm định danh rồi gọi là vô danh | Có thể liên kết hoặc đoán lại từ nguồn khác | Đánh giá khả năng liên kết và bảo vệ dữ liệu thay thế |
-| Dùng thiếu log để chứng minh không có truy cập | Bộ thu thập có thể mất dữ liệu | Kiểm tra độ bao phủ và phân loại chưa kết luận |
-| Thêm payload thật vào báo cáo để tăng sức thuyết phục | Tạo bản sao dữ liệu nhạy cảm ngoài nhu cầu | Dùng tham chiếu, dữ liệu tổng hợp và giảm trường |
-| Lấy test môi trường thử làm chứng nhận toàn production | Khác cấu hình, dữ liệu, đường tích hợp và thời gian | Giữ kết luận trong phạm vi bằng chứng thực có |
+| Policy docs exist, therefore controls are concluded effective | Not linked to running builds and actual effects | Combine design, implementation, operation, and outcome checks |
+| Only taking RBAC UI screenshots | Does not cover APIs, workers, or storage | Verify actual data-generation and delivery paths |
+| Treating encrypted data as authorized access | Anyone who can decrypt can still read out of scope | Enforce object-, field-, and purpose-level authorization |
+| Trusting only export metadata | Metadata looks fine while file holds extra data | Parse artifacts and compare against independent fixtures |
+| Checking authorization at job creation and skipping later steps | Permission or state changes may go unenforced | Enforce and prove the exact contract at each boundary |
+| Reusing replay key to return files without authz checks | Stale results can leak to wrong subjects or scopes | Bind identity, content, and access checks when retrieving results |
+| Treating HTTP success as all destinations updated | Background work or downstreams may still fail | Track per-destination status and completion criteria |
+| Calling soft delete full deletion | Caches, files, analytics, and backups may still hold data | State exact effects and per-step scope |
+| Hashing identifiers and calling them anonymous | Can be linked or guessed from other sources | Assess linkability and protect surrogate data |
+| Using missing logs to prove zero access occurred | Collectors may have dropped data | Verify coverage and classify as inconclusive |
+| Adding real payloads to reports to be persuasive | Creates unnecessary copies of sensitive data | Use references, synthetic data, and minimized fields |
+| Treating staging tests as production certification | Configurations, data, integrations, and timing differ | Keep conclusions within the scope of actual evidence |
 
-## 18. Danh sách kiểm tra cho privacy control evidence
+## 18. Checklist for privacy control evidence
 
-- Mỗi tuyên bố gắn với một bất biến và chính sách có phiên bản.
-- Phạm vi nêu rõ đối tượng, trường, mục đích, kênh, môi trường và thời gian.
-- Có bản đồ các đường API, nền, download, quản trị và bản sao liên quan.
-- Quyết định quyền gắn với chủ thể đã xác thực và tài nguyên thực bị tác động.
-- Bằng chứng phân biệt yêu cầu, quyết định, commit và hiệu lực ở hệ thống ngoài.
-- Đã kiểm tra artifact hoặc response thực tế thay vì chỉ kiểm tra metadata.
-- Có ca hợp lệ, vượt phạm vi, trường bị cấm, thay đổi quyền, replay và hết hạn.
-- Luồng bất đồng bộ thể hiện đúng chính sách ở lúc thực thi, công bố và tải.
-- Việc xử lý dữ liệu nói rõ đích đã hoàn tất, phần tồn đọng và giới hạn backup.
-- Bộ thu thập chịu được giao trùng, restart, thiếu dữ liệu và lỗi nguồn.
-- Evidence được giảm dữ liệu, kiểm soát truy cập, lưu giữ và chia sẻ đúng phạm vi.
-- Digest hoặc chữ ký được dùng đúng vai trò, không thay thế chứng minh tính đúng.
-- Kết luận phân biệt đạt, không đạt, chưa kết luận và ngoại lệ có thời hạn.
-- Có chủ sở hữu, lịch đánh giá lại và điều kiện làm bằng chứng cũ hết tính đại diện.
+- Each claim binds to an invariant and versioned policy.
+- Scope states objects, fields, purposes, channels, environments, and timeframes.
+- Maps exist for relevant API, background, download, admin, and copy paths.
+- Authorization decisions bind to authenticated subjects and actual affected resources.
+- Evidence distinguishes request, decision, commit, and external-system effect.
+- Actual artifacts or responses were inspected instead of metadata alone.
+- Includes valid, out-of-scope, restricted-field, permission-change, replay, and expiration cases.
+- Asynchronous flows reflect exact policy at execution, publication, and download.
+- Data disposal states completed destinations, backlogs, and backup limits.
+- Collectors tolerate duplicate delivery, restarts, missing data, and source failures.
+- Evidence is data-minimized, access-controlled, retained, and shared within scope.
+- Digests or signatures are used in their proper role, not as proof of correctness.
+- Conclusions distinguish pass, fail, inconclusive, and time-bounded exceptions.
+- Owners, reassessment schedules, and triggers invalidating old evidence are defined.
 
-Bằng chứng quyền riêng tư có giá trị khi người khác có thể truy lại điều kiện được phép, hành động đã xảy ra và dữ liệu thực sự bị tác động. Nó cần đủ rõ để phát hiện kiểm soát bị bỏ qua, đồng thời đủ tiết chế để việc chứng minh không trở thành một nguồn sao chép dữ liệu ngoài nhu cầu.
+Privacy evidence is valuable when others can trace authorized conditions, actions that occurred, and data actually affected. It must be clear enough to uncover bypassed controls while restrained enough that proving compliance does not become an unnecessary source of data duplication.

@@ -1,34 +1,34 @@
-# Actor context recording — Ghi nhận ngữ cảnh tác nhân
+# Actor context recording
 
-## 1. Vì sao một mã người dùng chưa đủ?
+## 1. Why is a single user ID not enough?
 
-Trong bảo mật logic nghiệp vụ, một bản ghi như “người dùng u-17 đã phê duyệt hoàn tiền R-420” có thể bỏ sót điều quan trọng nhất: u-17 đăng nhập trực tiếp, đang đại diện cho người khác, hay chỉ là danh tính được một dịch vụ phía trước truyền đến? Quyền nào đã được kiểm tra? Hoàn tiền thuộc tenant nào? Quyết định được đưa ra trước hay sau khi quyền bị thu hồi?
+In business logic security, a record like "user u-17 approved refund R-420" can miss the most important facts: did u-17 log in directly, act on behalf of someone else, or merely arrive as an identity forwarded by an upstream service? Which permissions were checked? Which tenant does the refund belong to? Was the decision made before or after permissions were revoked?
 
-**Actor context recording** là việc ghi lại ngữ cảnh tác nhân gắn với một hành động và quyết định nghiệp vụ cụ thể. Ngữ cảnh này phải đến từ các nguồn tin cậy đã được kiểm chứng ở phía máy chủ, đủ để giải thích vì sao hành động được cho phép hoặc bị từ chối tại thời điểm đó.
+**Actor context recording** is the practice of capturing the actor context bound to a specific business action and decision. This context must come from trusted, server-verified sources, sufficient to explain why the action was allowed or denied at that moment.
 
-Trong chương Auditability của module bảo mật logic nghiệp vụ, mục tiêu không chỉ là biết “ai gọi API”. Cần nối được danh tính với quyền theo đối tượng, quy tắc nghiệp vụ, trạng thái tài nguyên và kết quả thực tế. Ví dụ:
+In the Auditability chapter of the business logic security module, the goal is not merely knowing "who called the API." It is linking identity with object-level permissions, business rules, resource state, and actual outcomes. For example:
 
-- Ai yêu cầu hoàn tiền và ai phê duyệt?
-- Nhân viên hỗ trợ đang thao tác bằng quyền của mình hay đại diện cho khách hàng?
-- Một worker thanh toán thực thi yêu cầu do ai khởi tạo?
-- Yêu cầu lặp lại có tạo thêm một lần chuyển tiền hay chỉ nhận lại kết quả cũ?
-- Việc sửa giá được phép bởi chính sách nào, trên phiên bản đơn hàng nào?
+- Who requested the refund and who approved it?
+- Is the support agent acting under their own authority or on behalf of the customer?
+- On whose initiative is a payment worker executing a request?
+- Did a repeated request trigger another money transfer or simply return the previous result?
+- Under which policy and on which order version was a price modification allowed?
 
-Một bản ghi audit có danh tính không thay thế việc kiểm tra quyền. Nó cũng không tự chứng minh người thật nào đang ngồi trước thiết bị, hay chứng minh sự đồng ý của người đó. Giá trị của nó nằm ở khả năng giải thích quyết định của hệ thống dựa trên bằng chứng và mức tin cậy thực tế.
+An audit record containing an identity does not replace permission checks. Nor does it prove which physical person was sitting at the device, or prove that person's consent. Its value lies in explaining the system's decision based on actual evidence and trust levels.
 
-Sau bài này, người học cần có khả năng thiết kế ngữ cảnh tác nhân, chọn nguồn dữ liệu đúng, giữ mạch truy vết qua dịch vụ và hàng đợi, đồng thời tránh việc ghi sai người hoặc làm lộ thông tin xác thực.
+After this lesson, learners should be able to design actor context, choose the right data sources, preserve traceability across services and queues, and avoid misattributing actors or leaking authentication secrets.
 
-## 2. Tình huống xuyên suốt: phê duyệt hoàn tiền
+## 2. Running scenario: refund approval
 
-Giả sử hệ thống quản lý hoàn tiền có các quy tắc:
+Suppose a refund management system has these rules:
 
-1. Hoàn tiền chỉ được phê duyệt khi đang ở trạng thái **PENDING_APPROVAL**.
-2. Người phê duyệt phải có quyền **refund.approve** trong phạm vi tenant và đối tượng tương ứng.
-3. Người yêu cầu không được tự phê duyệt yêu cầu của mình.
-4. Cơ chế đại diện không được dùng để biến cùng một người thành hai người phê duyệt độc lập.
-5. Một yêu cầu nghiệp vụ chỉ tạo một kết quả phê duyệt có hiệu lực; các lần thử lại phải được xử lý phù hợp.
+1. A refund may only be approved when in state **PENDING_APPROVAL**.
+2. The approver must hold the **refund.approve** permission within the corresponding tenant and target object scope.
+3. The requester must not self-approve their own request.
+4. Delegation mechanisms must not be used to turn the same person into two independent approvers.
+5. One business request produces only one effective approval result; retry attempts must be handled appropriately.
 
-Người dùng u-17 tạo hoàn tiền R-420 trong tenant t-a, rồi gửi:
+User u-17 creates refund R-420 in tenant t-a, then sends:
 
 ~~~http
 POST /refunds/R-420/approve
@@ -42,50 +42,50 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu ứng dụng lấy **actorId** trong body để kiểm tra “người phê duyệt khác người yêu cầu”, kẻ tấn công có thể vượt qua quy tắc. Nếu phần kiểm tra quyền dùng danh tính từ phiên đăng nhập nhưng phần audit lại dùng **actorId** trong body, hành động có thể bị chặn đúng nhưng bằng chứng lại ghi sai người.
+If the application takes **actorId** from the body to check "approver differs from requester," an attacker can bypass the rule. If permission checks use the session identity while auditing records **actorId** from the body, the action might be blocked properly yet the evidence attributes it to the wrong person.
 
-Cách xử lý cần thống nhất:
+Handling must be unified:
 
-- Danh tính tác nhân lấy từ ngữ cảnh xác thực đã kiểm chứng.
-- Tenant trong URL, header hoặc body chỉ là lựa chọn được yêu cầu; máy chủ phải xác minh quyền trong tenant đó.
-- Người yêu cầu, trạng thái, số tiền và phiên bản hoàn tiền lấy từ dữ liệu có thẩm quyền.
-- Quyết định và bản ghi audit dùng cùng một ảnh chụp ngữ cảnh đã được dùng để đánh giá chính sách.
+- Actor identity comes from verified authentication context.
+- Tenant in the URL, header, or body is only a requested selection; the server must verify access in that tenant.
+- Requester, state, amount, and refund version come from authoritative data.
+- Both the decision and the audit record use the exact same context snapshot used to evaluate the policy.
 
-Trong thiết kế API mới, lệnh phê duyệt thường không cần trường **actorId** do client cung cấp. Nếu API cần **requestedApproverId** để chỉ định người sẽ nhận việc trong tương lai, đó là đối tượng của thao tác phân công, không phải danh tính người đang thực hiện thao tác.
+In new API designs, approval commands typically do not need a client-supplied **actorId** field. If an API needs **requestedApproverId** to assign future work to someone, that is the target of an assignment operation, not the identity of the person executing the current operation.
 
-## 3. Phân biệt các danh tính trong một hành động
+## 3. Distinguishing identities within an action
 
-Không nên gom mọi khái niệm vào một trường **userId**.
+Do not collapse every concept into a single **userId** field.
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to answer | Example |
 |---|---|---|
-| Authenticated principal | Chủ thể nào đã được xác thực tại ranh giới đang xét? | Người dùng u-17 ở API công khai; dịch vụ refund-api ở API nội bộ |
-| Initiating actor | Chủ thể nào khởi tạo chuỗi công việc nghiệp vụ? | u-17 gửi yêu cầu ban đầu |
-| Effective subject | Hệ thống đang thực hiện hành động trong phạm vi quyền hoặc tư cách của ai? | Khách hàng được đại diện; u-17 khi thao tác trực tiếp |
-| Executing service | Thành phần phần mềm nào thực thi bước hiện tại? | refund-api hoặc refund-worker |
-| Delegating actor | Ai cấp quyền đại diện, nếu mô hình nghiệp vụ có cơ chế này? | Chủ tài khoản cấp ủy quyền có phạm vi |
-| Target subject | Ai hoặc tài khoản nào chịu tác động bởi thao tác? | Khách hàng nhận tiền hoàn |
-| Resource owner | Ai sở hữu hoặc quản lý đối tượng nghiệp vụ? | Tenant t-a sở hữu hoàn tiền R-420 |
+| Authenticated principal | Which subject was authenticated at the boundary under consideration? | User u-17 at public API; service refund-api at internal API |
+| Initiating actor | Which subject initiated the business workflow chain? | u-17 submitting the initial request |
+| Effective subject | Within whose authority or capacity is the system performing the action? | Impersonated customer; u-17 when acting directly |
+| Executing service | Which software component executes the current step? | refund-api or refund-worker |
+| Delegating actor | Who granted delegation, if the business model supports it? | Account owner granting scoped delegation |
+| Target subject | Who or which account is affected by the operation? | Customer receiving the refund |
+| Resource owner | Who owns or manages the business object? | Tenant t-a owning refund R-420 |
 
-Các khái niệm này phụ thuộc vào mô hình của hệ thống, vì vậy cần định nghĩa ý nghĩa và quy tắc điền từng trường trong schema audit.
+These concepts depend on the system's model, so the meaning and population rules for each field must be defined in the audit schema.
 
-### 3.1. Thao tác trực tiếp
+### 3.1. Direct operation
 
-Ở API công khai, u-17 xác thực và thao tác cho chính mình:
+At the public API, u-17 authenticates and acts for themselves:
 
 ~~~text
 authenticated principal = u-17
 initiating actor         = u-17
 effective subject        = u-17
 executing service        = refund-api
-delegation               = không có
+delegation               = none
 ~~~
 
-Không cần tạo một quan hệ đại diện giả khi các danh tính trùng nhau.
+Do not fabricate a synthetic delegation relationship when the identities are identical.
 
-### 3.2. Nhân viên hỗ trợ đại diện khách hàng
+### 3.2. Support agent acting on behalf of a customer
 
-Nhân viên support-9 mở phiên hỗ trợ để xem đơn hàng của customer-42:
+Agent support-9 opens a support session to view orders for customer-42:
 
 ~~~text
 authenticated principal = support-9
@@ -95,74 +95,74 @@ executing service        = support-api
 delegation/session ref   = support-session-78
 ~~~
 
-Nếu audit chỉ ghi customer-42, lịch sử có thể khiến người điều tra tưởng khách hàng tự thực hiện thao tác. Bản ghi cần giữ cả nhân viên thao tác và khách hàng được đại diện.
+If audit only logs customer-42, history might mislead investigators into thinking the customer performed the action themselves. The record must retain both the operating staff member and the represented customer.
 
-Việc một phiên hỗ trợ được phép xem đơn hàng không đồng nghĩa phiên đó được phê duyệt hoàn tiền. Quyền đại diện cần có phạm vi hành động, đối tượng, thời hạn và các hạn chế nghiệp vụ riêng.
+A support session allowed to view orders does not automatically have permission to approve refunds. Delegation rights require their own action scope, target scope, expiration, and business restrictions.
 
-### 3.3. Tác vụ tự động
+### 3.3. Automated job
 
-Một lịch chạy tự động phát hiện hoàn tiền quá hạn:
+A scheduled job detects overdue refunds:
 
 ~~~text
 authenticated principal = workload-refund-scheduler
 initiating actor         = workload-refund-scheduler
-effective subject        = service identity theo mô hình quyền
+effective subject        = service identity per permission model
 executing service        = refund-scheduler
-human initiator          = không có
+human initiator          = none
 ~~~
 
-Không gán tác vụ cho một tài khoản “admin” mặc định để điền cho đủ trường. Nếu không có người khởi tạo trực tiếp, schema phải biểu đạt được điều đó. Người từng cấu hình lịch chạy có thể là một liên kết audit riêng; họ không mặc nhiên là tác nhân của mọi lần thực thi sau này.
+Do not assign the job to a default "admin" account just to fill a field. When there is no direct human initiator, the schema must be able to express that. Whoever originally configured the schedule may be a separate audit link; they are not automatically the actor of every subsequent run.
 
-## 4. Nội dung cần ghi và nguồn đáng tin cậy
+## 4. What to record and trusted sources
 
-Một ngữ cảnh tác nhân hữu ích thường gồm các nhóm thông tin dưới đây. Không phải mọi sự kiện đều cần toàn bộ trường; lựa chọn dựa trên khả năng giải thích quyết định và giới hạn thu thập dữ liệu.
+A useful actor context typically comprises the following groups of information. Not every event needs every field; select based on decision explainability and data collection limits.
 
-| Nhóm | Trường gợi ý | Nguồn và lưu ý |
+| Group | Suggested fields | Source and notes |
 |---|---|---|
-| Định danh chủ thể | principalId, principalType, identityIssuer | Kết quả xác thực đã kiểm chứng; dùng cặp issuer và subject nếu subject không duy nhất toàn hệ thống |
-| Nguồn khởi tạo | initiatingActorId, initiatingActorType | Từ yêu cầu trực tiếp hoặc chuỗi chuyển tiếp được kiểm chứng |
-| Chủ thể hiệu lực | effectiveSubjectId | Từ mô hình quyền và quan hệ đại diện đã xác minh |
-| Thực thi | serviceId, workloadId | Danh tính triển khai hoặc workload đáng tin cậy |
-| Tenant | selectedTenantId, resourceTenantId | Tenant đã xác minh quyền truy cập và tenant thực tế của đối tượng |
-| Đại diện | delegationId, supportSessionId, scope, expiresAt | Tham chiếu và ảnh chụp các thuộc tính cần thiết của grant đã kiểm chứng |
-| Xác thực bổ sung | authenticationMethod, stepUpVerifiedAt | Từ thành phần xác thực có thẩm quyền, không từ cờ do client tự khai |
-| Quyền tại quyết định | evaluatedRoles, evaluatedPermissions, scope | Các quyền và phạm vi thực sự tham gia đánh giá |
-| Chính sách | policyVersion, decision, reasonCode | Kết quả của bộ kiểm tra quyền và quy tắc nghiệp vụ |
-| Hành động và đối tượng | action, resourceType, resourceId | Tên hành động chuẩn hóa và định danh đối tượng phù hợp |
-| Liên kết yêu cầu | requestId, commandId, traceId, causationId | Mã do hệ thống sinh hoặc giá trị chuyển tiếp được kiểm soát |
-| Thời gian | occurredAt, decisionAt, recordedAt | Đồng hồ máy chủ; phân biệt thời điểm quyết định với thời điểm ghi nhận |
-| Nguồn kết nối | sourceAddress, trustedClientId | Chỉ ghi khi cần; xác định nguồn qua cấu hình proxy đáng tin cậy |
-| Kết quả nghiệp vụ | outcome, resourceVersionBefore, resourceVersionAfter | Kết quả thực tế của giao dịch hoặc kết quả từ chối |
+| Subject identity | principalId, principalType, identityIssuer | Verified authentication result; use issuer and subject pair if subjects are not globally unique |
+| Initiation source | initiatingActorId, initiatingActorType | From direct request or verified forwarding chain |
+| Effective subject | effectiveSubjectId | From permission model and verified delegation relationship |
+| Execution | serviceId, workloadId | Trusted deployment or workload identity |
+| Tenant | selectedTenantId, resourceTenantId | Verified accessible tenant and actual tenant of the target object |
+| Delegation | delegationId, supportSessionId, scope, expiresAt | Reference and necessary attribute snapshot of the verified grant |
+| Step-up authentication | authenticationMethod, stepUpVerifiedAt | From authoritative authentication component, not client-declared flags |
+| Permissions at decision | evaluatedRoles, evaluatedPermissions, scope | Roles/permissions and scope actually participating in evaluation |
+| Policy | policyVersion, decision, reasonCode | Outcome of authorization and business-rule checks |
+| Action and target | action, resourceType, resourceId | Standardized action name and appropriate object identifier |
+| Request correlation | requestId, commandId, traceId, causationId | System-generated IDs or controlled propagated values |
+| Timing | occurredAt, decisionAt, recordedAt | Server clock; distinguish decision time from recording time |
+| Connection source | sourceAddress, trustedClientId | Record only when needed; determine source via trusted proxy configuration |
+| Business outcome | outcome, resourceVersionBefore, resourceVersionAfter | Actual transaction outcome or denial outcome |
 
-### 4.1. Snapshot quyền khác với danh sách quyền hiện tại
+### 4.1. Permission snapshot vs. current permission list
 
-Sau ba tháng, u-17 có thể đã chuyển phòng ban hoặc bị khóa tài khoản. Nếu lúc điều tra mới truy vấn vai trò hiện tại rồi suy ra quyền ở quá khứ, kết luận có thể sai.
+Three months later, u-17 might have switched departments or had their account locked. Querying current roles during an investigation to infer past permissions can yield wrong conclusions.
 
-Cần lưu những thông tin đã tham gia quyết định tại thời điểm hành động:
+Capture the information that participated in the decision at the time of the action:
 
-- Danh tính và phạm vi tenant đã được xác minh.
-- Vai trò hoặc permission liên quan, cùng phạm vi áp dụng.
-- Phiên bản chính sách và mã lý do.
-- Tham chiếu hoặc snapshot cần thiết của grant đại diện.
-- Bằng chứng đã xác minh về xác thực bổ sung nếu quy tắc yêu cầu.
+- Verified identity and tenant scope.
+- Relevant roles or permissions, along with their applicable scope.
+- Policy version and reason code.
+- Reference or necessary snapshot of the delegation grant.
+- Verified evidence of step-up authentication if required by rule.
 
-Không nhất thiết sao chép toàn bộ hồ sơ người dùng hoặc mọi quyền của họ. Một bộ policy có phiên bản nhưng phụ thuộc vào cấu hình động như hạn mức phê duyệt vẫn cần ghi hạn mức đã dùng, hoặc tham chiếu tới một phiên bản cấu hình được giữ lại và bảo vệ. Chỉ có **policyVersion** chưa chắc đủ để tái dựng quyết định.
+It is unnecessary to copy the entire user profile or every permission they hold. A versioned policy that depends on dynamic configuration such as approval limits still needs to record the limit used, or reference a preserved and protected configuration version. Having only **policyVersion** may not suffice to reconstruct the decision.
 
-### 4.2. IP và User-Agent không phải danh tính
+### 4.2. IP and User-Agent are not identities
 
-Địa chỉ IP có thể thuộc NAT hoặc proxy; User-Agent có thể bị giả. Các trường này hỗ trợ điều tra nguồn truy cập nhưng không được thay cho định danh đã xác thực.
+IP addresses may belong to NAT or proxies; User-Agent strings can be spoofed. These fields assist in investigating access origins but must not substitute for authenticated identifiers.
 
-Tương tự, không lấy phần tử đầu tiên của **X-Forwarded-For** làm bằng chứng nguồn truy cập nếu chưa xác định và cấu hình chuỗi proxy đáng tin cậy. Chỉ nhận thông tin chuyển tiếp theo chính sách của hạ tầng; phân loại độ tin cậy rõ ràng.
+Similarly, do not treat the first element of **X-Forwarded-For** as origin evidence unless the trusted proxy chain has been defined and configured. Accept forwarded information only per infrastructure policy; clearly classify trust levels.
 
-### 4.3. Giá trị chưa xác minh phải được phân loại riêng
+### 4.3. Unverified values must be categorized separately
 
-Yêu cầu chưa xác thực không có authenticated actor hợp lệ. Nếu cần ghi tên đăng nhập mà client thử sử dụng, có thể lưu một trường riêng như **claimedLogin**, có giới hạn độ dài và quyền truy cập phù hợp.
+Unauthenticated requests have no valid authenticated actor. If recording the login name the client attempted to use is needed, store it in a separate field such as **claimedLogin**, with appropriate length limits and access control.
 
-Không ghi giá trị đó vào **authenticatedPrincipalId**. Dấu hiệu “client tự khai” và “hệ thống đã xác minh” phải khác nhau trong schema, không chỉ khác nhau trong chú thích dành cho người đọc.
+Never write that value into **authenticatedPrincipalId**. Markers for "client-claimed" and "system-verified" must be distinct in the schema, not merely in comments for human readers.
 
-## 5. Ranh giới tin cậy và thời điểm chụp ngữ cảnh
+## 5. Trust boundaries and context capture timing
 
-Ngữ cảnh tác nhân được xây dựng ở phía máy chủ sau khi xác thực và được bổ sung khi có đủ dữ liệu để kiểm tra quyền trên đối tượng.
+Actor context is constructed on the server after authentication and enriched once enough data is available to evaluate object-level permissions.
 
 ~~~mermaid
 sequenceDiagram
@@ -171,50 +171,50 @@ sequenceDiagram
     participant P as Policy
     participant D as Database
     participant J as Audit
-    C->>A: Lệnh phê duyệt và thông tin xác thực
-    A->>A: Xác thực, xác minh tenant và đại diện
-    A->>D: Đọc đối tượng với cơ chế kiểm soát cạnh tranh
-    A->>P: Chủ thể đã xác minh, đối tượng, hành động
-    P-->>A: Quyết định, lý do, phiên bản chính sách
-    A->>A: Tạo snapshot actor context cho quyết định này
-    alt Được phép và cập nhật thành công
-        A->>D: Cập nhật nghiệp vụ + audit outbox cùng giao dịch
+    C->>A: Approval command and credentials
+    A->>A: Authenticate, verify tenant and delegation
+    A->>D: Read object with concurrency control
+    A->>P: Verified subject, object, action
+    P-->>A: Decision, reason, policy version
+    A->>A: Create actor context snapshot for this decision
+    alt Allowed and update succeeds
+        A->>D: Business update + audit outbox in same transaction
         D-->>A: Commit
-        A-->>C: Thành công
-        D-->>J: Chuyển sự kiện đã commit qua publisher
-    else Bị từ chối
-        A->>J: Ghi sự kiện từ chối theo đường ghi độc lập
-        A-->>C: Trả kết quả từ chối
+        A-->>C: Success
+        D-->>J: Forward committed event via publisher
+    else Denied
+        A->>J: Record denial event via independent write path
+        A-->>C: Return denial result
     end
 ~~~
 
-Sơ đồ mô tả luồng logic; một tiến trình publisher thực hiện việc đọc outbox và chuyển sự kiện. Cơ sở dữ liệu không tự gửi sự kiện nếu chưa có cơ chế tương ứng.
+The diagram depicts the logical flow; a publisher process reads the outbox and forwards events. The database does not emit events on its own without a corresponding mechanism.
 
-### 5.1. Đừng tin header chỉ vì nó có tên nội bộ
+### 5.1. Do not trust a header just because it has an internal-looking name
 
-Các trường **X-User-Id**, **X-Tenant-Id**, **X-Role** không đáng tin nếu client có thể tự gửi chúng.
+Fields like **X-User-Id**, **X-Tenant-Id**, and **X-Role** are untrusted if clients can supply them directly.
 
-Nếu gateway truyền ngữ cảnh danh tính xuống backend, cần có ranh giới rõ ràng:
+If a gateway forwards identity context to a backend, clear boundaries are required:
 
-- Gateway xác thực chủ thể và loại bỏ hoặc ghi đè các header danh tính do client gửi.
-- Backend chỉ nhận thông tin danh tính theo cơ chế đã thiết kế từ gateway hoặc workload đáng tin cậy.
-- Đường truy cập thẳng tới backend cũng phải được kiểm soát; chỉ “có gateway phía trước” chưa đủ.
-- Backend vẫn kiểm tra quyền và quy tắc nghiệp vụ phù hợp với đối tượng.
-- Nguồn gốc và ý nghĩa của các trường chuyển tiếp phải được thống nhất.
+- The gateway authenticates the subject and strips or overwrites client-supplied identity headers.
+- The backend accepts identity information only via the designed mechanism from trusted gateways or workloads.
+- Direct access paths to the backend must also be controlled; merely "having a gateway in front" is insufficient.
+- The backend still enforces permissions and business rules appropriate to the object.
+- The origin and semantics of forwarded fields must be agreed upon.
 
-Một token có chữ ký hợp lệ vẫn phải được kiểm tra issuer, audience, thời hạn và các điều kiện sử dụng liên quan. Chữ ký không biến mọi claim thành quyền phê duyệt mọi đối tượng.
+A token with a valid signature must still be checked for issuer, audience, expiration, and relevant usage conditions. A signature does not turn arbitrary claims into permission to approve any object.
 
-### 5.2. Cùng một snapshot cho kiểm tra quyền và ghi audit
+### 5.2. Same snapshot for permission checks and audit recording
 
-Giả sử ứng dụng kiểm tra quyền bằng tenant t-a nhưng sau đó logger lấy tenant t-b từ một context dùng chung đã bị thay đổi. Audit sẽ gắn sai phạm vi dù phép kiểm tra ban đầu đúng.
+Suppose an application checks permissions using tenant t-a, but the logger later reads tenant t-b from a mutated shared context. Audit will attach the wrong scope even though the initial check was right.
 
-Ngữ cảnh nên là dữ liệu bất biến, gắn với yêu cầu hoặc lệnh cụ thể. Snapshot audit phải phản ánh dữ liệu đã được policy sử dụng, không dựng lại bằng cách đọc vai trò, tenant hoặc phiên đại diện một lần nữa sau khi quyết định đã xong.
+Context should be immutable data bound to the specific request or command. The audit snapshot must reflect the exact data evaluated by policy, not be reconstructed by re-reading roles, tenants, or delegation sessions after the decision has finished.
 
-Các quy tắc liên quan đến trạng thái, phiên bản hoặc người tạo đối tượng cần được đánh giá trên dữ liệu đủ nhất quán với thao tác cập nhật. Nếu có cập nhật đồng thời, dùng cơ chế transaction, khóa hoặc kiểm tra phiên bản phù hợp. Audit ghi đúng người nhưng ghi một quyết định dựa trên trạng thái lỗi thời vẫn chưa đáp ứng mục tiêu bảo vệ nghiệp vụ.
+Rules involving state, version, or object creator must be evaluated on data sufficiently consistent with the update operation. Under concurrent updates, use appropriate transactions, locks, or version checks. An audit that records the right person while recording a decision based on stale state still fails business protection goals.
 
-## 6. Ví dụ bản ghi từ chối tự phê duyệt
+## 6. Example record of a denied self-approval
 
-Dưới đây là một schema minh họa do ứng dụng tự định nghĩa, không phải một chuẩn bắt buộc. Principal được xác thực ở ranh giới API công khai là u-17; refund-api là dịch vụ đang thực thi.
+Below is an illustrative application-defined schema, not a mandatory standard. The authenticated principal at the public API boundary is u-17; refund-api is the executing service.
 
 ~~~json
 {
@@ -266,19 +266,19 @@ Dưới đây là một schema minh họa do ứng dụng tự định nghĩa, k
 }
 ~~~
 
-Ở ví dụ này, số tiền được biểu diễn bằng đơn vị tiền tệ nhỏ nhất theo quy ước của ứng dụng; với VND trong ví dụ, một đơn vị là một đồng. Quy ước phải rõ để tránh diễn giải sai dữ liệu.
+In this example, the amount is expressed in the smallest currency unit by application convention; for VND here, one unit is one dong. Conventions must be explicit to avoid misinterpreting data.
 
-Bản ghi giải thích được rằng u-17 có permission liên quan nhưng vẫn bị từ chối do quy tắc tách biệt người yêu cầu và người phê duyệt. **Có quyền chức năng** và **được phép thực hiện một chuyển trạng thái cụ thể** là hai điều kiện khác nhau.
+The record explains that u-17 held the relevant permission yet was still denied due to the separation rule between requester and approver. **Having functional capability** and **being permitted to execute a specific state transition** are two distinct conditions.
 
-Các trường **businessFacts** chỉ chứa dữ liệu cần để giải thích quyết định. Trong tình huống truy cập trái tenant hoặc đối tượng không tồn tại, không tự đọc thêm dữ liệu ngoài phạm vi cho phép chỉ để điền đủ schema. Dùng định danh đối tượng được yêu cầu đã kiểm soát định dạng, mã lý do phù hợp và mức chi tiết mà hệ thống thực sự có quyền biết.
+The **businessFacts** fields contain only the data needed to explain the decision. In cross-tenant access or nonexistent-object scenarios, do not read extra out-of-scope data just to populate the schema. Use the format-validated requested object ID, an appropriate reason code, and only the level of detail the system is genuinely authorized to know.
 
-Bản ghi audit nội bộ có thể chi tiết hơn phản hồi cho client. Không trả nguyên bản ghi này ra API nếu nó làm lộ sự tồn tại của tài nguyên, quyền nội bộ hoặc dữ liệu của người khác.
+Internal audit records may be more detailed than client responses. Never return this raw record over the API if it reveals resource existence, internal permissions, or another party's data.
 
-## 7. Tổ chức mã Java để không ghi nhầm tác nhân
+## 7. Structuring Java code to avoid misattributing actors
 
-Ví dụ dưới đây là mã giả theo phong cách Java. Các lớp repository, policy, transaction và journal là hợp đồng minh họa, không phải API thư viện có sẵn.
+The example below is Java-style pseudocode. Repository, policy, transaction, and journal classes are illustrative contracts, not ready-made library APIs.
 
-Một command từ client chỉ mô tả thao tác được yêu cầu:
+A command from the client describes only the requested operation:
 
 ~~~java
 record ApproveRefundCommand(
@@ -288,7 +288,7 @@ record ApproveRefundCommand(
 ) {}
 ~~~
 
-Danh tính được truyền riêng từ thành phần xác thực và giải quyết đại diện có thẩm quyền:
+Identity is passed separately from the authoritative authentication and delegation-resolution component:
 
 ~~~java
 record VerifiedActor(
@@ -301,9 +301,9 @@ record VerifiedActor(
 ) {}
 ~~~
 
-Tên **VerifiedActor** không tự tạo ra tính an toàn. Chỉ thành phần đã xác thực và kiểm chứng quan hệ đại diện mới được tạo đối tượng này trong luồng xử lý; không deserialize nó trực tiếp từ body của client.
+The name **VerifiedActor** does not create safety by itself. Only the component that authenticated and verified the delegation relationship may construct this object in the processing flow; never deserialize it directly from the client request body.
 
-Một luồng xử lý có thể được tổ chức như sau:
+A processing flow can be structured as follows:
 
 ~~~java
 ApprovalResult approve(
@@ -314,12 +314,12 @@ ApprovalResult approve(
         Refund refund = refunds.findForUpdate(
             command.refundId(), actor.tenantId());
 
-        // Policy bao gồm quyền, tenant, đại diện, trạng thái,
-        // người yêu cầu và phiên bản mong đợi.
+        // Policy covers permission, tenant, delegation, state,
+        // requester, and expected version.
         Decision decision = policy.evaluateApproval(
             actor, refund, command.expectedVersion());
 
-        // Snapshot giữ đúng các dữ liệu đã dùng trong decision.
+        // Snapshot captures the exact data used in the decision.
         ActorAuditContext context =
             auditContext.snapshot(actor, decision);
 
@@ -337,14 +337,14 @@ ApprovalResult approve(
             command, context, decision,
             versionBefore, refund.version());
 
-        // Cùng transaction với cập nhật hoàn tiền.
+        // Same transaction as the refund update.
         auditOutbox.append(event);
 
         return ApprovalAttempt.approved(refund.id());
     });
 
     if (attempt.denied()) {
-        // Đường ghi bền vững riêng, sau khi transaction trên kết thúc.
+        // Separate durable write path, after the transaction above completes.
         denialJournal.record(attempt.denialEvent());
         throw new ApprovalDeniedException();
     }
@@ -353,180 +353,180 @@ ApprovalResult approve(
 }
 ~~~
 
-Các điều kiện của ví dụ:
+Conditions for this example:
 
-- **findForUpdate** phải dùng cách đọc và kiểm soát cạnh tranh phù hợp. Khi không tìm thấy đối tượng trong phạm vi tenant, policy tạo quyết định từ chối mà không giả định đối tượng tồn tại.
-- **policy.evaluateApproval** không chỉ kiểm tra role. Nó áp dụng business invariants và các điều kiện trên tài nguyên thực tế.
-- Các nhánh trong transaction trước khi cho phép không tạo thay đổi nghiệp vụ. Nhánh từ chối trả kết quả ra ngoài rồi mới phát sinh lỗi cho client.
-- **refund.approveBy** chỉ lưu chủ thể hiệu lực theo mô hình miền. Audit vẫn giữ người thực hiện thật; nếu bảng nghiệp vụ cần truy vấn cả hai thì lưu hai trường có nghĩa rõ ràng.
-- **auditOutbox.append** và **refunds.save** phải tham gia cùng transaction. Thành công của hàm chỉ được trả sau khi transaction commit thành công.
-- **denialJournal.record** có đường lưu bền vững độc lập với transaction nghiệp vụ đã kết thúc. Không giả định một lệnh gọi logger thông thường bảo đảm điều này.
-- Mã chưa triển khai idempotency, chuyển tiếp liên dịch vụ hoặc toàn bộ nhánh lỗi; các phần đó cần hợp đồng riêng như các mục sau.
+- **findForUpdate** must use appropriate reading and concurrency control. When the object is not found within the tenant scope, policy produces a denial decision without assuming the object exists.
+- **policy.evaluateApproval** does not merely check roles. It enforces business invariants and conditions on the actual resource.
+- Branches inside the transaction prior to allowance make no business modifications. The denial branch returns its result outside before raising an error to the client.
+- **refund.approveBy** stores only the effective subject per the domain model. Audit still retains the actual operator; if the business table needs to query both, store two clearly defined fields.
+- **auditOutbox.append** and **refunds.save** must participate in the same transaction. Function success is returned only after the transaction commits.
+- **denialJournal.record** uses a durable storage path independent of the finished business transaction. Do not assume a standard logger call guarantees this.
+- The snippet does not yet implement idempotency, cross-service forwarding, or all error branches; those parts require separate contracts as covered in later sections.
 
-Lỗi hay gặp là ghi audit vào cùng transaction rồi ném exception để rollback toàn bộ. Kết quả là bản ghi từ chối cũng mất theo. Một lỗi khác là ghi “APPROVED” trước commit: nếu transaction thất bại, audit lại tuyên bố một thay đổi chưa từng có hiệu lực.
+A common mistake is writing the audit record inside the same transaction and then throwing an exception to roll everything back. Consequently, the denial record is lost as well. Another mistake is writing "APPROVED" before commit: if the transaction fails, audit claims a change that never took effect.
 
-Đối với sự kiện thành công cần tính nhất quán chặt với dữ liệu nghiệp vụ, outbox có thể giữ bản ghi cùng commit rồi chuyển tiếp sau. Đối với sự kiện từ chối hoặc lỗi, cần đường ghi riêng và quy tắc xử lý lỗi rõ ràng. Nếu journal bị lỗi, hệ thống không được báo rằng đã ghi thành công; lựa chọn từ chối thao tác, đưa vào bộ đệm bền vững hay phát cảnh báo phụ thuộc vào yêu cầu của loại hành động.
+For success events requiring tight consistency with business data, an outbox can hold the record in the same commit for subsequent forwarding. For denial or error events, a dedicated write path and clear error-handling rules are required. If the journal fails, the system must not report that it recorded successfully; choosing whether to reject the operation, buffer durably, or alert depends on the action type's requirements.
 
-## 8. Đại diện và impersonation: giữ được người thao tác thật
+## 8. Delegation and impersonation: preserving the real operator
 
-Cơ chế “đăng nhập như khách hàng” thường làm mất dấu tác nhân nếu ứng dụng thay toàn bộ danh tính hiện tại bằng khách hàng. Khi đó:
+"Log in as customer" mechanisms often erase the actor's trail if the application replaces the entire current identity with the customer's. When that happens:
 
-- Log chỉ ghi khách hàng dù nhân viên hỗ trợ là người thực hiện.
-- Quy tắc không tự phê duyệt có thể chỉ so sánh chủ thể hiệu lực.
-- Phiên hỗ trợ hết hạn nhưng công việc nền vẫn dùng dữ liệu đại diện cũ.
-- Một chuỗi chuyển tiếp làm mất grant hoặc mở rộng quyền ngoài phạm vi ban đầu.
+- Logs record only the customer even though a support agent performed the operation.
+- Anti-self-approval rules may compare only the effective subject.
+- A support session expires, yet background jobs continue using old delegation data.
+- A forwarding chain drops the grant or expands permissions beyond the initial scope.
 
-Ngữ cảnh đại diện nên ghi tham chiếu grant hoặc phiên hỗ trợ, chủ thể khởi tạo, chủ thể được đại diện, phạm vi đã xác minh và thông tin cần thiết về thời hạn. Nếu có nhiều bước ủy quyền, cần giữ chuỗi có giới hạn và kiểm chứng từng quan hệ; không chấp nhận một danh sách actor do client tùy ý gửi.
+Delegation context should record the grant or support session reference, initiating subject, represented subject, verified scope, and necessary expiration info. When multiple delegation steps occur, maintain a bounded chain and verify each relationship; never accept an arbitrary actor list sent by the client.
 
-Chẳng hạn, u-17 là người tạo hoàn tiền. Nếu u-17 có thể đại diện cho manager-42, việc chỉ kiểm tra **effectiveSubjectId != requestedBy** sẽ cho kết quả sai về tính độc lập. Chính sách phê duyệt cần xét người thao tác thật và chuỗi đại diện theo mô hình tách biệt nhiệm vụ.
+For instance, u-17 created the refund. If u-17 can act on behalf of manager-42, checking only **effectiveSubjectId != requestedBy** yields a false answer about independence. Approval policies must examine the real operator and delegation chain per the separation-of-duties model.
 
-Một lựa chọn nghiệp vụ là cấm phê duyệt hoàn tiền trong phiên impersonation. Nếu tổ chức cho phép một số hình thức ủy quyền phê duyệt, phải mô hình hóa rõ ai được đại diện, phạm vi nào và điều kiện độc lập nào còn phải được thỏa mãn. Audit phải ghi đúng chế độ đó; không dùng việc có audit để thay thế điều kiện cho phép.
+One business option is prohibiting refund approvals during impersonation sessions. If the organization permits certain forms of delegated approval, it must explicitly model who may be represented, within what scope, and what independence conditions must still hold. Audit must accurately record that mode; never use audit existence to substitute for authorization conditions.
 
-Trường **reason** do nhân viên nhập có thể cung cấp ngữ cảnh điều tra, nhưng không phải bằng chứng rằng họ có quyền. Mã ticket hỗ trợ cũng cần được kiểm chứng nếu nó là điều kiện của chính sách.
+A staff-entered **reason** field provides investigative context, not proof that they are authorized. Support ticket codes must also be verified if they are a policy condition.
 
-## 9. Qua nhiều dịch vụ và tác vụ bất đồng bộ
+## 9. Across multiple services and asynchronous jobs
 
-Xét chuỗi:
+Consider the chain:
 
 ~~~text
-u-17 -> refund-api -> hàng đợi -> refund-worker -> payment-service
+u-17 -> refund-api -> queue -> refund-worker -> payment-service
 ~~~
 
-Tại refund-api, principal trực tiếp có thể là u-17. Tại payment-service, principal trực tiếp thường là workload của refund-worker. Nếu chỉ giữ principal hiện tại, người điều tra không biết ai đã khởi tạo nghiệp vụ; nếu chỉ giữ u-17, họ không biết workload nào đã thực thi bước thanh toán.
+At refund-api, the direct principal may be u-17. At payment-service, the direct principal is usually the refund-worker workload. Retaining only the immediate principal prevents investigators from knowing who initiated the business action; retaining only u-17 hides which workload executed the payment step.
 
-Mỗi bước cần giữ mạch liên kết và bổ sung thông tin của ranh giới hiện tại:
+Each step must preserve the correlation chain and add information about the current boundary:
 
-- Danh tính workload gửi hoặc thực thi bước này.
-- Tác nhân khởi tạo và chủ thể hiệu lực có nguồn gốc đã kiểm chứng.
-- Tham chiếu đại diện còn có ý nghĩa với bước này.
-- Command ID, message ID, causation ID và tham chiếu sự kiện trước.
-- Thời điểm chấp nhận yêu cầu, thời điểm xử lý, số lần thử và quyết định ở bước hiện tại.
+- Identity of the workload sending or executing this step.
+- Initiating actor and effective subject with verified origin.
+- Delegation reference still meaningful to this step.
+- Command ID, message ID, causation ID, and prior event reference.
+- Request acceptance timestamp, processing timestamp, attempt count, and decision at the current step.
 
-Không tin một trường **initiatingActorId** trong message chỉ vì message nằm trong hàng đợi. Cần kiểm soát producer, xác thực nguồn và bảo vệ tính toàn vẹn của envelope theo kiến trúc. Dịch vụ nhận vẫn kiểm tra quyền gọi của workload và điều kiện nghiệp vụ của bước mình chịu trách nhiệm.
+Do not trust an **initiatingActorId** field inside a message solely because the message came from a queue. Producer control, source authentication, and envelope integrity protection must be enforced per the architecture. The receiving service still checks the workload's calling permissions and the business conditions of the step it owns.
 
-### 9.1. Quyền được đánh giá lúc nào?
+### 9.1. When are permissions evaluated?
 
-Cần xác định rõ một công việc dùng thẩm quyền đã được chấp nhận ở thời điểm enqueue, hay phải kiểm tra lại khi thực thi:
+Clarify whether a job uses authority accepted at enqueue time or must re-verify at execution time:
 
-- **Chấp nhận quyền tại thời điểm nhận lệnh:** lưu quyết định hoặc bản ủy quyền có phạm vi và thời hạn phù hợp. Worker kiểm tra lệnh còn hợp lệ và chưa bị hủy theo chính sách.
-- **Kiểm tra lại tại thời điểm thực thi:** worker đánh giá quyền hiện tại trước khi tạo tác động. Audit ghi cả nguồn khởi tạo ban đầu và quyết định mới.
+- **Authorize at intake time:** store the decision or a scoped, time-bounded authorization. The worker verifies the command remains valid and uncanceled per policy.
+- **Re-verify at execution time:** the worker evaluates current permissions before producing effects. Audit records both the original initiation source and the new decision.
 
-Đây là lựa chọn nghiệp vụ. Không tự suy ra rằng một token còn hạn hoặc một message cũ luôn cho phép thanh toán. Cũng không nên lưu access token hay refresh token vào audit để “dùng lại sau”.
+This is a business choice. Never assume an unexpired token or an old message always authorizes payment. Nor should access tokens or refresh tokens be stored in audit logs to "reuse later."
 
-Nếu tác vụ bị từ chối do quyền đã bị thu hồi, sự kiện phải thể hiện người khởi tạo ban đầu, workload thực thi và lý do từ chối tại thời điểm chạy.
+If a job is denied because permissions were revoked, the event must show the original initiator, executing workload, and denial reason at runtime.
 
-### 9.2. Không dùng thread-local như nguồn sự thật duy nhất
+### 9.2. Do not use thread-locals as the single source of truth
 
-Trong ứng dụng Java dùng thread pool, callback hoặc luồng phản ứng, công việc sau có thể chạy trên thread khác, hoặc thread cũ được tái sử dụng cho người dùng khác.
+In Java applications using thread pools, callbacks, or reactive streams, subsequent work may run on another thread, or an old thread may be reused for another user.
 
-MDC có thể giúp thêm trường vào application log, nhưng không nên là nguồn duy nhất để quyết định ai có quyền hoặc ai là actor của audit. Nên truyền ngữ cảnh bất biến một cách tường minh hoặc dùng cơ chế propagation có hợp đồng rõ ràng. Context gắn với thread cần được dọn trong **finally** và được kiểm tra qua các đường bất đồng bộ.
+MDC can help attach fields to application logs, but it should not be the sole source deciding who holds permissions or who the audit actor is. Pass immutable context explicitly or use propagation mechanisms with clear contracts. Thread-bound context must be cleared in **finally** blocks and tested across asynchronous boundaries.
 
-Một bản ghi của tenant t-b mang **actorId** từ yêu cầu trước của tenant t-a là lỗi audit nghiêm trọng, dù chỉ xuất hiện trong một số lần xử lý đồng thời.
+A record for tenant t-b carrying an **actorId** from a prior request of tenant t-a is a severe audit bug, even if it occurs only occasionally under concurrency.
 
-## 10. Yêu cầu trùng, retry và idempotency
+## 10. Duplicate requests, retries, and idempotency
 
-Cần phân biệt **lần thử thực hiện** với **tác động nghiệp vụ đã commit**.
+Distinguish **execution attempts** from **committed business effects**.
 
-Giả sử client gọi phê duyệt ba lần vì timeout:
+Suppose a client calls approve three times due to timeouts:
 
-- Có thể có ba sự kiện ghi nhận các lần thử hoặc quyết định tương ứng.
-- Chỉ được có số lần chuyển trạng thái có hiệu lực theo hợp đồng idempotency, thường là một cho cùng lệnh.
-- Các sự kiện phải liên kết được với command và kết quả ban đầu.
-- Lần trả lại kết quả đã có không được ghi như một lần phê duyệt mới.
+- There may be three events recording the respective attempts or decisions.
+- Only the number of effective state transitions permitted by the idempotency contract may occur, usually one for the same command.
+- Events must link to the original command and result.
+- Returning an already existing result must not be recorded as a new approval.
 
-Idempotency key không phải bằng chứng về danh tính hoặc quyền. Trước khi trả kết quả đã lưu, vẫn phải kiểm tra người gọi có quyền nhận kết quả trong phạm vi tương ứng.
+An idempotency key is not proof of identity or permission. Before returning a stored result, verify that the caller is authorized to receive the result in the corresponding scope.
 
-Phạm vi chống trùng có thể bao gồm tenant, loại hành động, chủ thể phù hợp và khóa. Khi hành động phụ thuộc vào danh tính người khởi tạo hoặc quan hệ đại diện, hợp đồng cần xử lý cả các khác biệt đó. Không có một tổ hợp khóa phù hợp cho mọi hệ thống.
+Deduplication scope typically includes tenant, action type, appropriate subject, and key. When an action depends on initiating identity or delegation relationship, the contract must account for those differences too. No single key combination fits every system.
 
-Ví dụ, u-18 dùng lại key của u-17 không được nhận kết quả nhạy cảm của u-17 chỉ vì chuỗi key trùng nhau. Việc cùng người gọi dùng một key với payload hoặc ngữ cảnh đại diện khác cũng phải được xử lý theo quy tắc xung đột đã định nghĩa.
+For instance, u-18 reusing u-17's key must not receive u-17's sensitive result merely because the key strings match. The same caller reusing a key with a different payload or delegation context must also be handled per defined conflict rules.
 
-Trong audit có thể ghi:
+Audit can record:
 
 ~~~text
 attemptId           = attempt-3
 commandId           = cmd-882
 outcome             = REPLAYED_RESULT
 originalEventId     = evt-approved-91
-currentCaller       = danh tính đã xác minh của lần gọi này
-originalActor       = lấy từ bản ghi gốc được bảo vệ, nếu cần giải thích
-businessEffectCount = không tăng do lần replay
+currentCaller       = verified identity of this call
+originalActor       = taken from protected original record, if needed for explanation
+businessEffectCount = does not increment due to replay
 ~~~
 
-Đây là cách minh họa ý nghĩa, không phải yêu cầu phải có trường đếm trong schema. Bản ghi gốc giữ nguyên actor ban đầu; lần gọi lại có actor context riêng. Không sửa actor của sự kiện cũ thành người gọi lần gần nhất.
+This illustrates semantics, not a requirement to have a counter field in the schema. The original record keeps the original actor; the replay call has its own actor context. Never overwrite the old event's actor with the latest caller.
 
-Publisher outbox và consumer cũng có thể giao nhận lặp. Dùng định danh sự kiện ổn định cùng cơ chế chống trùng phù hợp để không biến một sự kiện đã commit thành nhiều tác động hoặc nhiều bản ghi biểu thị những lần phê duyệt khác nhau.
+Outbox publishers and consumers can also deliver duplicates. Use stable event identifiers and appropriate deduplication so a single committed event is never turned into multiple effects or multiple records representing distinct approvals.
 
-## 11. Dữ liệu nhạy cảm, tính toàn vẹn và giới hạn của bằng chứng
+## 11. Sensitive data, integrity, and limits of evidence
 
-### 11.1. Thu thập vừa đủ
+### 11.1. Collect just enough
 
-Không ghi access token, refresh token, cookie phiên, mật khẩu, OTP, khóa API hoặc toàn bộ header xác thực. Không lưu nguyên credential đại diện vào audit.
+Do not log access tokens, refresh tokens, session cookies, passwords, OTPs, API keys, or full authorization headers. Never store raw delegation credentials in audit logs.
 
-Ưu tiên ID ổn định và tham chiếu được kiểm soát thay vì sao chép email, số điện thoại, địa chỉ hoặc hồ sơ đầy đủ. Ngay cả định danh nội bộ và IP cũng có thể là dữ liệu nhạy cảm; quyền đọc, thời gian lưu và mục đích sử dụng phải được xác định.
+Prefer stable IDs and controlled references over copying emails, phone numbers, addresses, or complete profiles. Even internal identifiers and IP addresses can be sensitive data; read permissions, retention periods, and intended usage must be defined.
 
-Không nhúng toàn bộ request body nếu chỉ cần biết ai sửa giá, sửa đối tượng nào, từ giá nào sang giá nào và theo quyền nào. Với ghi chú tự do, giới hạn độ dài, dùng dữ liệu có cấu trúc và xử lý ký tự điều khiển để tránh log injection. Giao diện xem audit phải escape nội dung khi hiển thị.
+Do not embed the entire request body if you only need to know who edited a price, which object was edited, from what price to what price, and under what permission. For free-form notes, enforce length limits, use structured data, and handle control characters to prevent log injection. Audit viewing interfaces must escape content on display.
 
-### 11.2. Bảo vệ đường ghi và đường đọc
+### 11.2. Protect write paths and read paths
 
-Một schema tốt không giúp nhiều nếu client được gửi sự kiện “đã phê duyệt” trực tiếp vào cùng kho audit mà không kiểm soát nguồn.
+A good schema helps little if clients can send an "approved" event directly into the same audit store without source controls.
 
-Cần giới hạn thành phần được phát sự kiện, ghi nhận nguồn phát và bảo vệ tính toàn vẹn khi chuyển tiếp. Quyền đọc lịch sử audit cũng phải có phạm vi; người có quyền xem một hoàn tiền chưa chắc được xem toàn bộ thông tin nhân viên hỗ trợ hoặc hoạt động liên tenant.
+Restrict which components may emit events, record the emission source, and protect integrity in transit. Read permissions on audit history must also be scoped; someone permitted to view a refund is not necessarily allowed to view all support agent details or cross-tenant activity.
 
-Cơ chế lưu chỉ thêm, phân quyền tách biệt hoặc xác thực tính toàn vẹn có thể hỗ trợ phát hiện sửa đổi. Nếu dùng hash chain hay chữ ký, phải quản lý khóa và điểm kiểm chứng phù hợp. Một chuỗi hash mà kẻ tấn công có thể sửa toàn bộ rồi tính lại không tự tạo bằng chứng chống sửa đổi.
+Append-only storage, segregated permissions, or integrity verification can assist tamper detection. If using hash chains or signatures, manage keys and verification points properly. A hash chain that an attacker can modify entirely and recompute does not by itself create tamper-evident proof.
 
-### 11.3. Thời gian và thứ tự cần được giải thích
+### 11.3. Time and ordering must be explainable
 
-Ghi thời gian theo một quy ước thống nhất, chẳng hạn UTC, và phân biệt:
+Record timestamps using a uniform convention, such as UTC, and distinguish:
 
-- Thời điểm sự kiện hoặc quyết định xảy ra.
-- Thời điểm kho audit nhận bản ghi.
-- Thời điểm message được xử lý nếu có trì hoãn.
+- When the event or decision occurred.
+- When the audit store ingested the record.
+- When a message was processed if delayed.
 
-Timestamp ở các dịch vụ có thể lệch hoặc đến không đúng thứ tự. Dùng thêm phiên bản tài nguyên, command ID và liên kết nhân quả để dựng chuỗi thao tác. Một trace ID dùng chung giúp liên kết, nhưng không chứng minh hai sự kiện có cùng quyền hoặc cùng tác nhân đã xác minh.
+Timestamps across services can drift or arrive out of order. Additionally use resource versions, command IDs, and causal links to reconstruct the sequence of operations. A shared trace ID helps correlate, but does not prove two events share the same permissions or the same verified actor.
 
-### 11.4. Ghi nhận không đồng nghĩa quan sát được mọi thao tác
+### 11.4. Recording does not equal observing every operation
 
-Nếu người có quyền truy cập cơ sở dữ liệu sửa giá trực tiếp, bản ghi actor ở tầng API không tự xuất hiện. Cần nhận diện đường tác động ngoài ứng dụng và bổ sung nguồn audit tương ứng theo phạm vi hệ thống.
+If someone with database access edits a price directly, an API-layer actor record does not appear automatically. Identify modification paths outside the application and add corresponding audit sources per system scope.
 
-Nếu một tài khoản bị chiếm đoạt, audit có thể chứng minh hệ thống đã xử lý hành động dưới danh tính đó và phương thức xác thực nào đã được dùng. Nó không tự chứng minh chủ tài khoản thực sự chủ động thực hiện hành động. Kết luận điều tra cần tôn trọng giới hạn này.
+If an account is compromised, audit can prove the system processed the action under that identity and which authentication method was used. It does not by itself prove the real account owner deliberately performed the action. Investigative conclusions must respect this limitation.
 
-## 12. Tình huống kiểm thử khi triển khai
+## 12. Test scenarios during implementation
 
-Các tình huống dưới đây dùng để thiết kế kiểm thử cho một triển khai thực tế. Chúng không hàm ý mã giả trong bài đã được chạy.
+The scenarios below are for designing tests for a real implementation. They do not imply the pseudocode in this lesson has been executed.
 
-| Tình huống | Hành vi nghiệp vụ cần xác minh | Bằng chứng actor context cần có |
+| Scenario | Business behavior to verify | Actor context evidence required |
 |---|---|---|
-| Client gửi actorId của quản lý | Không dùng trường tự khai để nâng quyền hoặc vượt quy tắc | Principal và người khởi tạo vẫn là người đã xác thực |
-| Người tạo tự phê duyệt | Bị chặn dù có permission phê duyệt | Quy tắc bị vi phạm, người yêu cầu và actor đã xác minh |
-| Thay tenant hoặc ID đối tượng | Không thao tác hoặc lấy kết quả ngoài phạm vi | Tenant đã xác minh, định danh được yêu cầu và mã lý do phù hợp |
-| Nhân viên đại diện khách hàng | Chỉ cho phép trong phạm vi grant hoặc phiên hỗ trợ | Cả nhân viên, chủ thể hiệu lực và tham chiếu đại diện |
-| Dùng đại diện để tự phê duyệt | Không tạo ra tính độc lập giả | Người thao tác thật và quan hệ đại diện đã tham gia quyết định |
-| Quyền đổi sau khi enqueue | Hành vi đúng mô hình đánh giá quyền đã chọn | Quyết định lúc nhận lệnh và lúc thực thi khi có yêu cầu |
-| Hai yêu cầu đồng thời | Không tạo chuyển trạng thái trái invariant | Actor từng lần thử, phiên bản quan sát và kết quả commit |
-| Retry cùng lệnh | Không tạo thêm tác động nghiệp vụ | Lần replay liên kết kết quả gốc, actor gốc không bị sửa |
-| Người khác dùng cùng key | Không lộ kết quả hoặc nhận nhầm quyền | Actor hiện tại, phạm vi kiểm tra và kết quả từ chối hoặc xung đột |
-| Transaction rollback | Không xuất hiện sự kiện khẳng định thành công đã commit | Sự kiện từ chối hoặc lỗi có ngữ nghĩa riêng khi cần |
-| Worker nhận lại message | Không tạo lại tác động đã hoàn tất | Message hoặc event ID ổn định, workload và mạch khởi tạo |
-| Thread pool dùng lại thread | Không trộn người dùng hoặc tenant | Actor context của từng yêu cầu được cô lập |
-| Yêu cầu chưa xác thực | Không gán tên tự khai thành actor đã xác thực | Actor chưa xác định; dữ liệu tự khai ở trường riêng nếu cần |
-| Ghi chú chứa xuống dòng hoặc HTML | Không tạo dòng log giả hay mã hiển thị có hại | Nội dung được giới hạn, ghi có cấu trúc và hiển thị an toàn |
-| Journal hoặc publisher gặp lỗi | Không báo sai mức bảo đảm audit | Outbox còn dữ liệu để chuyển tiếp hoặc có tín hiệu lỗi phù hợp |
+| Client sends manager's actorId | Does not use self-declared field to escalate privilege or bypass rules | Principal and initiator remain the authenticated user |
+| Creator attempts self-approval | Blocked despite holding approval permission | Violated rule, requester, and verified actor |
+| Change tenant or target object ID | Does not operate on or fetch out-of-scope results | Verified tenant, requested identifier, and appropriate reason code |
+| Staff acting on behalf of customer | Allowed only within grant or support session scope | Both staff member, effective subject, and delegation reference |
+| Use delegation for self-approval | Does not create fake independence | Real operator and delegation relationship involved in decision |
+| Permissions change after enqueue | Behavior matches chosen permission evaluation model | Decision at command intake and at execution when required |
+| Two concurrent requests | No state transition violating invariant | Actor of each attempt, observed version, and commit result |
+| Retry same command | No additional business effect | Replay links to original result; original actor unmodified |
+| Another user uses same key | No result leakage or misattributed permission | Current actor, scope check, and rejection or conflict outcome |
+| Transaction rollback | No event asserting committed success appears | Denial or error event with distinct semantics when needed |
+| Worker redelivers message | Does not re-create completed effect | Stable message or event ID, workload, and initiation chain |
+| Thread pool reuses thread | Does not mix users or tenants | Actor context per request is isolated |
+| Unauthenticated request | Does not assign claimed name as authenticated actor | Actor unidentified; self-declared data in separate field if needed |
+| Note contains newlines or HTML | No forged log lines or harmful display markup | Content bounded, structured, and safely displayed |
+| Journal or publisher fails | Does not misreport audit assurance level | Outbox retains data for forwarding or emits appropriate error signal |
 
-Khi kiểm thử, cần đối chiếu hành vi nghiệp vụ với nội dung audit. Chỉ kiểm tra “có một dòng log” không phát hiện được các lỗi như đúng quyền nhưng sai actor, đúng actor nhưng sai tenant, hoặc ghi thành công trước khi transaction rollback.
+During testing, cross-check business behavior against audit contents. Checking only that "a log line exists" fails to catch bugs like right permission but wrong actor, right actor but wrong tenant, or logging success before transaction rollback.
 
-## 13. Checklist thiết kế cho một hành động nhạy cảm
+## 13. Design checklist for a sensitive action
 
-Trước khi áp dụng vào hành động sửa giá, chuyển tiền, phê duyệt hoặc thay đổi quyền, hãy trả lời:
+Before applying to price edits, money transfers, approvals, or permission changes, answer:
 
-1. Danh tính nào được xác thực tại từng ranh giới, và nguồn nào có thẩm quyền xác nhận?
-2. Người khởi tạo, chủ thể hiệu lực và dịch vụ thực thi có được phân biệt không?
-3. Tenant và quyền theo đối tượng có được xác minh bằng dữ liệu có thẩm quyền không?
-4. Ngữ cảnh đại diện có giữ được người thao tác thật, phạm vi và điều kiện tách biệt nhiệm vụ không?
-5. Bản ghi có dùng đúng snapshot đã tham gia quyết định, gồm phiên bản chính sách và các dữ kiện cần thiết không?
-6. Sự kiện thành công có nhất quán với commit; sự kiện từ chối có sống được qua rollback không?
-7. Qua hàng đợi, có bảo toàn nguồn khởi tạo, nguồn thực thi và quy tắc đánh giá quyền theo thời điểm không?
-8. Retry có liên kết kết quả gốc mà không sửa actor cũ hoặc lộ dữ liệu cho người khác không?
-9. Dữ liệu đã đủ để điều tra mà không chứa credential, payload dư thừa hoặc thông tin vượt phạm vi không?
-10. Người đọc audit có hiểu được mức tin cậy, giới hạn bằng chứng và các đường tác động ngoài ứng dụng không?
+1. Which identity is authenticated at each boundary, and which source has authority to confirm it?
+2. Are initiating actor, effective subject, and executing service distinguished?
+3. Are tenant and object-level permissions verified using authoritative data?
+4. Does delegation context preserve the real operator, scope, and separation-of-duties conditions?
+5. Does the record use the exact snapshot involved in the decision, including policy version and necessary facts?
+6. Are success events consistent with commit; do denial events survive rollback?
+7. Across queues, are initiation origin, execution source, and point-in-time permission evaluation rules preserved?
+8. Do retries link to the original result without altering the old actor or leaking data to someone else?
+9. Is data sufficient for investigation without containing credentials, excess payloads, or out-of-scope info?
+10. Do audit readers understand the trust level, evidence limits, and modification paths outside the application?
 
-Một ngữ cảnh tác nhân có giá trị khi nó giải thích được ai đã được hệ thống xác minh, ai thực sự khởi tạo hoặc đại diện, trong phạm vi nào, theo quyết định nào và tạo ra kết quả gì. Thiết kế đó phải đi cùng việc thực thi invariants; việc lưu lịch sử không thể bù cho một quy tắc nghiệp vụ bị bỏ qua.
+Actor context is valuable when it explains who the system verified, who actually initiated or delegated, within what scope, under which decision, and with what outcome. That design must accompany invariant enforcement; storing history cannot compensate for a skipped business rule.

@@ -1,50 +1,50 @@
-# Thẩm quyền phản hồi chargeback (Chargeback response authority)
+# Chargeback Response Authority
 
-Trong chương **Chargeback Rules**, phản hồi chargeback là một hành động nghiệp vụ có thẩm quyền: ứng dụng có thể gửi bằng chứng bảo vệ giao dịch hoặc gửi một quyết định khác mà quy trình tranh chấp cho phép, chẳng hạn chấp nhận trách nhiệm. Nếu chỉ kiểm tra người gọi đã đăng nhập hoặc có vai trò quản trị chung, hệ thống có thể cho nhân viên thao tác nhầm tài khoản nhận tiền, bỏ qua bước duyệt, gửi bằng chứng đã bị thay đổi hoặc thực hiện hai quyết định mâu thuẫn cho cùng hồ sơ.
+In the **Chargeback Rules** chapter, responding to a chargeback is an authoritative business action: the application may submit evidence defending the transaction or submit another decision permitted by the dispute workflow, such as accepting liability. If the system only checks that the caller is logged in or holds a generic administrative role, it may allow staff to operate on the wrong payout account, bypass the approval step, submit modified evidence, or execute two conflicting decisions for the same case.
 
-Bài học sử dụng hệ thống bán hàng và nhà cung cấp thanh toán giả định. Tên trạng thái, vai trò, hành động và thời hạn là mô hình minh họa; khả năng phản hồi và ý nghĩa tài chính thực tế phải được ánh xạ theo hợp đồng tích hợp. Trọng tâm là bảo vệ business invariants bằng quyền theo đối tượng, state machine, phân tách nhiệm vụ, transaction, idempotency và kiểm thử lạm dụng logic.
+This lesson uses a hypothetical merchant system and payment provider. State names, roles, actions, and deadlines are illustrative models; actual response capabilities and financial meanings must be mapped according to the integration contract. The focus is on protecting business invariants with object-level authorization, state machines, separation of duties, transactions, idempotency, and logic abuse testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt quyền xem tranh chấp, chuẩn bị bằng chứng, duyệt, gửi phản hồi và chấp nhận trách nhiệm.
-- Ràng buộc thẩm quyền với tenant, tài khoản nhận tiền, payment gốc, hồ sơ và đợt phản hồi cụ thể.
-- Thiết kế phê duyệt gắn với đúng hành động và phiên bản bằng chứng, không thể tái sử dụng tùy ý.
-- Ngăn tự duyệt, gửi trực tiếp ngoài quy trình và hai quyết định mâu thuẫn chạy đồng thời.
-- Xử lý thu hồi quyền, deadline, retry và timeout mà không giả định tác động bên ngoài đã biến mất.
-- Xây dựng kiểm thử chứng minh ai đã được phép quyết định điều gì, trên hồ sơ nào và với nội dung nào.
+- Distinguish permissions for viewing disputes, preparing evidence, approving, submitting responses, and accepting liability.
+- Bind authority to a specific tenant, payout account, original payment, case, and response round.
+- Design approvals tied to the exact action and evidence version so they cannot be reused arbitrarily.
+- Prevent self-approval, direct out-of-band submission bypassing workflow, and two conflicting decisions running concurrently.
+- Handle permission revocation, deadlines, retries, and timeouts without assuming the external effect has disappeared.
+- Build tests proving who was allowed to decide what, on which case, and with what content.
 
-## 2. Phản hồi không phải quyền tự quyết kết quả tranh chấp
+## 2. Responding Is Not Authority to Decide the Dispute Outcome
 
-Chargeback trong bài là một quy trình tranh chấp giao dịch được xử lý qua bên ngoài ứng dụng. Hệ thống nội bộ có thể chuẩn bị hồ sơ và thực hiện những hành động mà tích hợp cho phép; nó không tự có quyền tuyên bố bên bán thắng chỉ vì đã gửi phản hồi.
+A chargeback in this lesson is a transaction dispute workflow processed externally to the application. The internal system can prepare the case file and perform actions permitted by the integration; it does not have authority to declare that the merchant won simply because a response was submitted.
 
-Phân biệt ba việc:
+Distinguish three activities:
 
-| Việc | Ý nghĩa | Nguồn thẩm quyền |
+| Activity | Meaning | Source of Authority |
 |---|---|---|
-| Chuẩn bị nội dung | Chọn và diễn giải bằng chứng liên quan | Vai trò nội bộ được cấp quyền trên hồ sơ |
-| Gửi hành động phản hồi | Gửi một quyết định hoặc bộ bằng chứng cụ thể | Phê duyệt nội bộ hợp lệ và khả năng tích hợp hiện tại |
-| Xác nhận kết quả tranh chấp | Ghi nhận kết quả bên ngoài đã được xác minh | Bằng chứng provider phù hợp với hồ sơ và giai đoạn |
+| Prepare content | Select and explain relevant evidence | Internal role granted permissions on the case |
+| Submit response action | Send a specific decision or evidence package | Valid internal approval and current integration capability |
+| Confirm dispute outcome | Record a verified external outcome | Provider evidence matching the case and stage |
 
-Không mở API cho client tự gửi `outcome = WON`, `chargebackRejected = true` hoặc `liability = 0` để kết thúc vụ việc. Các trường đó không phải kết luận đáng tin cậy của người gọi.
+Do not expose APIs allowing clients to send `outcome = WON`, `chargebackRejected = true`, or `liability = 0` to close the matter. Those fields are not authoritative conclusions from the caller.
 
-Tương tự, khách hàng có thể gửi khiếu nại trong ứng dụng, nhưng một yêu cầu như vậy không tự tạo thành hồ sơ chargeback chính thức ở provider. Cần phân biệt case chăm sóc khách hàng với case tranh chấp bên ngoài đã được xác thực và ánh xạ.
+Similarly, a customer may submit a complaint in the application, but such a request does not automatically constitute an official chargeback case at the provider. Customer support cases must be distinguished from verified and mapped external dispute cases.
 
-## 3. Thẩm quyền phải gắn với một đối tượng cụ thể
+## 3. Authority Must Be Bound to a Specific Object
 
-### 3.1. Chuỗi binding cần bảo vệ
+### 3.1. Binding Chain to Protect
 
 ```text
 Tenant
   -> Merchant account
-      -> Payment / capture gốc
+      -> Original payment / capture
           -> Provider dispute
               -> Response opportunity
                   -> Approved response command
 ```
 
-Một binding giả định:
+A hypothetical binding:
 
 ```text
 tenantId                   tenant_1
@@ -58,89 +58,89 @@ providerDisputeId          dispute_ext_301
 responseOpportunityId      opportunity_1
 ```
 
-`responseOpportunityId` là định danh nội bộ cho một cơ hội phản hồi được hệ thống xác định từ vòng đời tích hợp. Không để client tự tăng `round = 2` để tạo thêm quyền phản hồi.
+`responseOpportunityId` is an internal identifier for a response opportunity determined by the system from the integration lifecycle. Do not let the client increment `round = 2` on its own to create additional response authority.
 
-Không giả định mọi provider chỉ có đúng một lần gửi hoặc đều cho sửa phản hồi. Nếu tích hợp có nhiều giai đoạn, mỗi giai đoạn phải có quyền, trạng thái và binding tương ứng.
+Do not assume every provider allows only one submission or allows editing responses. If an integration has multiple stages, each stage must have corresponding permissions, states, and bindings.
 
-### 3.2. Có quyền với đơn chưa chắc có quyền với tranh chấp
+### 3.2. Permission on an Order Does Not Imply Permission on a Dispute
 
-Nhân viên hỗ trợ có thể xem order để trả lời khách nhưng không được quyền chấp nhận tổn thất hoặc gửi hồ sơ ra bên ngoài. Người mua có quyền với order của mình cũng không được đóng vai bên bán để gửi phản hồi chargeback.
+Support staff may view an order to answer a customer, yet have no authority to accept losses or submit files externally. A buyer who has access to their own order also must not act as the merchant to submit a chargeback response.
 
-Authorization cần trả lời:
+Authorization needs to answer:
 
 ```text
-actor có quyền thực hiện action
-trong tenant hiện tại
-trên merchant account được phân công
-đối với case cụ thể
-ở giai đoạn hiện tại
-với nội dung và tác động đã được duyệt
+does the actor have permission to perform the action
+within the current tenant
+on the assigned merchant account
+for the specific case
+at the current stage
+with the approved content and effect
 ```
 
-Một role rộng như `ADMIN` hoặc `PAYMENT_MANAGER` không diễn đạt đủ các giới hạn này.
+A broad role such as `ADMIN` or `PAYMENT_MANAGER` does not adequately express these constraints.
 
-### 3.3. Quyền kỹ thuật ở provider khác quyền nghiệp vụ
+### 3.3. Technical Permissions at the Provider Differ from Business Authority
 
-Một API key có thể đủ khả năng kỹ thuật để gửi phản hồi cho nhiều tài khoản. Điều đó không cho mọi người dùng backend quyền thao tác với các tài khoản đó.
+An API key may have technical capability to submit responses for multiple accounts. That does not give every backend user authority to operate on those accounts.
 
-Backend chọn cấu hình và credential từ binding đáng tin cậy. Không nhận `merchantAccountId`, `providerAccountHeader` hoặc khóa API do client tự chỉ định để quyết định nơi gửi.
+The backend selects configuration and credentials from a trusted binding. Do not accept a client-specified `merchantAccountId`, `providerAccountHeader`, or API key to decide where to send.
 
-Trong hệ thống nhiều tài khoản liên kết, quyền của tài khoản nền tảng không thay thế việc kiểm tra tenant và phạm vi phân công của actor. Những giới hạn không được provider biểu diễn trực tiếp vẫn phải được ứng dụng thực thi.
+In a system with multiple connected accounts, platform account permissions do not replace checking the actor's tenant and assignment scope. Constraints not directly represented by the provider must still be enforced by the application.
 
-## 4. Ma trận quyền theo hành động
+## 4. Action-Based Permission Matrix
 
-Một thiết kế minh họa có thể tách quyền như sau:
+An illustrative design may separate permissions as follows:
 
-| Hành động | Quyền minh họa | Điều kiện bổ sung |
+| Action | Illustrative Permission | Additional Conditions |
 |---|---|---|
-| Xem trạng thái case | `chargeback.case.read` | Đúng tenant, merchant và phạm vi công việc |
-| Xem bằng chứng nhạy cảm | `chargeback.evidence.read` | Chỉ dữ liệu cần thiết cho case được phép |
-| Tạo hoặc sửa bản nháp | `chargeback.response.prepare` | Giai đoạn còn cho chuẩn bị; nguồn bằng chứng hợp lệ |
-| Đề nghị gửi hồ sơ bảo vệ giao dịch | `chargeback.defense.request` | Bản nháp đủ cấu trúc và đã chốt phiên bản |
-| Duyệt hồ sơ bảo vệ giao dịch | `chargeback.defense.approve` | Đúng bản nháp, phạm vi duyệt và phân tách nhiệm vụ |
-| Đề nghị chấp nhận trách nhiệm | `chargeback.liability.request` | Nêu quyết định và tác động theo policy |
-| Duyệt chấp nhận trách nhiệm | `chargeback.liability.approve` | Quyền riêng, giới hạn và bước duyệt tương ứng |
-| Gửi lệnh đã duyệt | `chargeback.response.execute` | Chỉ service hoặc actor thực thi được chỉ thị đã duyệt cụ thể |
-| Xuất hồ sơ | `chargeback.evidence.export` | Phạm vi dữ liệu, mục đích và truy vết truy cập |
+| View case status | `chargeback.case.read` | Correct tenant, merchant, and work scope |
+| View sensitive evidence | `chargeback.evidence.read` | Only data necessary for the permitted case |
+| Create or edit draft | `chargeback.response.prepare` | Stage still allows preparation; valid evidence sources |
+| Request submission of defense package | `chargeback.defense.request` | Draft is structurally complete and version-frozen |
+| Approve defense package | `chargeback.defense.approve` | Exact draft, approval scope, and separation of duties |
+| Request acceptance of liability | `chargeback.liability.request` | States decision and impact per policy |
+| Approve acceptance of liability | `chargeback.liability.approve` | Separate permission, limits, and corresponding approval step |
+| Execute approved command | `chargeback.response.execute` | Only the service or actor executing a specific approved directive |
+| Export case file | `chargeback.evidence.export` | Data scope, purpose, and access audit trail |
 
-Tên quyền là ví dụ, không yêu cầu một sản phẩm phải dùng đúng các chuỗi đó. Điểm quan trọng là quyền chuẩn bị, duyệt và thực thi không bị gộp vô tình.
+Permission names are examples and do not require a product to use those exact strings. The key point is that preparation, approval, and execution permissions are not accidentally merged.
 
-### 4.1. Chấp nhận trách nhiệm là hành động riêng
+### 4.1. Accepting Liability Is a Separate Action
 
-Trong mô hình bài học, `SUBMIT_DEFENSE` và `ACCEPT_LIABILITY` là hai quyết định khác nhau. Phê duyệt cho một hành động không được dùng để thực hiện hành động kia.
+In the lesson model, `SUBMIT_DEFENSE` and `ACCEPT_LIABILITY` are two different decisions. Approval for one action must not be used to execute the other action.
 
-Nếu tích hợp có hành động khác như rút phản hồi hoặc cập nhật hồ sơ, hãy định nghĩa quyền và tác động riêng. Không nhận một trường `action` tùy ý rồi chỉ kiểm tra cùng một quyền `manageChargeback`.
+If the integration has other actions such as withdrawing a response or updating a case file, define separate permissions and effects. Do not accept an arbitrary `action` field and check only a single `manageChargeback` permission.
 
-### 4.2. Không mặc định chủ tenant được bỏ qua invariant
+### 4.2. Do Not Default Tenant Owners to Bypassing Invariants
 
-Tenant administrator có thể quản lý phân công hoặc người dùng nếu sản phẩm cho phép. Họ vẫn không được dùng approval cho case khác, sửa binding tiền gốc hoặc đặt kết quả provider theo ý muốn.
+A tenant administrator may manage assignments or users if the product permits. They still must not apply an approval to another case, modify original payment bindings, or set provider outcomes at will.
 
-Nếu có quy trình khẩn cấp, nó phải có phạm vi, điều kiện và audit rõ ràng. Ngoại lệ nội bộ không tạo thêm khả năng phản hồi mà provider không hỗ trợ.
+If an emergency procedure exists, it must have clear scope, conditions, and auditability. Internal exceptions do not create additional response capabilities that the provider does not support.
 
-## 5. Business invariants cho phản hồi chargeback
+## 5. Business Invariants for Chargeback Responses
 
-| Invariant | Cơ chế bảo vệ điển hình |
+| Invariant | Typical Protection Mechanism |
 |---|---|
-| Chỉ actor đúng phạm vi được thao tác với case | Authorization theo tenant, merchant, case và action |
-| Case luôn gắn với payment và tài khoản provider gốc | Binding nội bộ được quản lý, không cho đổi bằng request |
-| Nội dung gửi đúng nội dung được duyệt | Snapshot bất biến và evidence manifest có version/digest |
-| Người chuẩn bị không tự duyệt khi policy cấm | Kiểm tra danh tính người thực hiện và phân tách nhiệm vụ |
-| Một approval chỉ áp dụng cho đúng hành động và cơ hội phản hồi | Binding approval với case, opportunity, action và phiên bản |
-| Hai quyết định mâu thuẫn không được cùng chiếm quyền gửi | Decision slot và transition nguyên tử dùng chung |
-| Retry không tạo một hành động bên ngoài mới ngoài ý định đã duyệt | Operation ID ổn định, idempotency và đối soát |
-| Thu hồi quyền hoặc approval chặn tác động mới theo điểm quyết định đã chọn | Kiểm tra hiệu lực hiện tại và giao thức claim |
-| Gửi phản hồi không tự kết luận kết quả tranh chấp | Tách trạng thái submission khỏi outcome provider |
-| Mọi tác động quan trọng truy được tới quyền và bằng chứng | Audit, outbox, inbox và reference provider |
+| Only actors within scope may operate on the case | Authorization by tenant, merchant, case, and action |
+| The case remains bound to the original payment and provider account | Server-managed internal binding, unmodifiable via request |
+| Submitted content matches approved content | Immutable snapshot and versioned/digested evidence manifest |
+| The preparer does not self-approve when policy prohibits it | Performer identity verification and separation of duties |
+| An approval applies only to the exact action and response opportunity | Binding approval to case, opportunity, action, and version |
+| Two conflicting decisions must not both claim submission authority | Shared atomic decision slot and transition |
+| Retries do not create a new external action beyond approved intent | Stable operation ID, idempotency, and reconciliation |
+| Permission or approval revocation blocks new effects per chosen decision point | Checking current validity and claim protocol |
+| Submitting a response does not conclude the dispute outcome | Separating submission state from provider outcome |
+| All critical effects trace back to permissions and evidence | Audit, outbox, inbox, and provider references |
 
-Các invariant áp dụng trên giao diện nhân viên, endpoint quản trị, worker, batch và công cụ vận hành. Một đường gọi nội bộ bỏ qua approval vẫn là lỗ hổng logic.
+Invariants apply across staff UI, admin endpoints, workers, batch jobs, and operational tools. An internal code path that bypasses approval is still a logic vulnerability.
 
-## 6. Bằng chứng phải đúng nguồn, đúng phạm vi và đúng phiên bản
+## 6. Evidence Must Have Valid Source, Scope, and Version
 
-### 6.1. Không để người chuẩn bị tự tạo sự thật có thẩm quyền
+### 6.1. Do Not Let Preparers Fabricate Authoritative Facts
 
-Một hồ sơ có thể chứa dữ liệu giao dịch, điều khoản được chấp nhận, xác nhận giao hàng hoặc lịch sử trao đổi phù hợp với tranh chấp. Nội dung cần phản ánh bằng chứng thực tế; quyền sửa bản nháp không cho phép sửa lịch sử giao dịch hoặc giả mạo chứng từ.
+A case file may contain transaction data, accepted terms, delivery confirmation, or communication history relevant to the dispute. Content must reflect actual evidence; permission to edit a draft does not grant permission to alter transaction history or forge supporting documents.
 
-Nguồn bằng chứng cần được ghi rõ:
+Evidence sources must be clearly recorded:
 
 ```text
 evidenceId
@@ -152,11 +152,11 @@ contentDigest
 classification
 ```
 
-Phần diễn giải do nhân viên viết phải được phân biệt với dữ kiện được hệ thống xác minh. Không biến một ghi chú tự khai thành `deliveryVerified = true`.
+Staff-written explanations must be distinguished from system-verified facts. Do not turn a self-reported note into `deliveryVerified = true`.
 
-### 6.2. Evidence manifest chốt chính xác nội dung được duyệt
+### 6.2. The Evidence Manifest Locks the Exact Approved Content
 
-Một bản nháp có thể gồm:
+A draft may include:
 
 ```text
 draftId = draft_41
@@ -165,46 +165,46 @@ action = SUBMIT_DEFENSE
 caseId = case_901
 responseOpportunityId = opportunity_1
 evidenceManifest = [evidence_1@v3, evidence_2@v1, statement_5@v2]
-manifestDigest = digest của nội dung và cấu trúc đã chuẩn hóa
+manifestDigest = digest of canonicalized content and structure
 ```
 
-Approval phải gắn với version 7 và manifest đó. Nếu ai sửa lời giải trình, thay file, thêm dữ liệu hoặc đổi cách che thông tin, đó là một phiên bản khác cần được xét duyệt theo policy.
+Approval must be bound to version 7 and that manifest. If anyone edits the narrative statement, swaps a file, adds data, or changes redaction, that constitutes another version requiring review under policy.
 
-Hash không tự chứng minh bằng chứng đúng sự thật. Nó giúp đối chiếu rằng nội dung gửi không bị đổi so với snapshot được duyệt. Vẫn cần provenance và quyền đọc/sử dụng dữ liệu nguồn.
+A hash alone does not prove evidence is truthful. It verifies that submitted content has not changed compared to the approved snapshot. Provenance and permission to read/use source data are still required.
 
-### 6.3. Không đọc lại dữ liệu mutable khi chuẩn bị gửi
+### 6.3. Do Not Re-Read Mutable Data When Preparing Submission
 
-Một lỗi phổ biến là approver xem file A, nhưng worker sau đó đọc lại `latestEvidence` và gửi file B vừa được thay thế.
+A common bug is when the approver reviews file A, but the worker later reads `latestEvidence` and sends file B that was just replaced.
 
-Lệnh đã duyệt phải tham chiếu snapshot hoặc object version bất biến, không phải đường dẫn “mới nhất”. Nếu storage cho phép ghi đè cùng khóa, cần versioning hoặc cơ chế khác giữ đúng nội dung đã chốt.
+An approved command must reference an immutable snapshot or object version, not a "latest" path. If storage allows overwriting the same key, versioning or another mechanism is needed to preserve the exact finalized content.
 
-Worker kiểm tra reference và digest thích hợp trước khi gửi. Không tự thêm bằng chứng mới từ order hiện tại vào một lệnh đã được duyệt cho bản cũ.
+The worker verifies the appropriate reference and digest before sending. Do not automatically append new evidence from the current order to a command approved for an older version.
 
-### 6.4. Quyền gửi không đồng nghĩa quyền xuất mọi dữ liệu
+### 6.4. Permission to Submit Does Not Imply Permission to Export All Data
 
-Chỉ đưa dữ liệu cần cho mục đích phản hồi và được phép sử dụng. Không đính kèm toàn bộ hồ sơ khách hàng chỉ vì nhân viên có thể xem một phần order.
+Include only data needed for the response purpose and permitted for use. Do not attach the customer's entire profile simply because staff can view part of the order.
 
-URL tải file có thể mang quyền truy cập. Nếu sử dụng URL có thời hạn, cần kiểm soát phạm vi, thời gian và đối tượng được nhận; audit hoặc outbox thông thường không nên phát tán các URL nhạy cảm đó.
+File download URLs can carry access privileges. If time-limited URLs are used, control their scope, duration, and intended recipients; routine audit records or outbox events should not broadcast those sensitive URLs.
 
-## 7. Phân tách nhiệm vụ và phê duyệt
+## 7. Separation of Duties and Approvals
 
-### 7.1. Chính sách minh họa hai người
+### 7.1. Illustrative Two-Person Policy
 
-Trong ví dụ, phản hồi cuối cần một người chuẩn bị và một người khác duyệt. Người duyệt phải có quyền cho đúng hành động, merchant và case.
+In this example, a final response requires one person to prepare and another person to approve. The approver must hold permissions for the exact action, merchant, and case.
 
 ```text
 preparer.personId != approver.personId
-approver có quyền approve(action, case)
-approval tham chiếu đúng draftVersion và manifestDigest
+approver has permission approve(action, case)
+approval references exact draftVersion and manifestDigest
 ```
 
-Chỉ so hai session ID không chứng minh có hai người. Nếu tổ chức yêu cầu phân tách theo con người, cơ chế quản trị danh tính phải hỗ trợ nhận diện phù hợp; dùng một tài khoản phụ hoặc service account không tự đáp ứng yêu cầu độc lập.
+Comparing two session IDs alone does not prove two distinct people. If the organization requires human separation of duties, identity management must support appropriate identification; using a secondary account or service account does not automatically satisfy independence requirements.
 
-Với thao tác thay mặt, ghi cả người thực hiện và chủ thể được đại diện. Không để delegation trở thành cách lách quy tắc không tự duyệt.
+For on-behalf-of actions, record both the acting performer and the represented principal. Do not allow delegation to become a way to bypass the no-self-approval rule.
 
-### 7.2. Approval cần được ràng buộc đủ chặt
+### 7.2. Approvals Must Be Tightly Bound
 
-Một bản ghi approval nên bao gồm:
+An approval record should include:
 
 ```text
 approvalId
@@ -212,120 +212,120 @@ tenantId, merchantAccountId, caseId
 responseOpportunityId
 action
 draftId, draftVersion, evidenceManifestDigest
-requestedFinancialEffect, nếu hành động có tác động được mô hình hóa
+requestedFinancialEffect, if the action has a modeled effect
 policyVersion
 approvedByPersonId
 approvedAt, expiresAt, revokedAt
 relevantCaseVersion
 ```
 
-Không nhận `approved = true`, `approvedBy` hoặc `approvalTime` từ body như kết luận có thẩm quyền. Actor và thời gian phê duyệt lấy từ luồng server đã xác thực.
+Do not accept `approved = true`, `approvedBy`, or `approvalTime` from the request body as authoritative conclusions. The actor and approval time come from the authenticated server flow.
 
-Approval cho `SUBMIT_DEFENSE` ở opportunity 1 không được dùng để `ACCEPT_LIABILITY`, cho opportunity 2 hoặc cho case khác có cùng số tiền.
+An approval for `SUBMIT_DEFENSE` in opportunity 1 must not be used for `ACCEPT_LIABILITY`, for opportunity 2, or for another case with the same amount.
 
-### 7.3. Thu hồi quyền sau phê duyệt
+### 7.3. Permission Revocation After Approval
 
-Policy phải định nghĩa approval còn hiệu lực thế nào khi người duyệt mất quyền. Ví dụ trong bài: approval bị thu hồi hoặc quyền duyệt không còn hiệu lực trước điểm claim thì không cho bắt đầu tác động mới.
+Policy must define how an approval remains valid when the approver loses permissions. In this lesson's example: if an approval is revoked or approval authority ceases to be valid before the claim point, no new effect may start.
 
-Để thực thi quy tắc đó, cần kiểm tra grant/policy version hiện tại theo cơ chế có bảo đảm phù hợp. Một role được cache từ lúc tạo draft không đủ để chứng minh quyền tại lúc gửi.
+To enforce that rule, check the current grant/policy version using a mechanism with appropriate guarantees. A role cached from draft creation time is insufficient to prove authority at submission time.
 
-Nếu hệ thống cần thu hồi có hiệu lực nguyên tử với claim, luồng đổi quyền/thu hồi và luồng claim phải dùng giao thức version hoặc đồng bộ tương ứng. Đọc hai hệ thống độc lập không tự tạo một quyết định nguyên tử.
+If the system requires revocation to take effect atomically with claiming, the permission-change/revocation flow and the claim flow must share a compatible versioning or synchronization protocol. Reading two independent systems does not automatically form an atomic decision.
 
-Thu hồi quyền không đảo được một request đã được provider tiếp nhận. Tách tác động chưa claim, đã claim, có thể đã gửi và đã được xác nhận để xử lý đúng.
+Permission revocation cannot undo a request already accepted by the provider. Separate unclaimed, claimed, possibly-sent, and confirmed effects to handle them properly.
 
-## 8. State machine nội bộ và trạng thái bên ngoài
+## 8. Internal State Machine and External State
 
-### 8.1. Vòng đời phản hồi nội bộ
+### 8.1. Internal Response Lifecycle
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PENDING_APPROVAL: Người chuẩn bị chốt phiên bản
-    PENDING_APPROVAL --> DRAFT: Yêu cầu sửa nội dung
-    PENDING_APPROVAL --> APPROVED: Người có quyền duyệt đúng snapshot
-    APPROVED --> SUBMISSION_CLAIMED: Claim hợp lệ và chiếm decision slot
-    APPROVED --> REVOKED_BEFORE_CLAIM: Thu hồi trước claim
-    SUBMISSION_CLAIMED --> SUBMITTED: Có xác nhận tiếp nhận phù hợp
-    SUBMISSION_CLAIMED --> UNKNOWN: Chưa rõ provider đã thực hiện chưa
-    UNKNOWN --> SUBMITTED: Đối soát xác nhận đã tiếp nhận
-    UNKNOWN --> REVIEW_REQUIRED: Chưa đủ bằng chứng hoặc cần xử lý tiếp
+    DRAFT --> PENDING_APPROVAL: Preparer locks version
+    PENDING_APPROVAL --> DRAFT: Revision requested
+    PENDING_APPROVAL --> APPROVED: Authorized person approves exact snapshot
+    APPROVED --> SUBMISSION_CLAIMED: Valid claim occupies decision slot
+    APPROVED --> REVOKED_BEFORE_CLAIM: Revoked before claim
+    SUBMISSION_CLAIMED --> SUBMITTED: Appropriate acceptance confirmation received
+    SUBMISSION_CLAIMED --> UNKNOWN: Unclear whether provider executed
+    UNKNOWN --> SUBMITTED: Reconciliation confirms acceptance
+    UNKNOWN --> REVIEW_REQUIRED: Insufficient evidence or needs further handling
 ```
 
-Sơ đồ là mô hình minh họa. Nếu provider từ chối chắc chắn hoặc cho phép gửi lại trong một trường hợp cụ thể, cần transition riêng với điều kiện rõ ràng; không tự đưa mọi lỗi về `DRAFT` để gửi một quyết định khác.
+The diagram is an illustrative model. If the provider definitively rejects or permits resubmission in a specific scenario, define explicit transitions with clear conditions; do not automatically return every error to `DRAFT` to submit a different decision.
 
-### 8.2. Không trộn submission với outcome
+### 8.2. Do Not Mix Submission with Outcome
 
-| Trạng thái nội bộ | Có thể kết luận | Chưa được kết luận |
+| Internal State | Can Be Concluded | Cannot Yet Be Concluded |
 |---|---|---|
-| `APPROVED` | Nội bộ đã duyệt một lệnh cụ thể | Provider đã nhận lệnh |
-| `SUBMISSION_CLAIMED` | Hệ thống đã chấp nhận quyền bắt đầu thực thi theo giao thức | Tác động bên ngoài chắc chắn thành công |
-| `SUBMITTED` | Provider đã xác nhận mức tiếp nhận được tích hợp định nghĩa | Bên bán đã thắng tranh chấp |
-| `UNKNOWN` | Kết quả tác động chưa rõ | Chưa gửi, được gửi lại bằng ý định mới hoặc được giải phóng mọi ràng buộc |
+| `APPROVED` | Internally approved a specific command | Provider received the command |
+| `SUBMISSION_CLAIMED` | System accepted execution authority per protocol | External effect definitely succeeded |
+| `SUBMITTED` | Provider confirmed the integration-defined acceptance level | Merchant won the dispute |
+| `UNKNOWN` | Result of effect is unknown | Not sent, free to resend as new intent, or released from all constraints |
 
-Kết quả như thắng, thua, đóng hoặc mở lại tranh chấp chỉ được cập nhật bằng luồng bằng chứng bên ngoài đã xác thực và chuyển trạng thái hợp lệ. Nếu tích hợp cho phép thay đổi giai đoạn hoặc mở lại, phải mô hình hóa; không bỏ mọi event mới chỉ vì local từng đánh dấu đóng.
+Outcomes such as won, lost, closed, or reopened must only be updated through verified external evidence flows and valid state transitions. If the integration allows stage changes or reopening, model them explicitly; do not discard all new events merely because the local record was once marked closed.
 
-## 9. Một decision slot cho các hành động mâu thuẫn
+## 9. One Decision Slot for Conflicting Actions
 
-### 9.1. Race giữa bảo vệ giao dịch và chấp nhận trách nhiệm
+### 9.1. Race Between Defending and Accepting Liability
 
-Giả sử hai người đồng thời thao tác:
+Suppose two people act concurrently:
 
 ```text
-T1 đọc case còn mở -> chuẩn bị SUBMIT_DEFENSE
-T2 đọc case còn mở -> chuẩn bị ACCEPT_LIABILITY
-T1 gửi bằng chứng
-T2 gửi chấp nhận trách nhiệm
+T1 reads case still open -> prepares SUBMIT_DEFENSE
+T2 reads case still open -> prepares ACCEPT_LIABILITY
+T1 submits evidence
+T2 submits acceptance of liability
 ```
 
-Hai quyền riêng lẻ đều có thể hợp lệ nhưng kết hợp tạo kết quả không phù hợp với chính sách. Vì vậy authorization theo request chưa đủ; cần invariant cho cả chuỗi.
+Each individual permission may be valid, yet combining them produces an outcome incompatible with policy. Therefore, per-request authorization is not enough; an invariant over the entire sequence is required.
 
-### 9.2. Scope khóa không được tách theo action
+### 9.2. Lock Scope Must Not Be Split by Action
 
-Nếu chỉ tạo unique key `(caseId, action)`, cả hai hành động trên vẫn có thể cùng thắng vì action khác nhau.
+If you only create a unique key `(caseId, action)`, both actions above can still win because their actions differ.
 
-Trong ví dụ, decision slot có scope:
+In this example, the decision slot has scope:
 
 ```text
 (tenantId, caseId, responseOpportunityId)
 ```
 
-Slot chỉ cho một quyết định cuối được chấp nhận theo quy trình tại một thời điểm. Claim cần khóa hoặc ràng buộc dữ liệu ngăn các ý định mâu thuẫn cùng được thực thi.
+The slot allows only one final workflow-accepted decision at a time. Claiming must use locks or data constraints preventing conflicting intents from executing together.
 
-Nếu cho thay quyết định trước khi gửi, phải có lệnh thu hồi/thay thế nguyên tử, làm mất hiệu lực approval cũ và tạo phê duyệt mới. Sau khi tác động có thể đã gửi, không giải phóng slot chỉ vì worker timeout.
+If changing a decision before submission is permitted, an atomic revoke/replace command is required, invalidating the old approval and creating a new approval. After an effect may have been sent, do not release the slot solely because a worker timed out.
 
-### 9.3. Mọi writer phải tôn trọng cùng giao thức
+### 9.3. Every Writer Must Respect the Same Protocol
 
-Luồng gửi, thu hồi approval, cập nhật case từ provider và công cụ quản trị cần có quy tắc khóa/version tương thích. Một endpoint giữ khóa case không bảo vệ được nếu batch nội bộ gọi provider trực tiếp từ dữ liệu cũ.
+Submission flows, approval revocation, provider case updates, and admin tools need compatible locking/versioning rules. An endpoint locking the case does not protect against an internal batch job calling the provider directly from stale data.
 
-Nếu phải khóa nhiều đối tượng, quy định thứ tự khóa nhất quán. Trong mô hình phân tán, dùng chỉ thị bền vững, trạng thái pending và đối soát; không giữ transaction database trong một cuộc gọi mạng dài.
+If multiple objects must be locked, establish a consistent lock ordering. In a distributed model, use durable directives, pending states, and reconciliation; do not hold a database transaction open across a long network call.
 
-## 10. Deadline và khả năng thực thi hiện tại
+## 10. Deadlines and Current Executability
 
-### 10.1. Đủ quyền không có nghĩa còn được phản hồi
+### 10.1. Having Permission Does Not Mean Responses Are Still Allowed
 
-Một approver đúng vai trò có thể gặp case đã hết hạn hoặc giai đoạn không còn cho hành động được yêu cầu. Quyền nội bộ và capability hiện tại của provider là hai điều kiện cùng phải đáp ứng.
+An approver with the right role may encounter an expired case or a stage that no longer permits the requested action. Internal permission and current provider capability are two conditions that must both be satisfied.
 
-Deadline phải lấy từ nguồn và quy tắc tích hợp được server tin cậy, lưu provenance cùng case. Không nhận `respondBy` hoặc `isStillOpen` từ client để kéo dài quyền gửi.
+Deadlines must come from server-trusted integration sources and rules, stored with provenance alongside the case. Do not accept `respondBy` or `isStillOpen` from the client to extend submission authority.
 
-Xác định rõ thời điểm xét hạn: khi duyệt, claim hay trước gửi, cùng quy tắc tại đúng deadline. Phê duyệt trước hạn không tự bảo đảm worker gửi nhiều giờ sau vẫn hợp lệ.
+Clearly define the evaluation point for deadlines: at approval, at claim, or before submission, along with exact boundary rules. Approving before the deadline does not guarantee a worker executing hours later is still valid.
 
-### 10.2. Snapshot provider có thể lỗi thời
+### 10.2. Provider Snapshots Can Become Stale
 
-Giữa lần đọc trạng thái và lúc gửi, provider có thể đóng hồ sơ hoặc chuyển giai đoạn. Kiểm tra local giảm rủi ro nhưng không bảo đảm một trạng thái bên ngoài bất biến.
+Between reading state and submitting, the provider may close the case or transition stages. Local checks reduce risk but do not guarantee an immutable external state.
 
-Nếu cần tra cứu lại, thực hiện theo kiến trúc thích hợp rồi kiểm tra version/binding trước claim. Provider từ chối do case đã đổi phải được ghi nhận và đưa vào luồng xử lý, không đánh dấu `SUBMITTED` để giữ trải nghiệm thành công.
+If re-querying is needed, perform it per the appropriate architecture and verify version/binding before claiming. A provider rejection because the case changed must be recorded and routed to handling, not marked `SUBMITTED` to preserve a smooth UX.
 
-Một khoảng đệm vận hành trước deadline có thể hỗ trợ xử lý độ trễ. Nó không tạo thêm quyền gửi sau hạn và không bảo đảm tuyệt đối thời điểm request tới bên ngoài.
+An operational buffer before the deadline can help absorb latency. It does not grant additional authority after the deadline and does not strictly guarantee when a request reaches the external system.
 
-### 10.3. Hết lease không tạo quyền quyết định mới
+### 10.3. Lease Expiration Does Not Grant New Decision Authority
 
-Worker A có thể đã gửi phản hồi nhưng chưa lưu kết quả. Lease hết không cho worker B gửi `ACCEPT_LIABILITY` như một ý định thay thế.
+Worker A may have sent the response without saving the result. Lease expiration does not allow worker B to send `ACCEPT_LIABILITY` as a replacement intent.
 
-Giữ operation ID, decision slot và nội dung đã duyệt cho đến khi có kết luận theo tích hợp. Fencing token local chỉ có tác dụng tại nơi thực thi nếu nơi đó thực sự kiểm tra nó; nó không tự thu hồi request provider đã nhận.
+Preserve the operation ID, decision slot, and approved content until an integration-defined conclusion is reached. A local fencing token is only effective at the executor if that executor actually checks it; it does not revoke a request already received by the provider.
 
-## 11. Mã giả phê duyệt và lập chỉ thị gửi
+## 11. Pseudocode for Approval and Creating a Submission Directive
 
-Đoạn dưới mô tả một policy trong đó phê duyệt có thể tạo chỉ thị chờ service thực thi. Đây là mã giả, không phải Java có thể biên dịch trực tiếp.
+The snippet below describes a policy where approval can create a directive awaiting service execution. This is pseudocode, not directly compilable Java.
 
 ```java
 ApprovalReply approveResponse(
@@ -379,130 +379,130 @@ ApprovalReply approveResponse(
 }
 ```
 
-Những điều phải hiện thực rõ:
+Requirements that must be explicitly implemented:
 
-- Case được tải trong tenant đáng tin cậy, sau đó kiểm tra merchant, phân công và quyền theo hành động.
-- Draft, evidence và approval đều phải thuộc đúng case; biết một ID không cấp quyền sử dụng.
-- Việc tạo intent trong decision slot có ràng buộc nguyên tử. Nếu slot đã thuộc quyết định khác, không tiếp tục gửi.
-- `ApprovedResponse` giữ action, case/opportunity, draft version, manifest và tác động được duyệt; không chỉ giữ một cờ `approved`.
-- Idempotency, approval, intent, audit và outbox cùng commit hoặc rollback trong phạm vi database này.
-- Unique conflict cần được xử lý theo database; nếu transaction đã lỗi thì rollback và đọc/retry trong transaction mới.
-- Không gọi provider trong transaction này và không trả credential qua phản hồi.
-- Replay vẫn cần quyền hiện tại trước khi trả dữ liệu đã lưu, nhưng không tạo một approval hoặc tác động mới.
+- The case is loaded within the trusted tenant, followed by checks on merchant, assignment, and action-level permission.
+- Draft, evidence, and approval must all belong to the exact case; knowing an ID does not grant usage rights.
+- Creating the intent in the decision slot has atomic enforcement. If the slot already belongs to another decision, do not proceed with submission.
+- `ApprovedResponse` holds the action, case/opportunity, draft version, manifest, and approved effect; not merely an `approved` flag.
+- Idempotency, approval, intent, audit, and outbox commit or roll back together within this database boundary.
+- Unique conflicts must be handled per database semantics; if the transaction fails, roll back and read/retry in a new transaction.
+- Do not call the provider inside this transaction and do not return credentials in the response.
+- Replays still require current permissions before returning stored data, without creating a new approval or effect.
 
-Nhánh service claim sau đó phải kiểm tra riêng:
+The subsequent service claim branch must separately verify:
 
 ```text
-service identity có quyền execute
-intent đúng scope và chưa được claim/thực hiện theo giao thức
-approval chưa bị thu hồi và còn hiệu lực theo policy
-quyền của người duyệt còn phù hợp nếu policy yêu cầu tại claim
-snapshot/evidence đúng bản được duyệt
-case/opportunity vẫn cho phép hành động
-deadline và điều kiện thực thi còn đáp ứng
-decision slot thuộc chính intent này
+service identity has execute permission
+intent matches scope and has not yet been claimed/executed per protocol
+approval has not been revoked and remains valid per policy
+approver's permissions remain valid if policy requires at claim time
+snapshot/evidence matches the approved version
+case/opportunity still allows the action
+deadline and execution conditions are still satisfied
+decision slot belongs to this exact intent
 ```
 
-Các kiểm tra này cần version hoặc khóa tương thích với những writer có thể thay đổi điều kiện. Tên hàm `requireApproved()` không tự tạo bảo đảm khi dữ liệu liên quan được sửa độc lập.
+These checks require versions or locks compatible with writers that can alter conditions. A function named `requireApproved()` creates no guarantee if related data is modified independently.
 
-## 12. Worker thực thi chỉ thị đã được giới hạn
+## 12. Workers Executing Scoped Directives
 
-### 12.1. Worker không tự trở thành người quyết định
+### 12.1. Workers Do Not Become Decision Makers
 
-Outbox nên mang `submissionIntentId` và những reference cần thiết, không mang token người dùng hoặc credential provider dạng rõ.
+The outbox should carry `submissionIntentId` and necessary references, not user tokens or plaintext provider credentials.
 
-Worker tải intent từ server, kiểm tra service identity và claim theo giao thức. Nội dung gửi được dựng từ approved snapshot, không từ body request mới hoặc draft mới nhất.
+The worker loads the intent from the server, verifies service identity, and claims according to protocol. Outbound content is built from the approved snapshot, not from a new request body or the latest draft.
 
-Một API nội bộ như `execute(caseId, arbitraryPayload)` có thể biến worker thành công cụ gửi thay cho bất kỳ ai biết endpoint. Ưu tiên `executeApprovedIntent(intentId)` với kiểm tra đầy đủ binding và state.
+An internal API like `execute(caseId, arbitraryPayload)` can turn the worker into a submission proxy for anyone who knows the endpoint. Prefer `executeApprovedIntent(intentId)` with full binding and state verification.
 
-### 12.2. Credential không được chọn bằng tham số tùy ý
+### 12.2. Credentials Must Not Be Selected by Arbitrary Parameters
 
-Worker xác định credential từ provider binding của case và cấu hình được quản lý. Không lấy credential route từ metadata event hoặc từ `merchantAccountId` chưa được đối chiếu.
+The worker determines credentials from the case's provider binding and managed configuration. Do not derive credential routing from event metadata or an unverified `merchantAccountId`.
 
-Giới hạn quyền API và quyền truy cập console theo khả năng của provider. Nếu provider không biểu diễn hết policy nội bộ, giảm số chủ thể có đường truy cập trực tiếp và đối soát các tác động ngoài ứng dụng.
+Restrict API permissions and console access according to provider capabilities. If the provider cannot express all internal policies, minimize the principals with direct access paths and reconcile out-of-band actions.
 
-### 12.3. Tác động từ console bên ngoài cũng phải được ghi nhận
+### 12.3. Actions from External Consoles Must Also Be Recorded
 
-Ứng dụng không thể ngăn mọi thao tác mà một tài khoản có quyền trực tiếp trên provider thực hiện. Những quyền đó cần được quản trị riêng.
+The application cannot prevent every action performed by an account with direct access at the provider. Those permissions must be governed separately.
 
-Nếu phát hiện phản hồi ngoài luồng local, vẫn ghi nhận bằng chứng thực tế với provenance phù hợp và mở review khi thiếu approved intent. Không giả tạo một approval nội bộ để hợp thức hóa lịch sử và không bỏ event chỉ vì không tìm thấy người duyệt.
+If an out-of-band response is detected, still record the factual evidence with appropriate provenance and open a review when an approved intent is missing. Do not fabricate an internal approval to legitimize history, and do not drop the event simply because no approver is found.
 
-## 13. Idempotency, timeout và phản hồi muộn
+## 13. Idempotency, Timeouts, and Late Responses
 
-### 13.1. Hai lớp chống trùng
+### 13.1. Two Layers of Deduplication
 
-Idempotency API có thể dùng scope:
+API idempotency can use the scope:
 
 ```text
 (tenantId, actorId, operation, idempotencyKey)
 ```
 
-Fingerprint cần chứa case, opportunity, action, draft/version và những dữ liệu làm thay đổi quyết định. Cùng key nhưng khác action hoặc bản bằng chứng phải bị từ chối do xung đột.
+The fingerprint needs to include the case, opportunity, action, draft/version, and data that changes the decision. The same key with a different action or evidence version must be rejected as a conflict.
 
-Lớp tác động nghiệp vụ dùng `submissionOperationId` ổn định cho intent đã duyệt. Client đổi key không được tạo thêm quyết định cho cùng slot. Hết thời gian lưu key HTTP không làm mất các ràng buộc nghiệp vụ đó.
+The business-effect layer uses a stable `submissionOperationId` for the approved intent. A client changing keys must not create an additional decision for the same slot. Expiration of HTTP key retention must not remove those business constraints.
 
-### 13.2. Timeout không chứng minh chưa gửi
+### 13.2. Timeout Does Not Prove Non-Submission
 
-Nếu provider có thể đã nhận phản hồi nhưng HTTP timeout, giữ trạng thái `UNKNOWN` và operation ID cũ. Nếu provider hỗ trợ idempotency, retry theo đúng hợp đồng với cùng key và cùng nội dung.
+If the provider may have received the response but an HTTP timeout occurs, keep the `UNKNOWN` state and the existing operation ID. If the provider supports idempotency, retry per contract with the same key and exact same content.
 
-Nếu không có cơ chế chống trùng hoặc tra cứu đủ tin cậy, không tự gửi lại một quyết định có thể đã thực hiện. Cần đối soát hoặc xử lý vận hành có quyền.
+Without reliable deduplication or lookup mechanisms, do not automatically resend a decision that may already have executed. Require reconciliation or authorized operational handling.
 
-Không tự chuyển từ gửi bằng chứng sang chấp nhận trách nhiệm để “đóng case cho xong” khi kết quả gửi trước chưa rõ.
+Do not automatically switch from submitting evidence to accepting liability to "just close the case" when the previous submission outcome is unclear.
 
-### 13.3. Callback ánh xạ về đúng intent
+### 13.3. Mapping Callbacks Back to the Right Intent
 
-Thông điệp provider cần được xác thực theo tích hợp, có phạm vi provider, môi trường và tài khoản phù hợp. Ánh xạ tới dispute và operation đã biết bằng mapping nội bộ đáng tin cậy.
+Provider messages must be verified per integration, with matching provider, environment, and account scope. Map to known disputes and operations using trusted internal mappings.
 
-Metadata hỗ trợ tra cứu không thay binding. Event chưa ánh xạ phải được giữ để kiểm tra, không tự gán tenant hoặc case theo một trường tùy ý.
+Lookup metadata does not replace binding. Unmapped events must be retained for inspection rather than assigning a tenant or case based on an arbitrary field.
 
-Callback trùng không tạo thêm approval hoặc submission. Callback cũ không ghi đè kết quả đã được xác nhận bằng quy tắc “đến sau luôn thắng”; cập nhật theo ngữ nghĩa vòng đời thực tế và đối soát khi mâu thuẫn.
+Duplicate callbacks do not create additional approvals or submissions. Stale callbacks must not overwrite confirmed outcomes via a "last write wins" rule; update according to real lifecycle semantics and reconcile conflicts.
 
-## 14. Phối hợp với refund và trạng thái tài chính
+## 14. Coordination with Refunds and Financial State
 
-Một case chargeback có thể liên quan tới refund đang xử lý hoặc khoản tiền đã được ghi nhận theo cách khác. Những luồng này cần nhìn thấy cùng binding và trạng thái tài chính phù hợp trước khi chấp nhận tác động mới.
+A chargeback case may involve an in-flight refund or funds already accounted for differently. These flows need to observe consistent bindings and financial states before accepting new effects.
 
-Không mặc định rằng gửi bằng chứng là phải chặn mọi refund trong mọi tích hợp. Cũng không cho hoàn tiền tự động mà không xét tranh chấp đang mở. Chính sách phải định nghĩa tổ hợp hành động nào được phép và khi nào cần review để tránh tác động không mong muốn hoặc lợi ích kép ngoài dự kiến.
+Do not assume submitting evidence must block every refund in every integration. Nor should automatic refunds be issued without checking open disputes. Policy must define which combinations of actions are permitted and when review is required to avoid unintended effects or unexpected double benefits.
 
-Nếu refund và quyết định tranh chấp cùng phụ thuộc một dữ liệu, chúng phải dùng giao thức khóa/version hoặc quy trình phối hợp tương thích. Audit cần nối case với refund operation và ledger liên quan.
+If refunds and dispute decisions depend on shared data, they must use compatible locking/versioning protocols or coordination workflows. Audit records need to link the case to the related refund operations and ledger entries.
 
-Các tác động bên ngoài thực tế có thể xảy ra không như kế hoạch. Không áp một công thức giới hạn local rồi bỏ qua debit hoặc refund đã xảy ra để giữ số liệu đẹp. Ghi nhận sự thật, phân loại sai lệch và xử lý bằng quy trình có quyền.
+Actual external effects may happen differently than planned. Do not apply a local limit formula and ignore debits or refunds that already occurred just to keep numbers tidy. Record the facts, classify discrepancies, and resolve them through authorized workflows.
 
-Kết quả thắng tranh chấp không tự cho phép phát hàng lại, thu tiền thêm hoặc thay đổi mọi trạng thái order. Từng tác động tiếp theo phải có invariant và authorization của riêng nó.
+Winning a dispute does not automatically authorize re-shipping goods, charging additional funds, or changing all order states. Each subsequent effect must have its own invariants and authorization.
 
-## 15. Hợp đồng API và trải nghiệm phê duyệt
+## 15. API Contract and Approval Experience
 
-Một cách phân chia API minh họa:
+An illustrative API breakdown:
 
 ```text
 GET /chargeback-cases/{caseId}
-  -> trạng thái và dữ liệu được phép xem
+  -> status and permitted view data
 
 POST /chargeback-cases/{caseId}/response-drafts
-  -> tạo draft trong phạm vi được phép
+  -> create draft within permitted scope
 
 POST /chargeback-cases/{caseId}/response-drafts/{draftId}/review-requests
-  -> chốt phiên bản và đề nghị duyệt
+  -> lock version and request approval
 
 POST /chargeback-cases/{caseId}/response-approvals
-  -> approver duyệt đúng action và snapshot
+  -> approver approves exact action and snapshot
 
 GET /chargeback-cases/{caseId}/submission-intents/{intentId}
-  -> theo dõi tiến độ, không cấp quyền gửi tùy ý
+  -> track progress, does not grant arbitrary submission authority
 ```
 
-Cấu trúc endpoint không tự tạo bảo mật. Mọi action vẫn cần kiểm tra tenant, merchant, case và quyền; không chỉ ẩn nút phê duyệt với người không có role.
+Endpoint structure alone does not create security. Every action still requires tenant, merchant, case, and permission checks; do not merely hide the approve button from users without the role.
 
-Màn hình duyệt nên thể hiện:
+The approval screen should display:
 
-- Case và payment liên quan với thông tin đủ phân biệt trong phạm vi được phép.
-- Hành động cụ thể: gửi hồ sơ bảo vệ giao dịch hay chấp nhận trách nhiệm.
-- Phiên bản nội dung, danh mục bằng chứng và tác động được biết theo tích hợp.
-- Người chuẩn bị, điều kiện tách nhiệm vụ, deadline và hạn approval.
-- Những điều còn chờ xác minh hoặc có xung đột với refund.
+- The case and related payment with sufficient distinguishing details within permitted scope.
+- The specific action: submitting a defense package or accepting liability.
+- Content version, evidence manifest, and known effect per integration.
+- Preparer, separation-of-duties status, deadline, and approval expiration.
+- Pending verifications or conflicts with refunds.
 
-Không dùng một nút “Xác nhận” chung mà không cho approver thấy hành động nào sẽ được thực thi. Thông báo “đã duyệt” hoặc “provider đã tiếp nhận” cũng không được diễn đạt thành “đã thắng chargeback”.
+Do not use a generic "Confirm" button without showing the approver which action will execute. Messages like "approved" or "accepted by provider" must also not be phrased as "chargeback won."
 
-Mã lỗi nghiệp vụ có thể phân biệt:
+Business error codes may distinguish:
 
 ```text
 CHARGEBACK_ACTION_FORBIDDEN
@@ -515,13 +515,13 @@ RESPONSE_DECISION_SLOT_CONFLICT
 RESPONSE_SUBMISSION_UNRESOLVED
 ```
 
-Phản hồi không được tiết lộ hồ sơ hoặc bằng chứng của tenant khác. ID khó đoán không thay thế authorization.
+Responses must not leak cases or evidence of another tenant. Unpredictable IDs do not replace authorization.
 
-## 16. Audit và truy vết thẩm quyền
+## 16. Audit and Authority Traceability
 
-Một chuỗi audit cần giải thích ai đã chuẩn bị, ai đã duyệt, service nào gửi và bằng chứng nào chứng minh provider đã tiếp nhận.
+An audit chain must explain who prepared, who approved, which service sent, and what evidence proves provider acceptance.
 
-Các trường hữu ích:
+Useful fields:
 
 ```text
 tenantId, merchantAccountId, chargebackCaseId
@@ -536,159 +536,159 @@ decisionTime, approvalExpiresAt, providerDeadlineAt
 sourceEventId, evidenceRef, correlationId, reasonCode
 ```
 
-Actor và quyền lấy từ nguồn đáng tin cậy. Free-text reason do người dùng khai không phải kết luận của hệ thống. Audit không chứa khóa API, token phiên hoặc dữ liệu bằng chứng nhạy cảm không cần thiết.
+Actors and permissions come from trusted sources. User-supplied free-text reasons are not system conclusions. Audit logs must not contain API keys, session tokens, or unnecessary sensitive evidence data.
 
-Approval, thay đổi state và outbox cùng transaction khi cùng phạm vi dữ liệu. Nếu intent rollback, không được có audit đã commit khẳng định đã phê duyệt thành công bằng một kênh độc lập thiếu ngữ nghĩa.
+Approval, state changes, and outbox share the same transaction when within the same data boundary. If the intent rolls back, there must be no committed audit record claiming successful approval through an independent channel lacking transactional semantics.
 
-Với quyết định từ chối, thiết kế đường ghi phù hợp để audit không biến mất do transaction nghiệp vụ rollback. Giới hạn payload và quyền đọc audit để việc điều tra không tạo đường rò dữ liệu.
+For rejected decisions, design an appropriate write path so audit entries do not vanish when a business transaction rolls back. Restrict audit payloads and read permissions so investigations do not become a data leak path.
 
-## 17. Kiểm thử các tình huống tấn công logic
+## 17. Testing Logic Abuse Scenarios
 
-### 17.1. Ma trận tình huống
+### 17.1. Scenario Matrix
 
-| Tình huống | Cách thử | Điều cần chứng minh |
+| Scenario | Test Setup | What Must Be Proven |
 |---|---|---|
-| Khách hàng đóng vai bên bán | Dùng quyền xem order để gọi phản hồi | Không được chuẩn bị/duyệt/gửi như merchant |
-| Chéo tenant | Gửi caseId hoặc draftId tenant khác | Không đọc hoặc thay đổi hồ sơ ngoài phạm vi |
-| Sai merchant account | Actor được phân công tài khoản A thao tác case B | Authorization đối chiếu tài khoản gốc |
-| Giả mạo role | Body chứa `isAdmin`, `approved`, `approverId` | Không trở thành quyền hoặc phê duyệt có thẩm quyền |
-| Chỉ có quyền chuẩn bị | Gọi trực tiếp endpoint gửi cuối | Không bỏ qua approval |
-| Chỉ có quyền đọc | Thử lấy evidence/export hoặc duyệt | Không suy rộng quyền từ việc xem trạng thái |
-| Tự duyệt | Người chuẩn bị dùng phiên khác để duyệt | Kiểm tra danh tính theo chính sách phân tách nhiệm vụ |
-| Delegation lách tự duyệt | Cùng người thực hiện qua grant khác | Không coi thay session hoặc đại diện là độc lập một cách mặc định |
-| Dùng sai approval | Approval của case/action/opportunity khác | Không được áp dụng ngoài binding |
-| Sửa evidence sau duyệt | Thay file hoặc statement nhưng giữ draftId | Version/digest không khớp, không gửi nội dung mới |
-| Đổi mục tiêu nhận tiền | Gửi merchantAccountId tùy chọn | Worker dùng credential route từ binding server |
-| Thu hồi trước claim | Revoke approval hoặc quyền duyệt rồi chạy worker | Không bắt đầu tác động mới theo policy đã chọn |
-| Thu hồi đua claim | Điều khiển lịch cập nhật version | Kết quả khớp điểm quyết định và giao thức thu hồi |
-| Hết deadline | Giả giờ client hoặc dùng approval cũ | Không kéo dài khả năng phản hồi bằng dữ liệu client |
-| Case đổi giai đoạn | Provider cập nhật sau lần đọc local | Không dùng snapshot lỗi thời để khẳng định gửi thành công |
-| Hai quyết định đối nghịch | Defense và accept liability cùng chạy | Một decision slot, không cho cả hai cùng thực thi |
-| Cùng key khác payload | Đổi action hoặc draftVersion | Xung đột idempotency, không diễn giải lại ý định |
-| Key mới cùng opportunity | Tạo lại request để vượt slot | Không tạo thêm tác động ngoài policy |
-| Worker có quyền kỹ thuật rộng | Gọi execute với payload tùy ý | Chỉ approved intent hợp lệ được thực thi |
-| Provider timeout | Provider nhận rồi local mất phản hồi | Giữ unknown và operation ID, không đổi quyết định để gửi lại |
-| Lease hết hạn | Worker cũ có thể tiếp tục sau restart | Không tự tạo ý định mới hoặc giải phóng slot |
-| Callback trùng hoặc cũ | Replay và đảo thứ tự event | Không gửi trùng hoặc đặt outcome theo thứ tự HTTP |
-| Kết quả do client khai | Gửi `WON`, `LOST`, `closed` | Không cập nhật kết quả bên ngoài từ request tùy ý |
-| Refund chạy đồng thời | Refund và quyết định dispute cùng đọc state cũ | Thực thi đúng policy phối hợp và lưu đủ dấu vết |
-| Thao tác trực tiếp ở provider | Có event thật nhưng không có local approval | Ghi nhận sự thật và review, không tạo approval giả |
-| Rò bằng chứng | Dùng URL hoặc correlation ID của case khác | Không đọc/export dữ liệu ngoài quyền |
+| Customer acts as merchant | Use order-view permission to call response API | Cannot prepare/approve/submit as merchant |
+| Cross-tenant | Send another tenant's caseId or draftId | Cannot read or modify out-of-scope cases |
+| Wrong merchant account | Actor assigned to account A acts on case B | Authorization checks original account |
+| Role spoofing | Body contains `isAdmin`, `approved`, `approverId` | Does not become authoritative role or approval |
+| Preparation permission only | Call final submission endpoint directly | Cannot bypass approval |
+| Read permission only | Attempt to retrieve evidence/export or approve | Cannot escalate from viewing status |
+| Self-approval | Preparer uses a different session to approve | Identity checked under separation-of-duties policy |
+| Delegation bypassing self-approval | Same person acting via another grant | Session change or delegation not treated as independent by default |
+| Wrong approval reuse | Approval from another case/action/opportunity | Cannot be applied outside binding |
+| Evidence modified after approval | Swap file or statement keeping same draftId | Version/digest mismatch, new content not sent |
+| Changing payout target | Send optional merchantAccountId | Worker uses credential route from server binding |
+| Revocation before claim | Revoke approval or approval permission then run worker | Does not start new effect per chosen policy |
+| Revocation racing claim | Control version update scheduling | Outcome matches decision point and revocation protocol |
+| Past deadline | Spoof client clock or use old approval | Cannot extend response capability via client data |
+| Case stage changed | Provider updates after local read | Does not use stale snapshot to claim submission succeeded |
+| Two opposing decisions | Defense and accept liability run together | One decision slot, both cannot execute |
+| Same key different payload | Change action or draftVersion | Idempotency conflict, intent not reinterpreted |
+| New key same opportunity | Recreate request to bypass slot | Does not create additional effects outside policy |
+| Broadly privileged worker | Call execute with arbitrary payload | Only valid approved intent executes |
+| Provider timeout | Provider receives then local loses response | Keeps unknown and operation ID, does not switch decision to resend |
+| Lease expiration | Old worker may resume after restart | Does not create new intent or release slot |
+| Duplicate or stale callback | Replay and reorder events | Does not double-submit or set outcome by HTTP arrival order |
+| Client-reported outcome | Send `WON`, `LOST`, `closed` | Does not update external outcome from arbitrary request |
+| Concurrent refund | Refund and dispute decision read stale state | Coordination policy enforced with full trail |
+| Direct action at provider | Real event without local approval | Fact recorded and review opened, no fake approval created |
+| Evidence leakage | Use URL or correlation ID from another case | Cannot read/export unauthorized data |
 
-### 17.2. Kiểm thử race bằng điểm đồng bộ
+### 17.2. Testing Races with Synchronization Points
 
-Dùng barrier/latch để hai luồng tới bước chiếm slot; không chỉ thêm `sleep` rồi hy vọng race xuất hiện.
+Use barriers/latches so two threads reach the slot-claiming step together; do not simply add `sleep` and hope a race appears.
 
 ```text
-Lịch A - SUBMIT_DEFENSE thắng:
-  1. Luồng defense khóa case/opportunity và chiếm slot hợp lệ.
-  2. Luồng accept liability phải chờ theo giao thức.
-  3. Defense commit approved intent.
-  4. Luồng accept đọc lại slot và không tạo intent đối nghịch.
+Schedule A - SUBMIT_DEFENSE wins:
+  1. Defense flow locks case/opportunity and validly claims slot.
+  2. Accept liability flow must wait per protocol.
+  3. Defense commits approved intent.
+  4. Accept flow re-reads slot and creates no opposing intent.
 
-Lịch B - Thu hồi trước claim:
-  1. Luồng revoke thắng cập nhật version/approval.
-  2. Worker claim đọc trạng thái mới hoặc cập nhật có điều kiện thất bại.
-  3. Không phát request provider cho intent đã mất hiệu lực.
+Schedule B - Revocation before claim:
+  1. Revoke flow wins version/approval update.
+  2. Claim worker reads new state or fails conditional update.
+  3. No provider request issued for invalidated intent.
 
-Lịch C - Claim trước thu hồi:
-  1. Worker claim thành công theo policy và commit.
-  2. Thu hồi không được giả định request chưa thể được gửi.
-  3. Xử lý theo trạng thái thực thi và đối soát, không tuyên bố đã thu hồi bên ngoài.
+Schedule C - Claim before revocation:
+  1. Worker claim succeeds per policy and commits.
+  2. Revocation must not assume the request could not have been sent.
+  3. Handle per execution state and reconciliation, not claiming external revocation.
 ```
 
-Thêm provider giả lập có điểm dừng trước nhận lệnh, sau tiếp nhận và trước trả phản hồi. Restart worker, giao lặp outbox và cho callback tới muộn để kiểm tra khôi phục.
+Add a mock provider with breakpoints before receiving the command, after acceptance, and before returning the response. Restart workers, redeliver outbox messages, and send late callbacks to test recovery.
 
-### 17.3. Assertion dựa trên invariant
+### 17.3. Invariant-Based Assertions
 
-Ngoài HTTP status, kiểm tra:
+Beyond HTTP status, verify:
 
-- Case, payment, merchant và tenant không bị gắn lại sai.
-- Approval đúng person/action/draft/version/manifest và opportunity.
-- Người chuẩn bị và người duyệt đáp ứng policy độc lập.
-- Chỉ một intent phù hợp chiếm decision slot cho các hành động mâu thuẫn.
-- Payload thực tế gửi provider đúng snapshot đã được duyệt.
-- Operation ID và credential route đúng khi retry.
-- Không cập nhật outcome từ một phê duyệt hoặc phản hồi client.
-- Audit nối được người chuẩn bị, approver, service, provider evidence và kết quả áp dụng.
-- Không có bằng chứng hoặc secret ngoài quyền trong response, event và log.
+- Case, payment, merchant, and tenant were not wrongly rebound.
+- Approval matches person/action/draft/version/manifest and opportunity.
+- Preparer and approver satisfy independence policy.
+- Only one matching intent occupies the decision slot for conflicting actions.
+- Actual payload sent to the provider matches the approved snapshot.
+- Operation ID and credential routing remain exact on retries.
+- Outcome is not updated from an approval or client response.
+- Audit connects preparer, approver, service, provider evidence, and applied outcome.
+- No unauthorized evidence or secrets appear in responses, events, or logs.
 
-Đếm số HTTP call chưa đủ để kết luận tác động trùng: một retry đúng tích hợp có thể gọi nhiều lần với cùng operation ID. Cần kiểm tra số quyết định thực tế và hiệu lực của chúng ở provider giả lập.
+Counting HTTP calls alone is insufficient to conclude duplicate effects: a contract-compliant retry may call multiple times with the same operation ID. Check the actual number of decisions and their effects at the mock provider.
 
-## 18. Vận hành, cảnh báo và xử lý khẩn cấp
+## 18. Operations, Alerting, and Emergency Handling
 
-Theo dõi các tín hiệu:
+Monitor these signals:
 
-- Nỗ lực truy cập case ngoài tenant hoặc merchant được giao.
-- Nhiều lần tự duyệt, tái sử dụng approval hoặc thay evidence sát lúc gửi.
-- Hai intent mâu thuẫn cạnh tranh cùng opportunity.
-- Approved intent gần deadline nhưng chưa claim, hoặc operation unknown kéo dài.
-- Tác động provider không có local command/approval tương ứng.
-- Lỗi ánh xạ account, event chưa biết và thay đổi outcome chưa đối soát.
-- Bất thường ở quyền console, credential hoặc export evidence.
+- Attempts to access cases outside assigned tenant or merchant.
+- Repeated self-approval attempts, approval reuse, or evidence edits near submission time.
+- Two conflicting intents competing for the same opportunity.
+- Approved intents near deadline without claim, or prolonged unknown operations.
+- Provider effects lacking corresponding local commands/approvals.
+- Account mapping errors, unknown events, and unreconciled outcome changes.
+- Anomalies in console permissions, credentials, or evidence exports.
 
-Các tín hiệu hỗ trợ điều tra, không tự chứng minh người dùng có hành vi xấu. Có thể là nhầm phân công, lỗi tích hợp hoặc sự kiện đến muộn.
+Signals support investigation and do not automatically prove malicious user behavior. Causes may be misassigned tasks, integration bugs, or late-arriving events.
 
-Quy trình khẩn cấp cần nêu ai được đọc bằng chứng, ai được thu hồi chỉ thị chưa gửi, ai được duyệt hành động thay thế và cách xác minh trạng thái provider. Không xử lý sự cố bằng cách sửa `approved = true`, đổi `caseId` hoặc đặt `SUBMITTED` trực tiếp trong database.
+Emergency procedures must specify who may view evidence, who may revoke unsent directives, who may approve replacement actions, and how to verify provider state. Do not handle incidents by setting `approved = true`, changing `caseId`, or setting `SUBMITTED` directly in the database.
 
-Nếu đã có tác động ngoài ý muốn, ghi nhận đúng sự thật và thực hiện quy trình khắc phục được hỗ trợ. Quyền quản trị local không tự đảo được quyết định đã được bên ngoài tiếp nhận.
+If an unintended effect has already occurred, record the actual facts and execute supported remediation procedures. Local administrative privileges cannot undo a decision already accepted externally.
 
-## 19. Những ngộ nhận cần tránh
+## 19. Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| Người xem được order thì được phản hồi chargeback | Quyền tranh chấp và vai trò merchant cần cấp riêng |
-| Có API key là đủ thẩm quyền | Credential chỉ là khả năng kỹ thuật, còn policy nội bộ và scope đối tượng |
-| Duyệt một case là duyệt mọi hành động | Approval phải gắn với action, opportunity và nội dung cụ thể |
-| Hai session là hai người độc lập | Phân tách nhiệm vụ cần dựa trên danh tính mà policy yêu cầu |
-| File vẫn cùng tên là cùng bằng chứng | Cần snapshot/version và đối chiếu nội dung được duyệt |
-| Unique theo case và action chặn quyết định đối nghịch | Hai action khác nhau vẫn cần cạnh tranh cùng decision slot |
-| Timeout nghĩa là chưa gửi | Provider có thể đã tiếp nhận, cần giữ operation và đối soát |
-| Thu hồi role làm request đã gửi mất hiệu lực | Thu hồi chỉ kiểm soát tác động mới trong giới hạn giao thức |
-| Gửi phản hồi thành công là đã thắng | Submission và outcome là hai vòng đời khác nhau |
+| Anyone who can view an order can respond to a chargeback | Dispute permissions and merchant roles must be granted separately |
+| Having an API key is enough authority | Credentials are only technical capability; internal policy and object scope still apply |
+| Approving a case approves every action | Approval must bind to specific action, opportunity, and content |
+| Two sessions are two independent people | Separation of duties must rely on policy-required identity |
+| Same filename means same evidence | Snapshots/versions and verification against approved content are required |
+| Unique constraint on case and action prevents conflicting decisions | Two different actions still need to compete for the same decision slot |
+| Timeout means not sent | The provider may have accepted it; preserve operation and reconcile |
+| Revoking a role invalidates an already sent request | Revocation only controls new effects within protocol limits |
+| Successfully submitting a response means winning | Submission and outcome are two separate lifecycles |
 
-## 20. Bài tập vận dụng
+## 20. Practice Exercises
 
-### Bài tập 1: Thiết kế ma trận thẩm quyền
+### Exercise 1: Design an Authority Matrix
 
-Một nền tảng có hai tenant, mỗi tenant có nhiều merchant account. Nhân viên hỗ trợ chỉ được chuẩn bị hồ sơ; analyst duyệt defense trong tài khoản được giao; quyết định chấp nhận trách nhiệm cần một quyền tài chính riêng và người duyệt khác người chuẩn bị.
+A platform has two tenants, each with multiple merchant accounts. Support staff may only prepare files; analysts approve defenses within assigned accounts; accepting liability requires a separate financial permission and an approver distinct from the preparer.
 
-Hãy xác định các permission, phạm vi đối tượng và kiểm tra phân tách nhiệm vụ. Nêu quyền của service gửi lệnh và vì sao service đó không được tự duyệt.
+Identify the permissions, object scopes, and separation-of-duties checks. State the sending service's permissions and why that service must not self-approve.
 
-Gợi ý: quyền ở tenant chưa diễn đạt đầy đủ quyền trên từng merchant account.
+Hint: tenant-level permissions do not fully express permissions on each merchant account.
 
-### Bài tập 2: Approval cũ, bằng chứng mới
+### Exercise 2: Old Approval, New Evidence
 
-Approver duyệt draft version 7. Sau đó người chuẩn bị thay một attachment ở cùng đường dẫn và sửa lời giải trình thành version 8. Worker tới lượt xử lý outbox của approval version 7.
+An approver approves draft version 7. Afterward, the preparer replaces an attachment at the same path and edits the narrative statement to become version 8. The worker's turn arrives to process the outbox message for version 7's approval.
 
-Hãy mô tả snapshot, manifest, kiểm tra version/digest và hành vi worker. Nêu vì sao đọc `latestDraft` hoặc chỉ kiểm tra `approved = true` là không đủ.
+Describe the snapshot, manifest, version/digest checks, and worker behavior. Explain why reading `latestDraft` or only checking `approved = true` is insufficient.
 
-Gợi ý: nội dung gửi phải đúng thứ đã được duyệt, không chỉ cùng draft ID.
+Hint: submitted content must match what was approved, not merely share the same draft ID.
 
-### Bài tập 3: Hai quyết định và một timeout
+### Exercise 3: Two Decisions and a Timeout
 
-Defense đã được claim và có thể đã tới provider nhưng local timeout. Một nhân viên khác muốn chấp nhận trách nhiệm để kết thúc case.
+A defense was claimed and may have reached the provider, but timed out locally. Another employee wants to accept liability to close the case.
 
-Hãy xác định trạng thái slot, operation ID cần giữ, quyền có thể cho phép điều tra và điều kiện trước một quyết định thay thế. Nêu hành vi khi callback defense báo tiếp nhận thành công tới muộn.
+Determine the slot status, the operation ID to preserve, permissions allowing investigation, and conditions before a replacement decision. Describe the behavior when a late callback arrives reporting defense acceptance succeeded.
 
-Gợi ý: có quyền approve hành động thứ hai không giải quyết sự không chắc chắn của tác động thứ nhất.
+Hint: having permission to approve the second action does not resolve the uncertainty of the first effect.
 
-## 21. Checklist triển khai
+## 21. Implementation Checklist
 
-- [ ] Case có binding đáng tin cậy tới tenant, merchant, payment/capture và provider dispute.
-- [ ] Quyền xem, chuẩn bị, duyệt, thực thi, chấp nhận trách nhiệm và export được phân biệt.
-- [ ] Actor và scope lấy từ nguồn xác thực, không từ cờ đặc quyền trong payload.
-- [ ] Policy phân tách nhiệm vụ được kiểm tra theo danh tính phù hợp, kể cả delegation.
-- [ ] Approval gắn đúng case, opportunity, action, draft version, manifest và tác động liên quan.
-- [ ] Bằng chứng gửi ra là snapshot đã duyệt, có provenance và kiểm soát dữ liệu nhạy cảm.
-- [ ] Các hành động mâu thuẫn cạnh tranh cùng decision slot bằng transaction/version thích hợp.
-- [ ] Claim kiểm tra hiệu lực approval, quyền theo policy, deadline và trạng thái thực thi hiện tại.
-- [ ] Worker chỉ thực thi approved intent, dùng credential route từ binding server.
-- [ ] Retry giữ operation ID; timeout và lease hết hạn không tự tạo quyền gửi hành động khác.
-- [ ] Event provider được xác thực, ánh xạ và dedup; submission không bị nhầm với outcome.
-- [ ] Refund và tác động tài chính liên quan có policy phối hợp, không bỏ qua sự thật bên ngoài.
-- [ ] Audit nối được người chuẩn bị, người duyệt, service thực thi và bằng chứng provider.
-- [ ] Quyền provider console và tác động ngoài luồng local được quản trị, phát hiện và đối soát.
-- [ ] Kiểm thử có chéo tenant, tự duyệt, sửa evidence, race, thu hồi quyền và kết quả chưa rõ.
+- [ ] Cases have trusted bindings to tenant, merchant, payment/capture, and provider dispute.
+- [ ] Permissions for viewing, preparing, approving, executing, accepting liability, and exporting are separated.
+- [ ] Actor and scope come from authenticated sources, not privilege flags in payloads.
+- [ ] Separation-of-duties policy is verified against appropriate identity, including delegation.
+- [ ] Approval binds to the exact case, opportunity, action, draft version, manifest, and related effect.
+- [ ] Submitted evidence is the approved snapshot, with provenance and sensitive data controls.
+- [ ] Conflicting actions compete for the same decision slot via appropriate transactions/versions.
+- [ ] Claiming checks approval validity, policy-defined permissions, deadline, and current execution state.
+- [ ] Workers execute only approved intents, using credential routing from server bindings.
+- [ ] Retries preserve the operation ID; timeouts and lease expirations do not grant authority to send another action.
+- [ ] Provider events are authenticated, mapped, and deduplicated; submission is not confused with outcome.
+- [ ] Refunds and related financial effects have coordination policies without ignoring external facts.
+- [ ] Audit connects preparer, approver, executing service, and provider evidence.
+- [ ] Provider console permissions and out-of-band actions are governed, detected, and reconciled.
+- [ ] Tests cover cross-tenant access, self-approval, evidence tampering, races, permission revocation, and unknown outcomes.
 
-Thẩm quyền phản hồi chargeback được bảo vệ khi hệ thống chứng minh được đúng chủ thể đã duyệt đúng hành động, trên đúng hồ sơ, với đúng nội dung và điều kiện thực thi. Quyền của một người, phê duyệt của một bước hoặc credential của một service không được tự mở rộng thành quyền quyết định mọi hành động và kết quả của tranh chấp.
+Chargeback response authority is protected when the system can prove the right principal approved the right action, on the right case, with the right content and execution conditions. One person's permission, a single step's approval, or a service's credentials must not automatically expand into authority to decide every action and outcome of the dispute.

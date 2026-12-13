@@ -1,101 +1,101 @@
-# Administrator action scope — Phạm vi hành động của quản trị viên
+# Administrator action scope
 
-## 1. Quyền quản trị phải có giới hạn nghiệp vụ
+## 1. Administrative permissions must have business boundaries
 
-Một quản trị viên có thể cần khóa tài khoản, sửa cấu hình vận hành, hủy đơn hàng hoặc cấp quyền cho đồng nghiệp. Tuy nhiên, tên vai trò `ADMIN` không trả lời được họ được phép làm gì, trên dữ liệu của ai và trong trạng thái nào. Nếu một endpoint chỉ kiểm tra `isAdmin()`, tài khoản quản trị của một cửa hàng có thể sửa dữ liệu cửa hàng khác, hoặc tài khoản chuyên vận hành có thể tự thay chính sách để hợp thức hóa thao tác bị cấm.
+An administrator may need to lock accounts, modify operational configuration, cancel orders, or grant permissions to colleagues. However, the role name `ADMIN` does not answer what they are allowed to do, on whose data, and in what state. If an endpoint only checks `isAdmin()`, an administrator account for one store could modify another store's data, or an operations account could alter policies itself to legitimize prohibited operations.
 
-**Administrator action scope** là phạm vi mà một hành động quản trị được phép tác động. Phạm vi này bao gồm hành động cụ thể, tenant, đối tượng, trường dữ liệu, trạng thái, giới hạn tác động và thời gian hiệu lực. Nó cũng xác định quản trị viên có thể đề nghị, phê duyệt, thực thi hay ủy quyền hành động đó.
+**Administrator action scope** is the scope within which an administrative action is permitted to take effect. This scope includes the specific action, tenant, target object, data fields, state, impact limits, and validity period. It also defines whether an administrator can propose, approve, execute, or delegate that action.
 
-Trong bảo vệ logic nghiệp vụ, quyền quản trị là một đầu vào của quyết định cho phép. Nó không tự xóa bỏ business invariants: đơn đã thanh toán không được âm thầm đổi giá gốc, một phê duyệt không được dùng cho nội dung khác và một lệnh gửi lại không được tạo hiệu ứng thứ hai.
+In business logic protection, administrative permission is one input to the authorization decision. It does not automatically override business invariants: a paid order must not have its original price silently changed, an approval must not be reused for different content, and a retried command must not produce a second effect.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Mô tả quyền quản trị bằng hành động và phạm vi cụ thể thay vì chỉ bằng vai trò.
-- Tách quản trị nền tảng, quản trị tenant và quyền trên dữ liệu nghiệp vụ.
-- Thiết kế việc cấp quyền, phê duyệt và ủy quyền không cho phép tự nâng quyền.
-- Bảo vệ cùng một phạm vi tại API đơn lẻ, batch, worker và công cụ vận hành.
-- Xử lý việc thay đổi quyền đồng thời với thực thi lệnh bằng transaction và chính sách hiệu lực rõ ràng.
-- Kiểm thử các cách vượt phạm vi thông qua tham số, trạng thái, retry và thay đổi chính sách.
+- Describe administrative permissions using specific actions and scopes instead of roles alone.
+- Separate platform administration, tenant administration, and permissions over business data.
+- Design permission granting, approval, and delegation so that self-escalation is not possible.
+- Enforce the same scope across single APIs, batch jobs, workers, and operational tools.
+- Handle permission changes concurrent with command execution using transactions and clear effective-time policies.
+- Test scope-bypass vectors via parameters, states, retries, and policy changes.
 
-Các vai trò, trạng thái, hạn mức và tình huống dưới đây thuộc một hệ thống thương mại nhiều tenant giả định. Chúng minh họa cách thiết kế, không phải cấu hình dùng chung cho mọi tổ chức.
+The roles, states, limits, and scenarios below belong to a hypothetical multi-tenant commerce system. They illustrate design patterns, not a universal configuration for every organization.
 
-## 2. Phạm vi quản trị gồm những chiều nào?
+## 2. What dimensions make up an administrative scope?
 
-### 2.1. Đừng gộp mọi khả năng vào một cờ admin
+### 2.1. Do not collapse all capabilities into one admin flag
 
-Xét yêu cầu: “Cho quản trị viên vùng miền Nam hủy đơn chưa thanh toán của tenant A trong thời gian trực ca.” Câu này chứa nhiều điều kiện độc lập:
+Consider the requirement: "Allow regional administrators in the South region to cancel unpaid orders of tenant A during their shift." This sentence contains multiple independent conditions:
 
-| Chiều phạm vi | Câu hỏi cần trả lời | Ví dụ |
+| Scope dimension | Question to answer | Example |
 | --- | --- | --- |
-| Danh tính | Ai đang thực sự thao tác? | Nhân viên `admin-17` |
-| Hành động | Được làm việc gì? | `admin.order.cancel_unpaid` |
-| Tenant | Tổ chức nào sở hữu dữ liệu? | `tenant-A` |
-| Đối tượng | Được tác động đến nhóm đối tượng nào? | Đơn thuộc khu vực được giao |
-| Trường dữ liệu | Được thay giá trị nào? | Lý do hủy; không gồm giá hoặc tenant |
-| Trạng thái | Được thực hiện ở giai đoạn nào? | Đơn chờ thanh toán, thanh toán chưa bắt đầu |
-| Tác động | Giới hạn từng lần và cộng dồn là gì? | Hạn mức số đơn trong một tác vụ và trong ca |
-| Quy trình | Đề nghị, duyệt hay thực thi? | Hủy hàng loạt cần duyệt riêng |
-| Thời gian | Quyền có hiệu lực khi nào? | Trong thời gian được cấp grant |
-| Điều kiện xác thực | Phiên có đáp ứng yêu cầu không? | Hành động nhạy cảm yêu cầu xác thực bổ sung |
+| Identity | Who is actually performing the operation? | Staff member `admin-17` |
+| Action | What task is allowed? | `admin.order.cancel_unpaid` |
+| Tenant | Which organization owns the data? | `tenant-A` |
+| Object | Which group of objects may be affected? | Orders belonging to the assigned region |
+| Data fields | Which values may be changed? | Cancellation reason; excluding price or tenant |
+| State | At which stage may it be performed? | Order awaiting payment, payment not started |
+| Impact | What are the per-command and cumulative limits? | Order count limit per task and per shift |
+| Workflow | Propose, approve, or execute? | Bulk cancellation requires separate approval |
+| Time | When is the permission valid? | Within the granted period |
+| Authentication condition | Does the session meet the requirements? | Sensitive actions require step-up authentication |
 
-Những chiều này phải được kiểm tra trên dữ liệu đáng tin cậy. Ví dụ, vùng của đơn hàng lấy từ bản ghi phía máy chủ; trình duyệt không thể tự gửi `region=South` để biến một đơn khác thành đơn thuộc phạm vi.
+These dimensions must be verified against authoritative data. For example, an order's region is taken from the server-side record; the browser cannot simply send `region=South` to turn another order into an in-scope order.
 
-### 2.2. Kết hợp quyền và điều kiện đúng cách
+### 2.2. Combining permissions and conditions properly
 
-Một quyết định cho phép có thể được diễn đạt:
+An authorization decision can be expressed as:
 
 ```text
-ALLOW(actor, action, target, command, context) khi:
-  actor đang hoạt động và phiên hợp lệ
-  có grant hiệu lực cho hành động và phạm vi đích
-  các thuộc tính đối tượng hiện tại thuộc phạm vi đó
-  các trường yêu cầu thay đổi đều được phép
-  chuyển trạng thái và tham số đáp ứng quy tắc nghiệp vụ
-  không vượt hạn mức hoặc hạn chế đang áp dụng
-  phê duyệt cần thiết còn hiệu lực và khớp lệnh
-  không vi phạm quy tắc phân tách nhiệm vụ
+ALLOW(actor, action, target, command, context) when:
+  actor is active and session is valid
+  an effective grant exists for the action and target scope
+  current object attributes fall within that scope
+  all fields requested for modification are permitted
+  state transition and parameters satisfy business rules
+  applicable limits or restrictions are not exceeded
+  required approval is still valid and matches the command
+  separation-of-duties rules are not violated
 ```
 
-Thiếu điều kiện thì từ chối. Với hành động nhạy cảm, cần xác định rõ cách kết hợp nhiều grant. Ví dụ, một grant cho phép hủy đơn của tenant A và một grant cho phép đọc tenant B không được ghép thành quyền hủy đơn của B. Permission và phạm vi phải đi cùng nhau trong cùng một grant hoặc trong cơ chế kết hợp được chính sách định nghĩa rõ.
+If any condition is missing, deny. For sensitive actions, clearly define how multiple grants combine. For example, a grant allowing cancellation of tenant A's orders and a grant allowing read access to tenant B must not be combined into permission to cancel B's orders. Permissions and scope must stay coupled within the same grant or within a combination mechanism clearly defined by policy.
 
-Các hạn chế bắt buộc như tài khoản đã bị đình chỉ, đối tượng đang bị giữ để điều tra hoặc chuyển trạng thái bị cấm vẫn phải được xét. Nếu có ngoại lệ hợp lệ, ngoại lệ phải là một luồng nghiệp vụ được mô tả riêng, không phải quy tắc ngầm “admin luôn được phép”.
+Mandatory restrictions such as a suspended account, an object under investigation hold, or a forbidden state transition must still be evaluated. If a valid exception exists, it must be an explicitly modeled business flow, not an implicit "admin is always allowed" rule.
 
-## 3. Tách quản trị nền tảng, tenant và dữ liệu nghiệp vụ
+## 3. Separating platform, tenant, and business data administration
 
-### 3.1. Quyền kỹ thuật không đồng nghĩa quyền nghiệp vụ
+### 3.1. Technical privilege does not equal business permission
 
-Một người vận hành có thể cần triển khai dịch vụ hoặc xem chỉ số sức khỏe hệ thống. Họ không mặc nhiên cần quyền đổi thông tin nhận tiền của khách hàng. Ngược lại, người quản trị cửa hàng có thể quản lý nhân viên của cửa hàng nhưng không được sửa chính sách xác thực toàn nền tảng.
+An operator may need to deploy services or view system health metrics. They do not implicitly need permission to change a customer's payout details. Conversely, a store administrator can manage store staff but must not modify platform-wide authentication policies.
 
-Có thể phân biệt:
+These can be separated into:
 
-- **Quản trị nền tảng:** quản lý vòng đời tenant, cấu hình dùng chung hoặc hoạt động của hệ thống.
-- **Quản trị tenant:** quản lý những khả năng được giao trong một tenant cụ thể.
-- **Quản trị nghiệp vụ:** thực hiện các thao tác như hủy đơn, tạo điều chỉnh hoặc duyệt hoàn tiền trong phạm vi đã cấp.
-- **Quản trị quyền:** đề nghị, phê duyệt, thu hồi các grant theo một mô hình ủy quyền riêng.
+- **Platform administration:** managing tenant lifecycles, shared configuration, or system operations.
+- **Tenant administration:** managing assigned capabilities within a specific tenant.
+- **Business administration:** performing operations such as canceling orders, creating adjustments, or approving refunds within a granted scope.
+- **Permission administration:** proposing, approving, and revoking grants under a separate delegation model.
 
-Các nhóm này có thể được giao cho những người khác nhau. Nếu một người cần nhiều nhóm quyền, vẫn lưu và kiểm tra từng khả năng; không chuyển tất cả thành một cờ toàn năng.
+These groups can be assigned to different people. If one person needs multiple permission groups, still store and verify each capability individually; do not convert everything into an omnipotent flag.
 
-### 3.2. Ma trận phạm vi minh họa
+### 3.2. Illustrative scope matrix
 
-| Hành động | Quản trị tenant | Quản trị tài chính | Quản trị bảo mật | Vận hành nền tảng |
+| Action | Tenant admin | Finance admin | Security admin | Platform operations |
 | --- | --- | --- | --- | --- |
-| Xem đơn thuộc tenant được giao | Có điều kiện | Theo nhiệm vụ | Không mặc định | Không mặc định |
-| Hủy đơn chưa thanh toán | Có điều kiện | Không mặc định | Không mặc định | Không mặc định |
-| Tạo điều chỉnh tài chính | Chỉ đề nghị nếu được cấp | Có điều kiện, cần duyệt theo mức rủi ro | Không mặc định | Không mặc định |
-| Đề nghị quyền cho nhân viên | Trong miền quyền được ủy quyền | Trong miền quyền được ủy quyền | Theo chính sách cấp quyền | Không mặc định |
-| Phê duyệt grant nhạy cảm | Không mặc định | Theo miền tài chính | Theo miền bảo mật | Không mặc định |
-| Đổi cấu hình triển khai | Không | Không | Không mặc định | Theo phạm vi hệ thống |
-| Truy cập dữ liệu tenant để xử lý sự cố | Không ngoài tenant được giao | Không ngoài phạm vi được giao | Theo grant cụ thể | Cần grant dữ liệu riêng |
-| Sửa trực tiếp giá của đơn đã chốt | Không | Không; dùng điều chỉnh nghiệp vụ | Không | Không |
-| Xóa audit log để che thao tác | Không | Không | Không | Không qua khả năng quản trị ứng dụng |
+| View orders belonging to assigned tenant | Conditional | By assignment | Not by default | Not by default |
+| Cancel unpaid order | Conditional | Not by default | Not by default | Not by default |
+| Create financial adjustment | Propose only if granted | Conditional, requires risk-based approval | Not by default | Not by default |
+| Propose permissions for staff | Within delegated permission domain | Within delegated permission domain | Per grant policy | Not by default |
+| Approve sensitive grant | Not by default | Within finance domain | Within security domain | Not by default |
+| Change deployment configuration | No | No | Not by default | Within system scope |
+| Access tenant data for incident troubleshooting | Not outside assigned tenant | Not outside assigned scope | Per specific grant | Requires separate data grant |
+| Directly edit price of a finalized order | No | No; use business adjustment | No | No |
+| Delete audit logs to hide operations | No | No | No | Not via application admin capabilities |
 
-Ma trận thể hiện quyền mặc định trong ví dụ. Nó không tự thay thế kiểm tra đối tượng, trạng thái hay phê duyệt tại thời điểm sử dụng.
+The matrix illustrates default permissions in the example. It does not replace object, state, or approval checks at the time of use.
 
-Tài khoản hạ tầng có đặc quyền trên cơ sở dữ liệu hoặc máy chủ có thể tác động ngoài lớp phân quyền ứng dụng. Vì vậy cần giới hạn thông tin xác thực hạ tầng, tách tài khoản và giám sát ở lớp vận hành. Chính sách ứng dụng không thể tự ngăn một người vốn đã có toàn quyền sửa nơi lưu trữ của chính nó.
+Infrastructure accounts with privileges on the database or servers can act outside the application authorization layer. Therefore, infrastructure credentials must be restricted, accounts separated, and operations monitored at the operational layer. Application policy alone cannot stop someone who already has full permission to modify its own backing store.
 
-## 4. Biểu diễn grant có phạm vi rõ ràng
+## 4. Representing grants with an explicit scope
 
-### 4.1. Mẫu dữ liệu minh họa
+### 4.1. Illustrative data model
 
 ```yaml
 grantId: grant-731
@@ -118,72 +118,72 @@ delegationAllowed: false
 revokedAt: null
 ```
 
-Đây là ví dụ về mô hình grant, không phải một tệp cấu hình cần tạo trong dự án. Máy chủ quản lý các trường cấp quyền. Client chỉ được gửi những trường thuộc hợp đồng của hành động.
+This is an example of a grant model, not a configuration file to create in a project. The server manages authorization fields. The client may only send fields belonging to the action's contract.
 
-`allowedInputFields` áp dụng cho các trường nghiệp vụ được sửa. Những trường như command ID, expected version hoặc khóa idempotency là dữ liệu điều khiển riêng, vẫn cần kiểm tra định dạng và ý nghĩa nhưng không phải quyền sửa thuộc tính của đơn hàng.
+`allowedInputFields` applies to business fields being modified. Fields such as command ID, expected version, or idempotency key are separate control data that still require format and semantic validation, but are not permissions to modify order attributes.
 
-Các ràng buộc trong grant chỉ được thu hẹp điều kiện nghiệp vụ chung. Nếu grant vô tình chứa `COMPLETED` trong `allowedOrderStates`, dịch vụ hủy đơn vẫn phải chặn khi state machine không cho phép hủy trực tiếp từ trạng thái đó.
+Constraints in a grant may only narrow general business conditions. If a grant accidentally contains `COMPLETED` in `allowedOrderStates`, the order cancellation service must still block it when the state machine does not allow direct cancellation from that state.
 
-### 4.2. Quy ước phải tránh mơ hồ
+### 4.2. Conventions that must avoid ambiguity
 
-Không dùng danh sách rỗng với ý nghĩa “mọi tenant” ở nơi khác lại hiểu là “không tenant nào”. Nên có biểu diễn riêng cho phạm vi toàn nền tảng, chỉ được cấp qua chính sách đặc biệt. Thiếu scope hoặc không phân tích được scope thì từ chối, không tự chuyển thành wildcard.
+Do not use an empty list to mean "all tenants" in one place while interpreting it as "no tenants" elsewhere. There should be an explicit representation for platform-wide scope, granted only through special policy. If scope is missing or cannot be parsed, deny—do not automatically convert it into a wildcard.
 
-Nếu có cây tổ chức, cần xác định grant trên tổ chức cha có bao gồm tenant được tạo sau đó không. Phạm vi động có thể làm quyền tăng lên mà không cần cấp lại. Hệ thống phải chọn rõ phạm vi theo danh sách cố định hay theo quan hệ hiện tại, đồng thời đánh giá tác động khi tổ chức thay đổi.
+If an organizational tree exists, it is necessary to determine whether a grant on a parent organization includes tenants created later. Dynamic scope can expand permissions without re-granting. The system must explicitly choose between a fixed-list scope or a current-relationship scope, and evaluate the impact whenever organizational structure changes.
 
-Với các giới hạn liên quan nhau, không nên biểu diễn thành các danh sách độc lập nếu sẽ làm mất quan hệ. Ví dụ, quyền trên `(tenant-A, region-south)` và `(tenant-B, region-north)` không được chuyển thành mọi kết hợp giữa hai tenant và hai vùng. Hãy lưu các cặp hoặc predicate có ngữ nghĩa chính xác.
+For coupled restrictions, do not represent them as independent lists if doing so loses their relationship. For example, permissions on `(tenant-A, region-south)` and `(tenant-B, region-north)` must not turn into every combination of the two tenants and two regions. Store tuples or predicates with exact semantics.
 
-## 5. Cấp quyền và ủy quyền không tạo đường tự nâng quyền
+## 5. Granting and delegation without creating self-escalation paths
 
-### 5.1. Quyền thực thi khác quyền cấp quyền
+### 5.1. Execution permission differs from granting permission
 
-Một quản trị viên được hủy đơn không tự có quyền cấp khả năng đó cho người khác. Muốn ủy quyền, họ cần một quyền quản lý grant với giới hạn rõ về người nhận, loại permission, phạm vi, thời hạn và số tầng ủy quyền.
+An administrator allowed to cancel orders does not automatically have permission to grant that capability to others. To delegate, they need a grant-management permission with explicit limits on recipients, permission types, scope, duration, and delegation depth.
 
-Grant con phải là tập con của miền mà người cấp được phép ủy quyền, chứ không chỉ là tập con của những gì họ đang được thực thi. Ví dụ, một người có quyền vận hành rộng do trực sự cố nhưng không có quyền ủy quyền không được tạo grant lâu dài cho tài khoản khác.
+A child grant must be a subset of the domain the grantor is allowed to delegate, not merely a subset of what they can currently execute. For example, someone with broad operational permissions due to on-call duty but without delegation permission must not create long-lived grants for other accounts.
 
-Các kiểm tra cần thiết khi tạo grant con gồm:
+Required checks when creating a child grant include:
 
-1. Permission con thuộc tập permission có thể ủy quyền.
-2. Tenant và predicate đối tượng của grant con không rộng hơn phạm vi được ủy quyền.
-3. Giới hạn tác động không cao hơn, các yêu cầu phê duyệt không yếu hơn.
-4. Thời hạn không vượt thời hạn cha và hạn mức cấp quyền của chính sách.
-5. Người nhận đủ điều kiện, không vi phạm xung đột nhiệm vụ.
-6. Chuỗi cha còn hiệu lực và không vượt số tầng được cho phép.
+1. The child permission belongs to the delegable permission set.
+2. The child grant's tenants and object predicates are no broader than the delegable scope.
+3. Impact limits are no higher, and approval requirements are no weaker.
+4. The validity period does not exceed the parent's duration and policy grant caps.
+5. The recipient is eligible and does not violate conflict-of-duty rules.
+6. The parent chain is still valid and does not exceed the allowed depth.
 
-Việc chứng minh tập con dễ hơn nếu scope dùng những cấu trúc có giới hạn như tập ID, khoảng giá trị hoặc các cặp phạm vi rõ ràng. Với predicate tùy ý, không nên giả định việc so sánh hai chuỗi chính sách chứng minh được quan hệ bao hàm. Có thể giới hạn ngôn ngữ chính sách hoặc yêu cầu phê duyệt chuyên biệt cho những phạm vi không thể tự kiểm chứng.
+Proving a subset relationship is easier if scope uses bounded structures such as ID sets, value ranges, or explicit scope pairs. For arbitrary predicates, do not assume comparing two policy strings proves containment. You can restrict the policy language or require specialized approval for scopes that cannot be automatically verified.
 
-### 5.2. Thu hồi phải tác động đến chuỗi ủy quyền
+### 5.2. Revocation must affect the delegation chain
 
-Nếu grant gốc bị thu hồi mà grant con vẫn tiếp tục hoạt động, thu hồi không còn đạt mục tiêu. Có thể kiểm tra chuỗi hiệu lực khi sử dụng hoặc vô hiệu hóa các grant con qua một cơ chế có bảo đảm nhất quán. Cache phải tuân theo yêu cầu thu hồi đã chọn, không tiếp tục cho phép chỉ vì dữ liệu cũ chưa hết TTL.
+If a root grant is revoked while child grants remain active, revocation fails to achieve its goal. You can check chain validity at use time or invalidate child grants through a mechanism with consistency guarantees. Caches must obey the chosen revocation requirement and not keep allowing access solely because stale data has not reached its TTL.
 
-Ví dụ, nếu chính sách yêu cầu thu hồi có hiệu lực ngay với lệnh mới, chỉ dựa vào token chứa quyền đã ký và thời hạn dài là không đủ. Cần khả năng kiểm tra phiên bản quyền, trạng thái grant hoặc cơ chế thu hồi tương ứng.
+For example, if policy requires revocation to take effect immediately for new commands, relying solely on long-lived signed tokens carrying permissions is insufficient. You need the ability to check permission versions, grant status, or a corresponding revocation mechanism.
 
-### 5.3. Ngăn tự thay luật để vượt quyền
+### 5.3. Preventing self-modification of rules to bypass controls
 
-Các quyền sau có thể gián tiếp tạo ảnh hưởng lớn hơn một hành động trực tiếp:
+The following permissions can indirectly create greater impact than a direct action:
 
-- Hạ ngưỡng bắt buộc phê duyệt hoặc tự đặt mình làm người phê duyệt.
-- Sửa mẫu vai trò để mọi quản trị tenant có thêm quyền toàn nền tảng.
-- Di chuyển khách hàng sang nhóm đối tượng do mình phụ trách.
-- Đổi chủ sở hữu hoặc tenant của đối tượng trước khi thao tác.
-- Tắt ghi log, cảnh báo hoặc các giới hạn giao dịch.
+- Lowering mandatory approval thresholds or assigning oneself as an approver.
+- Modifying role templates so every tenant admin gains platform-wide permissions.
+- Moving a customer into an object group under one's own supervision.
+- Changing an object's owner or tenant before acting on it.
+- Disabling logging, alerting, or transaction limits.
 
-Do đó, thay đổi chính sách và thay đổi quan hệ xác định scope cũng là hành động nhạy cảm. Chúng cần permission riêng, phiên bản chính sách, kiểm tra tác động và phê duyệt độc lập khi cần. Người chỉ được thực hiện nghiệp vụ không mặc nhiên được sửa điều kiện cấp phép cho chính nghiệp vụ đó.
+Therefore, modifying policies and modifying scope-determining relationships are also sensitive actions. They require dedicated permissions, policy versioning, impact checks, and independent approval when needed. Someone only permitted to perform business operations is not implicitly allowed to alter authorization conditions for those same operations.
 
-## 6. Ràng buộc lệnh quản trị với nội dung được duyệt
+## 6. Binding administrative commands to approved content
 
-### 6.1. Phê duyệt một ý định cụ thể
+### 6.1. Approving a specific intent
 
-Một dòng ghi “đã duyệt quyền admin” không đủ cho lệnh hủy hàng loạt hoặc điều chỉnh tài chính. Người duyệt phải biết họ đang chấp nhận hành động gì, trên những đối tượng nào và với tham số nào.
+A line saying "admin action approved" is not enough for a bulk cancellation or financial adjustment command. Approvers must know what action they are approving, on which objects, and with what parameters.
 
-Một lệnh có thể lưu:
+A command can store:
 
 ```text
 command_id, command_revision
 actor_id, requester_id
 action, tenant_id
-target_ids hoặc định danh snapshot tập đối tượng
-normalized_parameters và request_fingerprint
-expected_target_versions hoặc điều kiện thay đổi được cho phép
+target_ids or target-set snapshot identifier
+normalized_parameters and request_fingerprint
+expected_target_versions or permitted modification conditions
 reason_code, incident_or_change_reference
 requested_at, expires_at
 approval_id, approver_id
@@ -191,37 +191,37 @@ policy_version
 state, execution_result
 ```
 
-Fingerprint được tính từ nội dung có biểu diễn chuẩn hóa để phát hiện thay đổi; nó không thay thế dữ liệu người duyệt cần đọc. Đổi hành động, tenant, tập đối tượng hoặc tham số nhạy cảm phải tạo revision mới và đánh giá lại phê duyệt.
+The fingerprint is computed from canonically represented content to detect tampering; it does not replace the data approvers need to read. Changing the action, tenant, target set, or sensitive parameters must create a new revision and re-evaluate approval.
 
-Với nghiệp vụ yêu cầu hai người độc lập, requester không được tự phê duyệt. Người duyệt cũng phải có thẩm quyền trên chính phạm vi và mức tác động của lệnh, không chỉ có một permission approve chung.
+For operations requiring two independent people, the requester must not self-approve. Approvers must also have authority over the specific scope and impact level of the command, not just a generic approve permission.
 
-### 6.2. Vòng đời lệnh minh họa
+### 6.2. Illustrative command lifecycle
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PENDING_APPROVAL: Gửi duyệt
-    PENDING_APPROVAL --> APPROVED: Đủ phê duyệt
-    PENDING_APPROVAL --> REJECTED: Từ chối
-    APPROVED --> ACCEPTED: Kiểm tra lại và chấp nhận lệnh
-    APPROVED --> EXPIRED: Hết thời hạn trước chấp nhận
-    APPROVED --> INVALIDATED: Nội dung hoặc điều kiện đã thay đổi
-    ACCEPTED --> EXECUTING: Bắt đầu xử lý
-    EXECUTING --> SUCCEEDED: Hoàn tất
-    EXECUTING --> PARTIALLY_SUCCEEDED: Một phần hoàn tất
-    EXECUTING --> FAILED: Xác định thất bại
-    DRAFT --> CANCELLED: Hủy đề nghị
-    PENDING_APPROVAL --> CANCELLED: Hủy đề nghị
-    APPROVED --> CANCELLED: Hủy trước chấp nhận
+    DRAFT --> PENDING_APPROVAL: Submit for approval
+    PENDING_APPROVAL --> APPROVED: Sufficient approvals
+    PENDING_APPROVAL --> REJECTED: Reject
+    APPROVED --> ACCEPTED: Re-verify and accept command
+    APPROVED --> EXPIRED: Expired before acceptance
+    APPROVED --> INVALIDATED: Content or conditions changed
+    ACCEPTED --> EXECUTING: Start processing
+    EXECUTING --> SUCCEEDED: Completed
+    EXECUTING --> PARTIALLY_SUCCEEDED: Partially completed
+    EXECUTING --> FAILED: Determined failed
+    DRAFT --> CANCELLED: Cancel proposal
+    PENDING_APPROVAL --> CANCELLED: Cancel proposal
+    APPROVED --> CANCELLED: Cancel before acceptance
 ```
 
-`PARTIALLY_SUCCEEDED` chỉ áp dụng cho các hành động mà chính sách cho phép xử lý một phần, chẳng hạn batch gồm nhiều đơn độc lập. Với một hành động phải nguyên tử trong cùng cơ sở dữ liệu, không dùng trạng thái này để che việc đã ghi dở một transaction.
+`PARTIALLY_SUCCEEDED` applies only to actions where policy permits partial processing, such as a batch of multiple independent orders. For an action that must be atomic within the same database, do not use this state to mask a partially written transaction.
 
-Lệnh đã tạo hiệu ứng bên ngoài có thể cần đối soát trước khi xác định kết quả cuối. Không kết luận `FAILED` chỉ từ timeout, rồi cho chạy lại với một định danh mới. Hủy một đề nghị chưa thực hiện và bù trừ một hiệu ứng đã xảy ra là hai hành động khác nhau.
+A command that has produced external effects may require reconciliation before a final outcome is determined. Do not conclude `FAILED` solely from a timeout and then re-run it with a new identifier. Canceling an unexecuted proposal and compensating an already-occurred effect are two distinct actions.
 
-## 7. Bảo vệ phạm vi tại thời điểm ghi dữ liệu
+## 7. Enforcing scope at data write time
 
-### 7.1. Ví dụ API hủy đơn chưa thanh toán
+### 7.1. Unpaid order cancellation API example
 
 ```http
 POST /admin/tenants/tenant-A/orders/order-501/cancel-unpaid
@@ -231,25 +231,25 @@ Content-Type: application/json
 {
   "expectedOrderVersion": 12,
   "reasonCode": "DUPLICATE_ORDER",
-  "operatorNote": "Đã đối chiếu với yêu cầu gốc"
+  "operatorNote": "Reconciled with original request"
 }
 ```
 
-Trong ví dụ, hành động này chỉ hợp lệ khi đơn ở trạng thái `AWAITING_PAYMENT` và thanh toán ở trạng thái `NOT_STARTED`. Đơn đang thanh toán, đã được ủy quyền thanh toán hoặc đã thu tiền phải đi qua quy trình tương ứng; không được ép sang nhánh hủy chưa thanh toán.
+In this example, the action is only valid when the order is in `AWAITING_PAYMENT` state and payment is in `NOT_STARTED` state. Orders that are currently paying, payment-authorized, or captured must go through their corresponding workflows; they must not be forced into the unpaid cancellation branch.
 
-Máy chủ phải:
+The server must:
 
-- Lấy actor từ phiên đã xác thực, không nhận `actorId` hoặc `isAdmin` từ payload.
-- Xác định tenant được phép từ grant; `tenant-A` trong URL vẫn chỉ là đích yêu cầu.
-- Tải đơn bằng cả ID và tenant được phép, rồi kiểm tra phạm vi vùng hoặc nhóm đối tượng trên bản ghi thực tế.
-- Chỉ nhận những trường thuộc hợp đồng; không ánh xạ trực tiếp payload vào toàn bộ entity.
-- Kiểm tra phiên bản, trạng thái hiện tại và các điều kiện nghiệp vụ trước khi thay đổi.
+- Obtain the actor from the authenticated session, not accept `actorId` or `isAdmin` from the payload.
+- Determine permitted tenants from grants; `tenant-A` in the URL is still only the requested target.
+- Load the order by both ID and permitted tenant, then verify region or object-group scope against the actual record.
+- Accept only fields belonging to the contract; do not directly map the payload onto the entire entity.
+- Check version, current state, and business conditions before modifying.
 
-Các trường như `tenantId`, `ownerId`, `price`, `paymentState`, `approvedBy` và `state` không được sửa qua endpoint này. Một thuộc tính có setter trong Java không đồng nghĩa nó là thuộc tính được phép cập nhật từ request quản trị.
+Fields such as `tenantId`, `ownerId`, `price`, `paymentState`, `approvedBy`, and `state` must not be modified via this endpoint. Having a setter in Java does not mean an attribute is permitted to be updated from an administrative request.
 
-### 7.2. Giữ quyết định và thay đổi nhất quán
+### 7.2. Keeping the decision and mutation consistent
 
-Quy trình khái niệm trong cùng transaction cục bộ:
+Conceptual flow within the same local transaction:
 
 ```text
 authenticate actor
@@ -269,183 +269,183 @@ commit
 return accepted or completed result according to the action contract
 ```
 
-Đây là mô tả thuật toán, không phải code có thể chạy độc lập. Nó nhấn mạnh rằng kiểm tra scope và cập nhật không nên tách thành hai thời điểm không được bảo vệ. Nếu đơn được chuyển vùng, chuyển tenant hoặc bắt đầu thanh toán giữa lúc kiểm tra và lúc ghi, quyết định cũ có thể không còn đúng.
+This is an algorithmic description, not standalone runnable code. It emphasizes that scope verification and mutation must not be separated into two unprotected points in time. If the order's region or tenant changes, or payment starts between the check and the write, the earlier decision may no longer hold.
 
-Có thể dùng khóa bản ghi, cập nhật có điều kiện theo version hoặc cơ chế tương đương. Ví dụ, cập nhật phải ràng buộc đồng thời ID, tenant đã xác định, version mong đợi và trạng thái cho phép. Nếu cập nhật không tác động đúng số dòng mong đợi, không trả kết quả thành công; phải xử lý xung đột hoặc từ chối theo hợp đồng.
+Record locking, version-conditional updates, or equivalent mechanisms can be used. For example, an update must constrain ID, resolved tenant, expected version, and permitted state simultaneously. If the update does not affect the expected number of rows, do not return success; handle the conflict or reject according to the contract.
 
-Optimistic locking trên đơn chỉ bảo vệ các thay đổi có tham gia cập nhật version đó. Nó không tự bảo vệ grant bị thu hồi ở bảng khác, cấu hình chính sách thay đổi hoặc hạn mức cộng dồn qua nhiều đơn. Những dữ liệu liên quan cần có cơ chế đồng bộ riêng và thứ tự khóa nhất quán khi dùng khóa.
+Optimistic locking on the order only protects changes that participate in updating that version. It does not automatically protect against a grant revoked in another table, changed policy configuration, or cumulative quotas across multiple orders. Related data needs its own synchronization mechanism and consistent lock ordering when locks are used.
 
-Với ví dụ hủy đơn, luồng thanh toán cũng phải phối hợp trên cùng trạng thái hoặc phiên bản thích hợp. Chỉ luồng hủy tuân thủ khóa, trong khi luồng thanh toán bỏ qua nó, thì vẫn có thể xuất hiện kết quả xung đột.
+In the order cancellation example, the payment flow must also coordinate on the same state or appropriate version. If only the cancellation flow respects the lock while the payment flow ignores it, conflicting outcomes can still occur.
 
-### 7.3. Xác định thời điểm hiệu lực của thu hồi
+### 7.3. Defining the effective time of revocation
 
-Cần trả lời chính xác câu hỏi: “Quyền bị thu hồi cùng lúc lệnh được gửi thì điều gì xảy ra?” Một chính sách minh họa là:
+You must answer precisely: "What happens if permission is revoked at the exact moment a command is submitted?" One illustrative policy is:
 
-- Việc chấp nhận lệnh và việc thu hồi grant được tuần tự hóa trên một trạng thái quyền có thẩm quyền.
-- Nếu thu hồi có hiệu lực trước khi lệnh được chấp nhận, lệnh bị từ chối.
-- Nếu lệnh đã được chấp nhận trước, nó tiếp tục theo chính sách dành cho lệnh đang chờ; các lệnh mới bị chặn.
-- Với lệnh đặc biệt nhạy cảm, chính sách có thể yêu cầu kiểm tra lại trước hiệu ứng bên ngoài và cho phép hủy an toàn nếu chưa thực hiện.
+- Command acceptance and grant revocation are serialized over an authoritative permission state.
+- If revocation takes effect before the command is accepted, the command is rejected.
+- If the command was accepted beforehand, it proceeds under the policy for in-flight commands; new commands are blocked.
+- For especially sensitive commands, policy may require re-verification prior to external effects and allow safe cancellation if not yet executed.
 
-Mốc hiệu lực phải phù hợp với thiết kế lưu trữ và thực thi thực tế. Việc ghi một `policyVersion` vào log hữu ích cho truy vết nhưng tự nó không ngăn được quyết định dựa trên quyền cũ. Cache hoặc dịch vụ phân quyền từ xa phải đáp ứng mức nhất quán mà nghiệp vụ yêu cầu.
+The effective boundary must match the actual storage and execution design. Writing a `policyVersion` into logs is useful for traceability, but does not by itself prevent decisions based on stale permissions. Caches or remote authorization services must meet the consistency level required by the business.
 
-## 8. Batch, tìm kiếm và tác vụ nền không được mở rộng scope
+## 8. Batch operations, search, and background tasks must not expand scope
 
-### 8.1. Quyền trên một đối tượng không tự cho phép thao tác hàng loạt
+### 8.1. Permission on one object does not grant bulk operations
 
-Hủy một đơn và hủy mười nghìn đơn khác nhau về mức tác động. Có thể dùng permission hoặc capability riêng cho batch, giới hạn kích thước từng lệnh, hạn mức cộng dồn và phê duyệt theo mức rủi ro.
+Canceling one order and canceling ten thousand orders differ in impact. Separate permissions or capabilities can be used for batch operations, along with per-command size limits, cumulative quotas, and risk-based approvals.
 
-Lệnh batch không được kiểm tra quyền trên phần tử đầu tiên rồi mặc định các phần tử còn lại hợp lệ. Cần kiểm tra từng đích hoặc dùng phép kiểm tra tập đối tượng tương đương có bảo đảm đầy đủ. Batch trộn ID của nhiều tenant phải bị xử lý theo chính sách rõ ràng; không được có phần tử ngoài quyền bị thay đổi.
+A batch command must not check permission on the first item and assume the remaining items are valid. Every target must be checked, or an equivalent set-based check with full guarantees must be used. A batch mixing IDs from multiple tenants must be handled according to an explicit policy; no out-of-scope item may be modified.
 
-Với xử lý một phần, kết quả phải cho biết từng đích đã thành công, bị từ chối, xung đột hay còn đang xử lý, trong giới hạn thông tin actor được xem. Retry chỉ được tiếp tục phần chưa có hiệu ứng theo định danh cũ, không chạy lại cả batch như lệnh mới.
+With partial processing, the result must indicate which targets succeeded, were rejected, conflicted, or are still processing, within what the actor is permitted to see. Retries may only resume the parts without effects under the original identifier, not re-run the entire batch as a new command.
 
-### 8.2. Tránh tập đối tượng tự nở sau khi được duyệt
+### 8.2. Preventing the target set from expanding after approval
 
-Giả sử người duyệt xem trước 50 đơn theo bộ lọc “chưa thanh toán”, nhưng worker chạy sau một giờ và truy vấn lại cùng bộ lọc được 5.000 đơn. Nếu phê duyệt chỉ dành cho 50 đơn, chạy trên tập mới đã vượt nội dung được duyệt.
+Suppose an approver previews 50 orders matching an "unpaid" filter, but the worker runs an hour later and re-queries the same filter to get 5,000 orders. If approval was only for the 50 orders, running on the new set exceeds the approved content.
 
-Có hai lựa chọn thiết kế cần phân biệt:
+Two design choices must be distinguished:
 
-1. **Snapshot cố định:** chốt danh sách ID hoặc snapshot có định danh; phê duyệt ràng buộc với tập đó. Khi chạy vẫn kiểm tra trạng thái và scope hiện tại của từng đối tượng.
-2. **Tập động được cho phép rõ ràng:** người duyệt chấp thuận predicate, khoảng thời gian, giới hạn số lượng và giới hạn tác động; worker thực thi đúng những ràng buộc này.
+1. **Fixed snapshot:** lock the list of IDs or an identified snapshot; approval is bound to that set. At execution time, still verify each object's current state and scope.
+2. **Explicitly authorized dynamic set:** the approver approves the predicate, time range, count limit, and impact limit; the worker enforces those exact constraints.
 
-Một màn hình preview không tự tạo snapshot. Nếu đối tượng thay đổi sau preview, phải có chính sách kiểm tra version, loại bỏ hoặc yêu cầu duyệt lại. Không dùng preview làm bằng chứng rằng mọi trạng thái về sau đều hợp lệ.
+A preview screen does not automatically create a snapshot. If objects change after preview, there must be a policy to check versions, exclude items, or require re-approval. Do not use a preview as proof that all subsequent states remain valid.
 
-### 8.3. Giữ ngữ cảnh khi chạy nền
+### 8.3. Preserving context during background execution
 
-Worker cần định danh lệnh, actor khởi tạo, tenant, tập đích hoặc snapshot, tham số đã chốt, căn cứ cấp quyền và phê duyệt. Dữ liệu này phải được lưu ở nơi đáng tin cậy và bảo vệ khỏi thay đổi trái phép. Worker nên tải lệnh đã được chấp nhận thay vì nhận nội dung tùy ý rồi thực thi bằng quyền service account rộng.
+A worker needs the command ID, initiating actor, tenant, target set or snapshot, locked parameters, grant basis, and approval. This data must be stored in a trusted location and protected from unauthorized modification. Workers should load accepted commands rather than accept arbitrary content and execute it with broad service account privileges.
 
-Outbox ghi cùng transaction với lệnh giúp không mất sự kiện sau commit. Consumer vẫn cần chống nhận trùng. Nếu có hiệu ứng ngoài cơ sở dữ liệu, dùng định danh nghiệp vụ ổn định cho retry và đối soát; outbox không tự ngăn bên ngoài tạo hai hiệu ứng.
+An outbox written in the same transaction as the command prevents losing events after commit. Consumers still need deduplication. If external database-external effects exist, use stable business identifiers for retries and reconciliation; an outbox does not by itself stop external systems from creating duplicate effects.
 
-Trước khi worker chạy, phải áp dụng chính sách hiệu lực đã xác định: kiểm tra lại quyền nếu đó là yêu cầu, hoặc thực thi đúng phạm vi cam kết đã chấp nhận. Không để service account vô tình cho phép những tham số mà actor gốc không được quyền đề nghị.
+Before a worker runs, the defined effective-time policy must be applied: re-verify permissions if required, or execute strictly within the accepted commitment scope. Do not let a service account inadvertently allow parameters the original actor was not authorized to propose.
 
-### 8.4. Quyền đọc cũng có phạm vi tác động
+### 8.4. Read permissions also have an impact scope
 
-Tìm kiếm, báo cáo, xuất dữ liệu và tải kết quả batch phải giới hạn tenant, đối tượng và trường dữ liệu như các API đơn lẻ. Người được thấy danh sách tổng hợp chưa chắc được tải bản xuất chứa dữ liệu gốc.
+Search, reporting, data export, and downloading batch results must restrict tenants, objects, and data fields just like single-item APIs. Someone allowed to view an aggregated list is not necessarily allowed to download an export containing raw data.
 
-Một đường dẫn tải file có thể tồn tại sau khi quyền bị thu hồi. Cần xác định thời hạn, cơ chế xác thực và kiểm tra quyền phù hợp khi tải; không chỉ kiểm tra ở lúc tạo báo cáo. Kết quả idempotency có dữ liệu nhạy cảm cũng phải được bảo vệ khi đọc lại.
+A file download URL may persist after permissions are revoked. Appropriate expiration, authentication, and permission checks must be enforced at download time, not only when the report is generated. Idempotency results containing sensitive data must also be protected on re-reads.
 
-## 9. Idempotency và hạn mức tác động
+## 9. Idempotency and impact quotas
 
-### 9.1. Phân biệt retry với một ý định mới
+### 9.1. Distinguishing a retry from a new intent
 
-Khóa idempotency giúp nhận diện việc gửi lại cùng lệnh. Phạm vi khóa có thể gồm tenant, actor và hành động; bản ghi lưu fingerprint của nội dung chuẩn hóa, command ID và kết quả theo hợp đồng API.
+An idempotency key helps recognize resends of the same command. The key scope may include tenant, actor, and action; the record stores the fingerprint of normalized content, command ID, and API-contract result.
 
-- Cùng khóa và cùng nội dung: trả trạng thái hoặc kết quả của lệnh cũ sau khi kiểm tra quyền xem hiện tại.
-- Cùng khóa nhưng khác nội dung: báo xung đột, không thay đổi ý nghĩa của lệnh đã nhận.
-- Lệnh đang chạy: trả trạng thái đang xử lý, không tạo thêm tác vụ độc lập.
+- Same key and same content: return the status or result of the prior command after checking current view permissions.
+- Same key but different content: report a conflict without altering the semantics of the already-accepted command.
+- Command in progress: return processing status without creating another independent task.
 
-Hai quản trị viên có thể dùng hai khóa khác nhau cho cùng đề nghị đã duyệt. Vì vậy cần ràng buộc nghiệp vụ bổ sung, chẳng hạn một revision của đề nghị chỉ được gắn với một command thực thi. Chuyển trạng thái và tiêu thụ phê duyệt phải nguyên tử để hai request cạnh tranh không cùng thành công.
+Two administrators might use two different keys for the same approved proposal. Therefore, additional business constraints are needed—for instance, one proposal revision may be bound to at most one execution command. State transitions and approval consumption must be atomic so two competing requests cannot both succeed.
 
-Đối với batch, cần lưu trạng thái từng đích và định danh đủ ổn định để tiếp tục sau gián đoạn. Chỉ lưu một cờ “batch đã bắt đầu” không đủ để biết phần tử nào đã tạo hiệu ứng.
+For batch commands, per-target state and sufficiently stable identifiers must be stored to resume after interruption. Simply storing a "batch started" flag is not enough to know which items already produced effects.
 
-### 9.2. Hạn mức phải chống được chia nhỏ
+### 9.2. Quotas must resist splitting
 
-Nếu mỗi lệnh cho phép hủy tối đa 20 đơn, người dùng vẫn có thể gửi 100 lệnh. Để kiểm soát tác động, có thể bổ sung giới hạn theo actor, tenant, ca trực hoặc cửa sổ thời gian phù hợp.
+If each command allows canceling at most 20 orders, a user could still send 100 commands. To control impact, limits can be added per actor, tenant, shift, or appropriate time window.
 
-Các giới hạn cộng dồn phải được kiểm tra và giữ chỗ nguyên tử trên tài nguyên dùng chung. Đếm số lệnh bằng một truy vấn rồi ghi lệnh mới riêng rẽ có thể cho nhiều transaction đồng thời vượt hạn mức. Khi lệnh thất bại hoặc bị hủy, việc trả lại hạn mức cũng phải theo chính sách và chỉ thực hiện một lần.
+Cumulative limits must be checked and reserved atomically on a shared resource. Counting commands in one query and writing a new command separately can allow concurrent transactions to exceed the quota. When a command fails or is canceled, returning quota must also follow policy and happen at most once.
 
-Rate limit giới hạn tốc độ; idempotency hạn chế hiệu ứng lặp của cùng ý định; quota tác động giới hạn tổng quy mô nghiệp vụ. Ba cơ chế giải quyết những vấn đề khác nhau và cần phối hợp.
+Rate limits restrict velocity; idempotency prevents repeated effects of the same intent; impact quotas limit total business scale. These three mechanisms solve different problems and must work together.
 
-## 10. Quyền khẩn cấp và công cụ vận hành
+## 10. Emergency permissions and operational tools
 
-Khi xử lý sự cố, một quản trị viên có thể cần quyền tạm thời rộng hơn. Luồng khẩn cấp nên chỉ rõ:
+During incident response, an administrator may need temporarily broader permissions. An emergency flow should specify:
 
-- Ai được đề nghị, ai phê duyệt hoặc căn cứ nào cho phép ngoại lệ khẩn cấp.
-- Hành động, tenant, đối tượng, thời hạn và mức tác động tối đa.
-- Yêu cầu xác thực bổ sung và mã sự cố liên quan.
-- Những điều kiện được thay thế và những bất biến vẫn bắt buộc.
-- Cách thu hồi, thông báo cho bên giám sát và kiểm tra sau sự kiện.
+- Who can propose, who approves, or what basis authorizes an emergency exception.
+- Action, tenant, objects, duration, and maximum impact level.
+- Step-up authentication requirements and related incident ID.
+- Which conditions are superseded and which invariants remain mandatory.
+- How revocation, notifications to monitoring teams, and post-incident review work.
 
-Ví dụ, quyền khẩn cấp có thể cho phép xem chẩn đoán của tenant ngoài lịch phân công. Nó không mặc nhiên cho sửa số dư, đổi tài khoản nhận tiền hay xóa audit log. Nếu có một ngoại lệ nghiệp vụ đặc biệt, phải biểu diễn nó như một hành động riêng có kiểm soát.
+For example, emergency permission may allow viewing diagnostics for a tenant outside the regular schedule. It does not implicitly allow adjusting balances, changing payout accounts, or deleting audit logs. If a special business exception exists, it must be modeled as a separate controlled action.
 
-Công cụ dòng lệnh và runbook nên gọi các lệnh nghiệp vụ đã được bảo vệ, ghi nhận actor cá nhân và command ID. Một script chạy bằng tài khoản dùng chung có toàn quyền nhưng không lưu người yêu cầu sẽ làm yếu cả phân quyền lẫn điều tra.
+Command-line tools and runbooks should invoke protected business commands, recording the individual actor and command ID. A script running under a shared all-powerful account without recording the requester weakens both authorization and investigation.
 
-Trường hợp bắt buộc sửa dữ liệu trực tiếp cần một quy trình vận hành riêng: xác định chính xác tập dữ liệu, hiệu ứng phụ, phê duyệt, cách kiểm chứng và phục hồi. Với ứng dụng có outbox, cache hoặc dữ liệu dẫn xuất, sửa một dòng trong database chưa chắc tạo ra trạng thái nghiệp vụ nhất quán. Không biến đường sửa ngoại lệ thành API quản trị thông thường.
+Cases requiring direct data fixes need a separate operational procedure: precisely identifying the data set, side effects, approvals, verification, and recovery. In applications with outboxes, caches, or derived data, editing one database row does not guarantee a consistent business state. Do not turn exception-fixing paths into ordinary administrative APIs.
 
-## 11. Audit phải giải thích được cả quyền và kết quả
+## 11. Auditing must explain both permissions and outcomes
 
-Một audit event hữu ích cho hành động quản trị nên liên kết:
+A useful audit event for an administrative action should link:
 
-| Nhóm dữ liệu | Nội dung |
+| Data group | Contents |
 | --- | --- |
-| Chủ thể | Actor thực, tài khoản thực thi, phiên quản trị hoặc delegation |
-| Phạm vi | Tenant, loại đối tượng, ID hoặc snapshot tập đích |
-| Ý định | Hành động, command ID, revision, mã lý do, tham chiếu thay đổi hoặc sự cố |
-| Cấp quyền | Grant ID, chuỗi ủy quyền liên quan, phiên bản chính sách, approval ID |
-| Thay đổi | Các trường nghiệp vụ được đổi, trạng thái trước và sau khi phù hợp |
-| Kết quả | Từ chối, chấp nhận, đang chạy, hoàn tất, một phần hoặc thất bại đã xác định |
-| Truy vết | Correlation ID, bản ghi idempotency, thời điểm và định danh hiệu ứng bên ngoài |
+| Subject | Real actor, executing account, admin session or delegation |
+| Scope | Tenant, object type, IDs or target-set snapshot |
+| Intent | Action, command ID, revision, reason code, change or incident reference |
+| Authorization | Grant ID, related delegation chain, policy version, approval ID |
+| Change | Modified business fields, before and after states where appropriate |
+| Outcome | Rejected, accepted, executing, succeeded, partial, or determined failure |
+| Traceability | Correlation ID, idempotency record, timestamps, and external effect identifiers |
 
-Không ghi mật khẩu, token, mã xác thực hoặc toàn bộ hồ sơ khách hàng vào log. Với dữ liệu thay đổi nhạy cảm, có thể ghi loại trường, giá trị đã che hoặc tham chiếu đến bản ghi được bảo vệ thay vì sao chép nguyên văn.
+Do not write passwords, tokens, authentication codes, or full customer profiles into logs. For sensitive modified data, log field types, masked values, or references to protected records rather than copying verbatim.
 
-Sự kiện “đã chấp nhận lệnh” và “đã hoàn tất hiệu ứng” phải phân biệt. Audit của thay đổi đã commit nên được ghi bền vững cùng transaction hoặc qua outbox bền vững. Sự kiện từ chối cần đường ghi phù hợp để không mất theo rollback của transaction nghiệp vụ.
+"Command accepted" and "effect completed" events must be distinguished. Auditing committed changes should be durably persisted in the same transaction or via a durable outbox. Rejection events need an appropriate write path so they are not lost when a business transaction rolls back.
 
-Ứng dụng không cấp cho cùng người quyền xóa dấu vết của thao tác họ vừa làm. Việc bảo vệ kho audit trước quản trị hạ tầng cần thêm kiểm soát ở lớp lưu trữ và vận hành, không chỉ một permission trong ứng dụng.
+The application must not grant the same person permission to delete traces of operations they just performed. Protecting the audit store from infrastructure admins requires additional controls at the storage and operational layers, not just an application permission.
 
-Các dấu hiệu đáng điều tra gồm nhiều lần thử tenant ngoài phạm vi, tạo grant sát trước thao tác nhạy cảm, nhiều lệnh nhỏ ngay dưới ngưỡng duyệt, thay chính sách rồi thực thi ngay và sử dụng quyền khẩn cấp lặp lại. Cảnh báo cần gắn với căn cứ và ngữ cảnh, không tự kết luận ý đồ từ một chỉ số đơn lẻ.
+Signals worth investigating include repeated out-of-scope tenant attempts, creating grants right before sensitive operations, many small commands just below approval thresholds, changing policies and immediately executing, and repeated emergency-privilege usage. Alerts should be tied to evidence and context; do not infer intent from a single metric alone.
 
-## 12. Kiểm thử vượt phạm vi và các lỗi thường gặp
+## 12. Testing scope bypasses and common flaws
 
-### 12.1. Ma trận kiểm thử tấn công logic
+### 12.1. Logic attack test matrix
 
-| Tình huống | Cách thử | Điều cần khẳng định |
+| Scenario | How to test | What must be asserted |
 | --- | --- | --- |
-| Admin sai tenant | Dùng grant A với URL hoặc ID của B | Không đọc, sửa hay phát tác vụ tác động đến B |
-| Sai vùng trong cùng tenant | Chọn đơn ngoài vùng được giao | Bị từ chối theo thuộc tính thật của đối tượng |
-| Ghép nhầm hai grant | Có quyền hủy ở A và quyền đọc ở B | Không suy ra quyền hủy ở B |
-| Mass assignment | Thêm `tenantId`, `state`, `price` vào payload | Không cập nhật trường ngoài hợp đồng; nên từ chối input ngoài schema |
-| Vượt state machine | Hủy trực tiếp đơn đang hoặc đã thanh toán | Không đi vào nhánh hủy chưa thanh toán |
-| Tự cấp quyền | Gọi API grant để thêm quyền cho chính mình | Không thành công ngoài luồng được chính sách cho phép |
-| Ủy quyền quá phạm vi | Tạo grant con rộng hơn tenant, tác động hoặc thời hạn cha | Bị từ chối; không có grant có hiệu lực |
-| Thu hồi grant cha | Sử dụng grant con sau thu hồi | Bị chặn theo chính sách hiệu lực đã xác định |
-| Sửa sau phê duyệt | Đổi tập đích hoặc tham số của lệnh đã duyệt | Phê duyệt cũ không cho phép nội dung mới |
-| Tự phê duyệt | Requester duyệt đề nghị yêu cầu hai người | Không tạo phê duyệt hợp lệ |
-| Lạm dụng sửa chính sách | Hạ ngưỡng duyệt rồi chạy nghiệp vụ | Thay đổi chính sách chịu quyền và phê duyệt riêng |
-| Đối tượng đổi scope | Chuyển vùng hoặc tenant trong lúc lệnh đang chờ | Áp dụng kiểm tra hiện tại; không dùng quyết định cũ một cách vô điều kiện |
-| Quyền bị thu hồi đồng thời | Đồng bộ hai transaction thu hồi và chấp nhận lệnh | Kết quả tuân theo mốc hiệu lực đã thiết kế |
-| Thanh toán cạnh tranh với hủy | Cho hai luồng cùng tác động một đơn | Không có kết quả vi phạm state machine hoặc bất biến thanh toán |
-| Batch trộn scope | Trộn ID hợp lệ với ID ngoài quyền | Không có phần tử trái phép bị thay đổi |
-| Tập đích thay đổi sau preview | Tăng số đối tượng khớp filter trước khi worker chạy | Snapshot hoặc giới hạn động đã duyệt được giữ đúng |
-| Retry cùng khóa | Gửi lại cùng lệnh nhiều lần | Một command và số hiệu ứng đúng theo nghiệp vụ |
-| Khác khóa, cùng đề nghị | Hai actor thực thi cùng revision đã duyệt | Chỉ một lần tiêu thụ phê duyệt và một lệnh hợp lệ |
-| Chia nhỏ tác động | Nhiều lệnh nhỏ chạy đồng thời | Không vượt quota cộng dồn |
-| Worker nhận trùng | Phát lại message đã xử lý | Không lặp hiệu ứng đã hoàn tất |
-| Đọc kết quả sau thu hồi | Tải báo cáo hoặc kết quả idempotency cũ | Không tiết lộ dữ liệu ngoài quyền hiện tại |
+| Wrong-tenant admin | Use grant A with B's URL or ID | Cannot read, modify, or trigger tasks affecting B |
+| Wrong region within same tenant | Select an order outside the assigned region | Rejected based on the object's true attributes |
+| Incorrect grant combination | Have cancel permission in A and read permission in B | Does not derive cancel permission in B |
+| Mass assignment | Add `tenantId`, `state`, `price` to payload | Out-of-contract fields not updated; out-of-schema input should be rejected |
+| State machine bypass | Directly cancel an order being paid or already paid | Does not enter the unpaid cancellation branch |
+| Self-granting | Call grant API to add permissions to oneself | Does not succeed outside policy-permitted workflows |
+| Over-scoped delegation | Create child grant broader than parent tenant, impact, or duration | Rejected; no effective grant created |
+| Parent grant revocation | Use child grant after revocation | Blocked per the defined effective-time policy |
+| Post-approval edit | Change target set or parameters of an approved command | Old approval does not authorize new content |
+| Self-approval | Requester approves a proposal requiring two people | Does not create a valid approval |
+| Policy-modification abuse | Lower approval threshold then run business operation | Policy change is subject to separate permission and approval |
+| Object scope change | Move region or tenant while command is pending | Current checks apply; stale decision not used unconditionally |
+| Concurrent permission revocation | Synchronize revocation and command acceptance transactions | Result obeys the designed effective-time boundary |
+| Payment racing with cancellation | Let two flows act on the same order concurrently | No result violates state machine or payment invariants |
+| Mixed-scope batch | Mix valid IDs with out-of-scope IDs | No unauthorized item is modified |
+| Target set changes after preview | Increase matching objects before worker runs | Approved snapshot or dynamic limits are enforced accurately |
+| Same-key retry | Resend same command multiple times | One command and business-correct effect count |
+| Different keys, same proposal | Two actors execute the same approved revision | At most one approval consumption and one valid command |
+| Splitting impact | Multiple small commands running concurrently | Cumulative quota is not exceeded |
+| Duplicate worker delivery | Replay an already-processed message | Completed effects are not repeated |
+| Post-revocation result read | Download old report or idempotency result | No data disclosed outside current permissions |
 
-Kiểm thử phải kiểm tra cả dữ liệu cuối, trạng thái lệnh, phê duyệt, quota, outbox và hiệu ứng ở dịch vụ giả lập nếu có. Một HTTP 403 không chứng minh hệ thống an toàn nếu worker vẫn nhận được lệnh thay đổi.
+Tests must verify final data, command status, approvals, quotas, outbox, and effects on simulated services if present. An HTTP 403 does not prove the system is safe if a worker still receives a mutation command.
 
-Với tình huống cạnh tranh, chủ động tạo thời điểm chồng lấn bằng barrier hoặc công cụ đồng bộ kiểm thử. Hai request chạy tuần tự không kiểm chứng được ranh giới giữa kiểm tra quyền và cập nhật dữ liệu.
+For race conditions, actively create overlapping timing using barriers or test synchronization primitives. Two sequential requests do not verify the boundary between permission checks and data updates.
 
-### 12.2. Những lỗi thiết kế cần nhận ra
+### 12.2. Design flaws to recognize
 
-**`isAdmin()` là điều kiện duy nhất.** Vai trò quá rộng làm mất giới hạn hành động và đối tượng. Dịch vụ nghiệp vụ cần đánh giá permission có scope cùng các điều kiện trạng thái.
+**`isAdmin()` as the sole condition.** Overly broad roles erase action and object boundaries. Business services must evaluate scoped permissions together with state conditions.
 
-**Tin tenant từ header hoặc URL.** Đây là dữ liệu yêu cầu. Phải đối chiếu với grant và đối tượng được tải từ nguồn đáng tin cậy.
+**Trusting tenant from headers or URLs.** That is request input. It must be cross-checked against grants and objects loaded from a trusted source.
 
-**Kiểm tra ở giao diện hoặc gateway rồi bỏ qua trong dịch vụ.** Các đường gọi khác vẫn có thể đến cùng logic. Quy tắc cốt lõi phải bảo vệ nơi thực hiện thay đổi.
+**Checking at the UI or gateway and skipping inside the service.** Other call paths can still reach the same logic. Core rules must protect where mutations happen.
 
-**Dùng cùng tài khoản quản trị cho nhiều người.** Mất actor thực, khó thu hồi theo cá nhân và khó phân tách nhiệm vụ. Dùng danh tính cá nhân và lưu ngữ cảnh delegation nếu cần.
+**Sharing one admin account across multiple people.** Loses the real actor, hinders individual revocation, and breaks separation of duties. Use individual identities and record delegation context if needed.
 
-**Chỉ duyệt tên tác vụ.** “Đồng ý chạy batch” không ràng buộc tenant, tập đích và tham số. Phê duyệt cần gắn với nội dung cụ thể và thời hạn.
+**Approving only a task name.** "Approve running batch" does not bind tenant, target set, or parameters. Approvals need to bind to specific content and a validity period.
 
-**Coi dry-run là cấp quyền.** Dry-run chỉ phản ánh dữ liệu tại thời điểm xem trước. Lúc ghi vẫn phải kiểm tra scope, trạng thái và giới hạn.
+**Treating dry-run as authorization.** Dry-run only reflects data at preview time. At write time, scope, state, and limits must still be verified.
 
-**Cho worker toàn quyền vì chạy nội bộ.** Nguồn nội bộ không chứng minh ý định hợp lệ. Worker phải thực thi lệnh đã ràng buộc, theo chính sách về quyền đang chờ.
+**Giving workers full privileges because they run internally.** An internal source does not prove valid intent. Workers must execute bound commands under the policy for pending authorizations.
 
-**Ghi log để thay thế kiểm soát trước thao tác.** Audit giúp điều tra, nhưng không bảo vệ tiền hoặc trạng thái đã bị sửa sai. Chặn vi phạm bất biến trước khi commit.
+**Logging as a substitute for pre-operation controls.** Audits aid investigation, but do not protect money or state already modified erroneously. Block invariant violations before commit.
 
-## 13. Bài tập thiết kế
+## 13. Design exercise
 
-Một nền tảng có nhiều tenant muốn cung cấp chức năng “quản trị viên hủy đơn chưa thanh toán theo vùng được phân công”. Một lệnh có thể chứa nhiều đơn và chạy nền. Đơn có thể bắt đầu thanh toán trong lúc lệnh đang chờ; grant của quản trị viên cũng có thể bị thu hồi bất kỳ lúc nào.
+A multi-tenant platform wants to provide a feature where "administrators cancel unpaid orders by assigned region." One command can contain multiple orders and execute in the background. An order may begin payment while the command is pending; an administrator's grant may also be revoked at any time.
 
-Hãy thiết kế:
+Design:
 
-1. Permission và schema scope, gồm tenant, vùng, trường được nhập, trạng thái và thời hạn.
-2. Chính sách tách quyền hủy đơn đơn lẻ, hủy hàng loạt, cấp grant và phê duyệt.
-3. Cách ràng buộc snapshot tập đích với phê duyệt; cách xử lý đối tượng thay đổi sau khi duyệt.
-4. Ranh giới transaction phối hợp hủy đơn, thanh toán, quota, kết quả lệnh và outbox.
-5. Khóa idempotency, định danh nghiệp vụ chống trùng và cơ chế retry từng đích.
-6. Mốc hiệu lực khi thu hồi grant cha hoặc grant của actor trong lúc chấp nhận lệnh.
-7. Các sự kiện audit cho từ chối, chấp nhận, thực thi và hoàn tất.
-8. Ít nhất tám kiểm thử phủ truy cập chéo tenant, tự nâng quyền, sửa nội dung đã duyệt, cạnh tranh và nhận message trùng.
+1. Permissions and scope schema, including tenant, region, allowed input fields, states, and validity period.
+2. Policies separating single-order cancellation, bulk cancellation, grant issuance, and approval.
+3. How to bind target-set snapshots to approvals; how to handle objects that change after approval.
+4. Transaction boundaries coordinating order cancellation, payment, quotas, command results, and outbox.
+5. Idempotency keys, deduplication business identifiers, and per-target retry mechanisms.
+6. Effective-time boundary when revoking a parent grant or actor's grant during command acceptance.
+7. Audit events for rejection, acceptance, execution, and completion.
+8. At least eight tests covering cross-tenant access, self-escalation, post-approval tampering, concurrency, and duplicate message delivery.
 
-Thiết kế cần giải thích được tại sao một quản trị viên có tài khoản hợp lệ vẫn không thể mở rộng tenant, thay giá đơn đã chốt, ủy quyền quá phạm vi hoặc tạo tác động vượt nội dung được duyệt. Đồng thời, mỗi thao tác hợp lệ phải có đường thực hiện rõ ràng, giữ đúng bất biến và để lại bằng chứng đủ cho vận hành.
+The design must explain why an administrator with a valid account still cannot expand tenants, alter the price of a finalized order, over-delegate scope, or cause impact exceeding approved content. At the same time, every valid operation must have a clear execution path, preserve invariants, and leave sufficient operational evidence.

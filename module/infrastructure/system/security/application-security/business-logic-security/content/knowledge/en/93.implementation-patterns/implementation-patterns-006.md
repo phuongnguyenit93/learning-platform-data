@@ -1,25 +1,25 @@
-# Authorization decision object — Mô hình hóa kết quả quyết định phân quyền
+# Authorization Decision Object — Modeling Authorization Decision Outcomes
 
-## 1. Mục tiêu trong bảo vệ logic nghiệp vụ
+## 1. Objective in Business Logic Security
 
-Trong chương **Implementation Patterns**, authorization decision object là mẫu thiết kế biểu diễn một kết quả phân quyền bằng dữ liệu có cấu trúc. Thay vì chỉ trả `true` hoặc `false`, policy trả một đối tượng thể hiện kết luận, lý do, phạm vi được đánh giá và các điều kiện thực thi liên quan.
+Within the **Implementation Patterns** chapter, the authorization decision object pattern models an authorization outcome as structured data. Rather than returning only `true` or `false`, the policy returns an object expressing the verdict, reason, evaluated scope, and relevant execution conditions.
 
-Mẫu này hữu ích khi ứng dụng cần ngăn tự phê duyệt, thao tác sai tenant, duyệt vượt hạn mức hoặc dùng lại một kết quả kiểm tra đã cũ. Nó giúp application service biết vì sao một hành động được cho phép, quyết định đó áp dụng cho dữ liệu nào và còn phải thực hiện nghĩa vụ gì trước khi báo thành công.
+This pattern helps when an application must prevent self-approval, cross-tenant operations, over-limit approvals, or reusing stale check results. It tells the application service why an action was permitted, which exact data the decision applies to, and what obligations must be fulfilled before reporting success.
 
-Sau bài học, người học có thể:
+After this lesson, learners should be able to:
 
-- Thiết kế kết quả phân quyền bất biến, có trạng thái rõ ràng và mặc định từ chối.
-- Gắn quyết định với actor, tenant, action, resource và snapshot dữ liệu.
-- Phân biệt quyết định phân quyền với kết quả thực thi nghiệp vụ.
-- Xử lý nghĩa vụ bắt buộc, lỗi policy, quyết định hết hạn và quyền bị thu hồi.
-- Dùng decision object trong application service cùng transaction, workflow và idempotency.
-- Kiểm thử trường hợp tái sử dụng quyết định sai đối tượng hoặc bỏ qua nghĩa vụ.
+- Design an immutable authorization outcome with explicit states and deny-by-default semantics.
+- Bind decisions to actor, tenant, action, resource, and data snapshots.
+- Distinguish an authorization decision from business execution outcomes.
+- Handle mandatory obligations, policy errors, expired decisions, and revoked permissions.
+- Use decision objects inside application services alongside transactions, workflows, and idempotency.
+- Test scenarios involving reusing decisions on wrong objects or skipping obligations.
 
-Ví dụ dùng Java 17+ và một ca sử dụng phê duyệt yêu cầu mua hàng. Các kiểu policy là thiết kế nội bộ của bài, không phải một bản triển khai đầy đủ XACML hoặc một thư viện phân quyền có sẵn. Đoạn service minh họa dùng transaction đồng bộ của Spring; authentication, persistence và port nghiệp vụ cần được triển khai theo hợp đồng được mô tả.
+Examples use Java 17+ and a purchase-request approval use case. The policy types are an internal lesson design, not a full XACML implementation or off-the-shelf authorization library. The illustrative service uses synchronous Spring transactions; authentication, persistence, and business ports must be implemented according to the described contracts.
 
-## 2. Từ boolean tới một quyết định có ngữ cảnh
+## 2. From Boolean to a Contextual Decision
 
-### 2.1. Những thông tin bị mất khi chỉ trả boolean
+### 2.1. Information Lost When Returning Only Boolean
 
 ```java
 if (policy.canApprove(actor, request)) {
@@ -27,99 +27,99 @@ if (policy.canApprove(actor, request)) {
 }
 ```
 
-Đoạn code không cho biết `false` là do không có quyền, không có policy phù hợp hay dịch vụ cung cấp membership bị lỗi. Nó cũng không cho biết `true` vừa được tính cho revision nào, có yêu cầu audit bắt buộc không, hoặc có được dùng lại sau khi đối tượng thay đổi không.
+This snippet does not reveal whether `false` resulted from missing permission, no matching policy, or a membership-service failure. Nor does it show which revision `true` was evaluated for, whether mandatory auditing is required, or whether the result may be reused after the object changes.
 
-Boolean vẫn phù hợp với một điều kiện đơn giản, cục bộ và không cần thêm ngữ cảnh. Khi nhiều lớp cần giải thích, thực thi và theo dõi cùng một quyết định, một kiểu dữ liệu rõ ràng giúp tránh việc mỗi caller tự suy diễn các điều kiện còn thiếu.
+A boolean still fits simple, local conditions requiring no extra context. When multiple layers must explain, enforce, and trace the same decision, an explicit data type prevents each caller from guessing missing conditions.
 
-### 2.2. Một quyết định mẫu
+### 2.2. A Sample Decision
 
-Một cách đọc kết quả nghiệp vụ:
+One way to read a business decision outcome:
 
 ```text
-Kết luận: PERMIT
-Lý do: POLICY_SATISFIED
+Outcome: PERMIT
+Reason: POLICY_SATISFIED
 Actor: Carol
 Tenant: T1
 Action: APPROVE_PURCHASE
-Resource: yêu cầu P100
-Cơ sở: revision R7, resourceVersion 12, authorizationVersion 31
+Resource: request P100
+Basis: revision R7, resourceVersion 12, authorizationVersion 31
 Policy: purchase-approval/v1
-Hiệu lực: trong khoảng thời gian đã định nghĩa
-Nghĩa vụ: ghi audit thành công trong cùng transaction
+Validity: within the defined time interval
+Obligations: write success audit in the same transaction
 ```
 
-Kết quả này chỉ nói policy chấp nhận hành động trong ngữ cảnh đã đánh giá. Service vẫn cần kiểm tra workflow, ghi dữ liệu nhất quán và hoàn thành nghĩa vụ. `PERMIT` không có nghĩa giao dịch đã commit, ngân sách đã được giữ chỗ hoặc một dịch vụ ngoài đã xử lý thành công.
+This result only states that the policy accepts the action within the evaluated context. The service must still verify workflow state, persist data consistently, and fulfill obligations. `PERMIT` does not mean the transaction committed, the budget was reserved, or an external service succeeded.
 
-## 3. Tách điểm quyết định và điểm thực thi
+## 3. Separating the Decision Point From the Enforcement Point
 
-Trong thuật ngữ phân quyền, PDP đánh giá policy và PEP thực thi kết quả. Hai vai trò có thể cùng nằm trong một ứng dụng; việc tách vai trò không bắt buộc phải tạo thêm dịch vụ mạng. [OASIS — XACML 3.0, glossary](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html).
+In authorization terminology, the PDP evaluates policies and the PEP enforces outcomes. Both roles can reside inside the same application; separating roles does not require introducing a network service. [OASIS — XACML 3.0, glossary](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html).
 
 ```text
-Authentication tin cậy
-    -> actor và tenant được xác minh
-    -> nạp facts có thẩm quyền cho actor/resource
-    -> policy evaluator tạo decision object
-    -> application service kiểm tra phạm vi, cơ sở, hiệu lực, nghĩa vụ
-    -> domain kiểm tra trạng thái và bất biến
-    -> ghi thay đổi + audit/outbox theo transaction
-    -> commit và trả kết quả nghiệp vụ
+Trusted authentication
+    -> verified actor and tenant
+    -> load authoritative facts for actor/resource
+    -> policy evaluator produces decision object
+    -> application service verifies scope, basis, validity, obligations
+    -> domain checks state and invariants
+    -> persist mutation + audit/outbox in transaction
+    -> commit and return business outcome
 ```
 
-| Thành phần | Vai trò trong mẫu thiết kế |
+| Component | Role in the Pattern |
 | --- | --- |
-| Authentication adapter | Xác định actor thực sự; không tin actor ID trong body |
-| Fact loader | Nạp membership, quyền, hạn mức và dữ liệu đối tượng từ nguồn có thẩm quyền |
-| Policy evaluator | Đánh giá facts, trả kết luận và metadata của quyết định |
-| Decision guard | Kiểm tra quyết định dùng được cho lời gọi hiện tại |
-| Application service | Gọi guard, thực hiện nghĩa vụ và điều phối domain/transaction |
-| Domain model | Giữ bất biến như không duyệt revision cũ hoặc trạng thái đã hủy |
+| Authentication adapter | Identifies the real actor; never trusts actor IDs from request bodies |
+| Fact loader | Loads memberships, permissions, limits, and resource data from authoritative sources |
+| Policy evaluator | Evaluates facts and returns verdict plus decision metadata |
+| Decision guard | Verifies the decision is usable for the current invocation |
+| Application service | Calls the guard, fulfills obligations, and orchestrates domain/transactions |
+| Domain model | Preserves invariants such as never approving stale revisions or cancelled states |
 
-Một object do code bất kỳ trong JVM tự tạo không tự có độ tin cậy. Ranh giới tin cậy nằm ở đường tạo và sử dụng nó: nguồn facts, evaluator được phép và entry point thực thi. Việc đặt tên một record là `AuthorizationDecision` không biến dữ liệu từ client thành kết quả phân quyền hợp lệ.
+An object instantiated by arbitrary JVM code is not automatically trustworthy. The trust boundary lies in how it is produced and consumed: authoritative fact sources, authorized evaluators, and execution entry points. Naming a record `AuthorizationDecision` does not turn client data into a valid authorization decision.
 
-## 4. Mô hình hóa kết luận và mặc định từ chối
+## 4. Modeling Verdicts and Deny-by-Default
 
-### 4.1. Bốn kết luận trong hợp đồng của bài
+### 4.1. Four Verdicts in This Lesson's Contract
 
-| Kết luận | Ý nghĩa | Có được thực thi lệnh được bảo vệ? |
+| Verdict | Meaning | May the Protected Command Execute? |
 | --- | --- | --- |
-| `PERMIT` | Policy đã xác định đủ điều kiện cho phạm vi đã đánh giá | Chỉ khi decision hợp lệ và nghĩa vụ được đáp ứng |
-| `DENY` | Có căn cứ xác định hành động không được phép | Không |
-| `NOT_APPLICABLE` | Evaluator này không có policy áp dụng cho hành động | Không tại ranh giới cuối của bài |
-| `INDETERMINATE` | Không thể đưa ra quyết định đầy đủ, chẳng hạn thiếu facts bắt buộc | Không |
+| `PERMIT` | Policy determined all conditions hold for the evaluated scope | Only when the decision is valid and obligations are met |
+| `DENY` | Deterministic grounds show the action is not permitted | No |
+| `NOT_APPLICABLE` | This evaluator has no policy applicable to the action | No at this lesson's final boundary |
+| `INDETERMINATE` | Unable to reach a complete decision, e.g., missing required facts | No |
 
-XACML cũng có các giá trị Permit, Deny, NotApplicable và Indeterminate. Bài dùng tên tương ứng để làm rõ trạng thái; quy tắc kết hợp và cách thực thi dưới đây là hợp đồng nội bộ, không tuyên bố tương đương mọi ngữ nghĩa của chuẩn. [OASIS — XACML 3.0, authorization decision](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html).
+XACML also defines Permit, Deny, NotApplicable, and Indeterminate. This lesson uses matching names to clarify states; the combining rules and enforcement logic below are an internal contract and do not claim full semantic equivalence with the standard. [OASIS — XACML 3.0, authorization decision](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html).
 
-Tại ranh giới thực thi cuối cùng, chỉ `PERMIT` rõ ràng mới có thể mở đường cho hành động. Không dùng `outcome != DENY`, vì biểu thức đó vô tình chấp nhận cả thiếu policy và lỗi đánh giá. OWASP cũng nhấn mạnh nguyên tắc mặc định từ chối và kiểm tra quyền trên mọi request. [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+At the final enforcement boundary, only an explicit `PERMIT` opens the path for the action. Never check `outcome != DENY`, because that expression accidentally accepts missing policies and evaluation errors. OWASP likewise stresses deny-by-default and checking permissions on every request. [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-### 4.2. Kết hợp nhiều policy phải có hợp đồng riêng
+### 4.2. Combining Multiple Policies Requires Its Own Contract
 
-Nếu ứng dụng có nhiều evaluator, cần phân biệt kết quả cục bộ với quyết định cuối. `NOT_APPLICABLE` của policy A có thể được chuyển tới bộ kết hợp để xét policy B; nó không tự là quyền thực thi.
+If an application uses multiple evaluators, distinguish local outcomes from the final decision. A `NOT_APPLICABLE` from policy A might pass to a combiner to evaluate policy B; on its own it never grants execution rights.
 
-Với ca duyệt mua hàng, có thể chọn hợp đồng: mọi điều kiện bắt buộc về tenant, membership, quyền thao tác và phân tách nhiệm vụ phải đạt; một điều kiện bị từ chối thì kết quả cuối bị từ chối; điều kiện bắt buộc chưa xác định được thì không được cấp quyền.
+For purchase approval, one contract might require: all mandatory conditions covering tenant, membership, action permission, and separation of duties must pass; any single denial makes the final outcome deny; any indeterminate mandatory condition prevents granting permission.
 
-Không dùng `anyMatch(PERMIT)` cho các điều kiện bắt buộc phải đồng thời đúng. Cần định nghĩa thứ tự ưu tiên lý do, cách xử lý lỗi và nghĩa vụ của kết quả cuối. Một policy cho phép theo role không được tự xóa điều kiện cấm tự duyệt.
+Never use `anyMatch(PERMIT)` across conditions that must hold simultaneously. Define reason precedence, error handling, and obligation combination for the final result. A role-based permit policy must never silently erase a no-self-approval constraint.
 
-## 5. Những trường cần có và giới hạn của chúng
+## 5. Required Fields and Their Limitations
 
-| Trường | Mục đích | Giới hạn cần hiểu |
+| Field | Purpose | Limitations to Understand |
 | --- | --- | --- |
-| `decisionId` | Liên kết decision với audit và lần đánh giá | Không phải credential hay key chống lặp command |
-| `outcome` | Kết luận có kiểu rõ ràng | Không chứng minh service đã thực thi đúng |
-| `reason` | Mã lý do ổn định cho vận hành/kiểm thử | Không nên trả nguyên mọi lý do nội bộ cho client |
-| `scope` | Actor, tenant, action, resource đã được đánh giá | Phải đối chiếu với lời gọi hiện tại |
-| `basis` | Revision, phiên bản đối tượng/quyền/policy | Nhãn version chỉ hữu ích khi được cập nhật và kiểm tra đúng |
-| `evaluatedAt`, `expiresAt` | Khoảng thời gian quyết định có thể được chấp nhận | Chưa hết hạn không bảo đảm quyền chưa bị thu hồi |
-| `obligations` | Những việc bắt buộc gắn với kết quả cho phép | Caller phải có handler và thực sự thực hiện |
+| `decisionId` | Links the decision to audits and a specific evaluation | Neither a credential nor a command deduplication key |
+| `outcome` | Explicitly typed verdict | Does not prove the service enforced it properly |
+| `reason` | Stable reason code for operations/testing | Internal reasons should not all be returned verbatim to clients |
+| `scope` | Evaluated actor, tenant, action, and resource | Must be compared against the current invocation |
+| `basis` | Content revision, object/permission/policy versions | Version labels help only when updated and checked properly |
+| `evaluatedAt`, `expiresAt` | Time interval during which the decision may be accepted | Not yet expired does not guarantee permission was not revoked |
+| `obligations` | Mandatory duties attached to a permit outcome | Caller must have handlers and actually execute them |
 
-Trong bài, `scope` chứa bốn định danh ổn định. `basis` chứa revision nội dung, version kỹ thuật của resource, version dữ liệu quyền và version policy. Nếu action có tham số ảnh hưởng đến quyền như số tiền hoàn, người nhận hoặc tập field được sửa, phải gắn thêm chúng vào phạm vi/intent được kiểm chứng, hoặc gắn với một snapshot chứa đầy đủ các giá trị đó.
+In this lesson, `scope` contains four stable identifiers. `basis` holds content revision, technical resource version, authorization data version, and policy version. If an action takes parameters affecting authorization—such as refund amount, beneficiary, or editable fields—bind them into the verified scope/intent or into a snapshot containing all such values.
 
-Ví dụ duyệt ở đây sử dụng giá và nội dung của revision đã lưu; body không được tự thay giá trị được duyệt. Không dùng một hash thiếu trường người nhận hoặc tiền tệ rồi cho rằng toàn bộ ý định giao dịch đã được ràng buộc.
+This approval example uses the price and content of a persisted revision; the request body cannot alter approved values. Never compute a hash omitting beneficiary or currency and assume the full transaction intent is bound.
 
-## 6. Thiết kế kiểu Java bất biến
+## 6. Designing Immutable Java Types
 
-### 6.1. Enum và phạm vi
+### 6.1. Enums and Scope
 
-Các public type dưới đây nằm trong file Java riêng khi triển khai. Các khối nhiều type chỉ nhằm trình bày; imports thông dụng gồm `java.util.UUID`, `java.util.Objects`, `java.util.Set`, `java.util.Optional`, `java.time.Instant` và `java.math.BigDecimal`.
+The public types below reside in separate Java files when implemented. Multi-type code blocks are for presentation only; standard imports include `java.util.UUID`, `java.util.Objects`, `java.util.Set`, `java.util.Optional`, `java.time.Instant`, and `java.math.BigDecimal`.
 
 ```java
 public enum BusinessAction {
@@ -150,7 +150,7 @@ public enum DecisionObligation {
 }
 ```
 
-`REDACT_SENSITIVE_FIELDS` minh họa một nghĩa vụ có thể dùng cho đường đọc khác. Guard của lệnh duyệt trong bài chỉ hỗ trợ audit; nếu nhận thêm nghĩa vụ redaction, nó sẽ từ chối thay vì lờ đi.
+`REDACT_SENSITIVE_FIELDS` illustrates an obligation suited to a separate read path. The approval command guard in this lesson only supports auditing; if it receives a redaction obligation, it rejects rather than ignoring it.
 
 ```java
 public record DecisionScope(
@@ -183,9 +183,9 @@ public record DecisionBasis(
 }
 ```
 
-`authorizationVersion` trong ví dụ đại diện snapshot quyền của actor trong tenant: membership, permission và hạn mức liên quan. Nếu hệ thống phân tách nhiều nguồn quyền, cần revision/epoch hoặc evidence tương ứng cho từng nguồn; một counter cập nhật không đầy đủ không tạo bảo đảm độ mới.
+`authorizationVersion` here represents the snapshot of the actor's permissions within the tenant: membership, action grants, and limits. If a system splits multiple authorization sources, track corresponding revisions/epochs or evidence per source; a partially updated counter does not guarantee freshness.
 
-### 6.2. Record chứa quyết định và kiểm tra bất biến
+### 6.2. Decision Record and Invariant Checks
 
 ```java
 public record BusinessAuthorizationDecision(
@@ -237,17 +237,17 @@ public record BusinessAuthorizationDecision(
 }
 ```
 
-`Set.copyOf` ngăn caller sửa collection nghĩa vụ sau khi decision được tạo. Các giá trị bên trong cũng cần bất biến; không đưa entity ORM hoặc map mutable đang được chia sẻ vào object rồi coi record đã là một snapshot an toàn.
+`Set.copyOf` prevents callers from mutating the obligation set after the decision is constructed. Inner values must also be immutable; never embed ORM entities or shared mutable maps and assume the record is a safe snapshot.
 
-`basis` là `Optional` để biểu diễn lỗi đánh giá chưa có đủ evidence. Một `PERMIT` không được thiếu basis. Đây là lựa chọn schema của ví dụ; mô hình này chỉ gắn nghĩa vụ với permit, còn audit từ chối do tầng thực thi quan sát theo chính sách riêng.
+`basis` is `Optional` to represent evaluation failures lacking sufficient evidence. A `PERMIT` cannot omit `basis`. This is a schema choice of the example; this model attaches obligations only to permits, while denial audits are recorded by the execution layer per its own policy.
 
-Constructor kiểm tra tính nhất quán dữ liệu, không xác minh nguồn tạo. Một client vẫn có thể gửi JSON chứa mọi trường trông hợp lệ. Không nhận record này từ body rồi dùng nó như quyết định đã được server đánh giá.
+Constructors validate data consistency, not origin trust. A client can still send JSON containing plausible-looking fields. Never deserialize this record from a request body and treat it as a server-evaluated decision.
 
-## 7. Policy evaluator trả dữ liệu, không tạo tác dụng nghiệp vụ
+## 7. Policy Evaluator Returns Data Without Business Side Effects
 
-### 7.1. Facts phải đến từ nguồn có thẩm quyền
+### 7.1. Facts Must Come From Authoritative Sources
 
-Một snapshot đầu vào cho policy duyệt có thể có dạng:
+An input snapshot for the approval policy can look like:
 
 ```java
 public record ApprovalFacts(
@@ -283,11 +283,11 @@ public record ApprovalFacts(
 }
 ```
 
-Fact loader dựng scope từ actor đã xác thực và đối tượng được nạp, không từ `actorId` do client tự nhận. Nó nạp requester, số tiền, tiền tệ, membership và hạn mức từ nguồn có thẩm quyền. `accountActive=false` nghĩa là đã biết account không hoạt động; không dùng `false` làm giá trị mặc định để che việc truy vấn bị lỗi.
+The fact loader constructs the scope from the authenticated actor and loaded resource, never from a client-claimed `actorId`. It loads requester, amount, currency, membership, and limits from authoritative sources. `accountActive=false` means the account is known to be inactive; never use `false` as a fallback default to hide a failed lookup.
 
-Snapshot trên là dữ liệu đã đủ để evaluator tính toán. Khi không lấy được facts bắt buộc, adapter phải biểu diễn lỗi rõ ràng hoặc tạo `INDETERMINATE`; không cấp hạn mức vô hạn, quyền admin hoặc version giả để tiếp tục.
+This snapshot supplies everything needed for evaluation. When mandatory facts cannot be retrieved, the adapter must signal an explicit error or produce `INDETERMINATE`; never supply unlimited budgets, admin rights, or fake versions to keep going.
 
-### 7.2. Evaluator minh họa
+### 7.2. Illustrative Evaluator
 
 ```java
 public final class PurchaseApprovalPolicy {
@@ -372,19 +372,19 @@ public final class PurchaseApprovalPolicy {
 }
 ```
 
-Khoảng 10 giây chỉ là giá trị minh họa để trình bày kiểm tra hiệu lực, không phải một ngưỡng an toàn chung. Thời hạn phải phù hợp với rủi ro, độ mới facts và cơ chế thu hồi quyền của ứng dụng.
+The 10-second window is purely illustrative for demonstrating validity checks, not a universal safe threshold. Lifetimes must reflect risk, fact freshness, and permission revocation mechanisms of the application.
 
-Evaluator không cập nhật yêu cầu, trừ ngân sách hoặc gửi email. Với cùng facts và policy, outcome/reason/nghĩa vụ phải nhất quán; decision ID và thời điểm đánh giá có thể khác giữa các lần gọi.
+The evaluator does not update requests, deduct budgets, or send emails. Given identical facts and policy, outcome, reason, and obligations must be consistent; decision ID and evaluation timestamp may vary across calls.
 
-Policy này chỉ hỗ trợ so hạn mức cùng tiền tệ theo mã đã được chuẩn hóa. Nó không tự đổi tiền bằng tỉ giá tùy ý. Nếu cần quy đổi, phải thêm snapshot tỉ giá và quy tắc làm tròn vào facts/basis phù hợp.
+This policy only compares limits in matching currencies using normalized codes. It does not convert currencies using arbitrary rates. If conversion is needed, add an exchange-rate snapshot and rounding rules to facts and basis appropriately.
 
-`unavailable` dành cho adapter xử lý lỗi lấy facts đã được phân loại, chẳng hạn dependency timeout. Lỗi lập trình bất ngờ cũng phải dừng hành động và được quan sát; không catch mọi exception rồi trả `PERMIT`. Có thể để exception thoát ra thay vì cố tạo decision cho mọi loại lỗi.
+`unavailable` is meant for adapters handling classified fact-loading errors such as dependency timeouts. Unexpected programming errors must also halt execution and be observed; never catch all exceptions and return `PERMIT`. Letting exceptions propagate rather than wrapping every failure into a decision is also valid.
 
-## 8. Guard kiểm tra decision trước khi dùng
+## 8. Guarding Decisions Before Use
 
-### 8.1. Phân biệt lý do policy với lỗi sử dụng quyết định
+### 8.1. Distinguishing Policy Reasons From Decision-Usage Errors
 
-`SELF_APPROVAL_FORBIDDEN` giải thích tại sao policy từ chối. `SCOPE_MISMATCH` lại có nghĩa caller đang sử dụng decision không khớp lời gọi hiện tại. Hai loại thông tin cần được phân biệt khi theo dõi lỗi tích hợp hoặc tấn công tái sử dụng.
+`SELF_APPROVAL_FORBIDDEN` explains why the policy denied. `SCOPE_MISMATCH` means the caller attempted to apply a decision that does not match the current invocation. Both categories should be distinguished when investigating integration bugs or replay attacks.
 
 ```java
 public enum EnforcementFailure {
@@ -412,7 +412,7 @@ public final class DecisionEnforcementException extends RuntimeException {
 }
 ```
 
-### 8.2. Chỉ hỗ trợ những nghĩa vụ thực sự có handler
+### 8.2. Supporting Only Obligations With Real Handlers
 
 ```java
 public final class ApprovalDecisionGuard {
@@ -464,19 +464,19 @@ public final class ApprovalDecisionGuard {
 }
 ```
 
-Khoảng hiệu lực của guard là `[evaluatedAt, expiresAt)`: đúng thời điểm hết hạn cũng bị từ chối. Với decision đi qua mạng, cần thiết kế độ lệch đồng hồ và nguồn thời gian; không tự nới hiệu lực vô hạn khi kiểm tra thất bại.
+The guard's validity interval is `[evaluatedAt, expiresAt)`: at the exact expiration instant, the decision is rejected. When decisions cross network boundaries, account for clock skew and time sources; never extend validity indefinitely when checks fail.
 
-`expectedScope` phải được dựng độc lập từ actor và đối tượng hiện tại. Nếu lấy chính `decision.scope()` làm giá trị kỳ vọng, phép so sánh không bảo vệ được trường hợp Carol dùng quyết định của Alice hoặc đổi action từ đọc sang duyệt.
+`expectedScope` must be built independently from the current actor and resource. Taking `decision.scope()` itself as the expected value fails to stop Carol from using Alice's decision or swapping a read decision into an approval.
 
-Guard xác nhận handler có thể hỗ trợ các nghĩa vụ; nó chưa thực hiện chúng. Service phải hoàn thành phần việc bắt buộc. Danh sách `SUPPORTED` không được mở rộng chỉ để tránh lỗi tương thích khi chưa có code thực thi nghĩa vụ mới.
+The guard verifies the handler supports the obligations; it has not executed them yet. The service must complete the mandatory duties. Never expand `SUPPORTED` solely to silence compatibility errors before implementing handlers for new obligations.
 
-Guard chuyên biệt này còn yêu cầu audit là nghĩa vụ tối thiểu của mọi lần duyệt mới. Vì vậy, một permit bị thiếu nghĩa vụ audit cũng không được chấp nhận. Model decision tổng quát có thể cho phép tập nghĩa vụ rỗng cho hành động khác; điểm thực thi vẫn phải giữ các yêu cầu tối thiểu của ca sử dụng mà nó bảo vệ.
+This specialized guard also requires auditing as a baseline obligation for every new approval. Consequently, a permit missing the audit obligation is rejected too. A general decision model may permit empty obligation sets for other actions; each enforcement point must still enforce the baseline requirements of the use case it protects.
 
-## 9. Dùng decision trong application service và transaction
+## 9. Using Decisions in Application Services and Transactions
 
-### 9.1. Một đường thực thi cho lệnh duyệt mới
+### 9.1. An Execution Path for a New Approval Command
 
-Đoạn dưới là method trong application service được Spring quản lý; các dependency được inject qua constructor. Transaction management, transaction manager và proxy phải được kích hoạt trong ứng dụng. Ví dụ tập trung vào quyết định phân quyền và audit; hợp đồng replay command được trình bày riêng ở mục 12.
+The snippet below is a method on a Spring-managed application service; dependencies are constructor-injected. Transaction management, a transaction manager, and proxying must be enabled in the application. The example focuses on authorization decisions and auditing; command replay contracts are covered separately in Section 12.
 
 ```java
 @Transactional
@@ -525,146 +525,146 @@ public ApprovalResult approve(ApprovePurchaseCommand command) {
 }
 ```
 
-Import transaction annotation trong ví dụ là `org.springframework.transaction.annotation.Transactional`. Các port/kiểu nghiệp vụ được giả định có hợp đồng sau:
+The transaction annotation import here is `org.springframework.transaction.annotation.Transactional`. Business ports and types are assumed to satisfy the following contracts:
 
-| Dependency/kiểu | Hợp đồng |
+| Dependency / Type | Contract |
 | --- | --- |
-| `CurrentActor` / `Actor` | Trả actor đã xác thực với `accountId`, `tenantId` nội bộ; từ chối anonymous/context không hợp lệ |
-| `ApprovePurchaseCommand` | Chứa request ID và revision người duyệt đã xem; không cho client chọn actor hoặc tự gán số tiền đã lưu |
-| `PurchaseRequests` | Truy vấn/khóa theo tenant và ID; lưu qua cùng transaction |
-| `PurchaseRequest` | Có ID, version, revision; `approve` kiểm tra trạng thái, revision và bất biến rồi trả `ApprovalResult` |
-| `ApprovalFactLoader` | Trả facts bất biến, đúng actor/resource, với quyền và hạn mức từ nguồn có thẩm quyền |
-| `PurchaseApprovalPolicy` | Evaluator ở mục 7; không tạo tác dụng nghiệp vụ |
-| `ApprovalDecisionGuard` | Guard ở mục 8, được gọi trước hành động |
-| `ApprovalAudit` | Ghi audit thành công qua cùng database/transaction; lỗi bắt buộc làm ca sử dụng thất bại |
-| `Clock` | Nguồn thời gian server có thể thay bằng clock cố định trong test |
+| `CurrentActor` / `Actor` | Returns authenticated actor with internal `accountId`, `tenantId`; rejects anonymous/invalid contexts |
+| `ApprovePurchaseCommand` | Contains request ID and the revision viewed by the approver; cannot let client pick actor or supply stored amount |
+| `PurchaseRequests` | Queries/locks by tenant and ID; persists within the same transaction |
+| `PurchaseRequest` | Has ID, version, revision; `approve` enforces state, revision, and invariants and returns `ApprovalResult` |
+| `ApprovalFactLoader` | Returns immutable facts for the exact actor/resource, with permissions and limits from authoritative sources |
+| `PurchaseApprovalPolicy` | Evaluator from Section 7; produces no business side effects |
+| `ApprovalDecisionGuard` | Guard from Section 8, invoked prior to action |
+| `ApprovalAudit` | Writes success audit via the same database/transaction; failure forces the use case to fail |
+| `Clock` | Server time source replaceable with a fixed clock in tests |
 
-`expectedBasis` lấy phiên bản resource từ đối tượng đang được bảo vệ và phiên bản quyền từ loader tin cậy. Đây không phải cơ chế tự xác thực mọi facts: loader vẫn phải bảo đảm số tiền, requester và membership thuộc đúng snapshot, không trả dữ liệu từ cache sai tenant hoặc từ input chưa xác minh.
+`expectedBasis` takes resource versions from the protected object and the authorization version from the trusted loader. This does not automatically validate every fact: the loader must still ensure amounts, requester, and membership come from the right snapshot rather than a cross-tenant cache or unverified input.
 
-### 9.2. Quyền hợp lệ chưa thay thế bất biến nghiệp vụ
+### 9.2. Valid Permission Does Not Replace Business Invariants
 
-Carol có thể được phân quyền duyệt P100 nhưng P100 vừa bị hủy, chưa submit hoặc đã có một quyết định cuối. Domain phải từ chối chuyển trạng thái không hợp lệ.
+Carol may be authorized to approve P100, yet P100 was just cancelled, has not been submitted, or already reached a terminal decision. The domain must reject invalid state transitions.
 
-Tương tự, decision cho revision R7 không cho phép duyệt R8. `command.expectedRevisionId()` ràng buộc ý định người duyệt với nội dung đã xem; `basis.contentRevisionId()` mô tả snapshot policy đã đánh giá. Cần kiểm tra cả hai quan hệ, không cho client gửi một revision mới rồi tự coi đó là bằng chứng đã xem đúng nội dung.
+Similarly, a decision for revision R7 does not permit approving R8. `command.expectedRevisionId()` binds the approver's intent to viewed content; `basis.contentRevisionId()` describes the snapshot evaluated by the policy. Both relationships must be checked rather than letting the client pass a newer revision and treat that as proof of having reviewed it.
 
-Các ghi trạng thái và audit trong ví dụ phải commit/rollback cùng nhau. Nếu gọi thêm dịch vụ ngoài, cần outbox hoặc giao thức phối hợp phù hợp; gửi yêu cầu ra ngoài không tự rollback với database local.
+State mutations and audit writes in this example must commit or roll back together. When calling external services, use an outbox or suitable coordination protocol; outbound calls do not automatically roll back with a local database.
 
-Khi tham gia một transaction bên ngoài, giá trị method trả về chưa tự chứng minh outer transaction đã commit. Hợp đồng response cuối phải phản ánh ranh giới commit thực sự của ca sử dụng.
+When participating in an outer transaction, the method returning does not prove the outer transaction committed. Final response contracts must reflect the actual commit boundary of the use case.
 
-## 10. Hiệu lực, thu hồi quyền và TOCTOU
+## 10. Validity, Permission Revocation, and TOCTOU
 
-### 10.1. Version và thời hạn giải quyết những vấn đề khác nhau
+### 10.1. Versions and Lifetimes Solve Different Problems
 
-Giả sử decision được tạo lúc 10:00:00, hết hạn lúc 10:00:10. Carol bị thu hồi quyền lúc 10:00:02. Việc còn trước 10:00:10 không chứng minh Carol vẫn được phép duyệt.
+Suppose a decision is created at 10:00:00 and expires at 10:00:10. Carol's permission is revoked at 10:00:02. Being prior to 10:00:10 does not prove Carol is still allowed to approve.
 
-Nếu membership/hạn mức thay đổi mà `authorizationVersion` không đổi, so sánh version không phát hiện được sự thay đổi. Nếu resource thay giá nhưng không đổi revision/version tương ứng, quyết định cũ cũng có thể bị dùng sai.
+If membership or limits change without changing `authorizationVersion`, version comparisons miss the change. If the resource price changes without incrementing its revision/version, old decisions can likewise be misapplied.
 
-| Cơ chế | Bảo vệ được | Chưa tự bảo đảm |
+| Mechanism | What It Protects | What It Does Not Guarantee Alone |
 | --- | --- | --- |
-| Scope đầy đủ | Không dùng nhầm actor/tenant/action/resource | Dữ liệu chưa thay đổi sau lúc đánh giá |
-| Resource version/revision | Nhận diện snapshot đối tượng | Phiên bản được kiểm tra nguyên tử với ghi |
-| Authorization version | Nhận diện snapshot quyền khi mọi cập nhật tuân thủ hợp đồng | Thu hồi quyền không xảy ra ngay sau bước đọc version |
-| Policy version | Phân biệt bộ quy tắc được đánh giá | Facts đầu vào còn mới hoặc policy cũ còn được chấp nhận |
-| Expiry | Giới hạn cửa sổ tái sử dụng | Thu hồi tức thì hoặc chống thực thi trùng |
+| Full scope | Prevents confusing actor/tenant/action/resource | That data did not change after evaluation |
+| Resource version/revision | Identifies the object snapshot | That the version is checked atomically at write time |
+| Authorization version | Identifies the permission snapshot when all updates honor the contract | That revocation did not occur right after reading the version |
+| Policy version | Identifies which rule set ran | That input facts are fresh or old policies remain acceptable |
+| Expiry | Bounds the reuse window | Immediate revocation or replay prevention |
 
-### 10.2. So sánh đúng vẫn có thể bị thay đổi dữ liệu sau kiểm tra
+### 10.2. Even Matching Comparisons Can Suffer From Data Changing After Check
 
-Đây là vấn đề time-of-check to time-of-use: dữ liệu có thể thay đổi giữa bước kiểm tra và bước sử dụng. Chỉ đọc version hiện tại rồi so sánh với decision chưa tự đóng khoảng trống đó.
+This is the time-of-check to time-of-use problem: data can change between checking and using. Reading current versions and comparing against a decision does not close that gap on its own.
 
-Với resource, có thể giữ khóa tới commit hoặc ghi có điều kiện dựa trên version/state và kiểm tra kết quả cập nhật. Mọi đường sửa cùng đối tượng phải tuân theo cơ chế đã chọn.
+For resources, hold locks until commit or perform conditional writes checking version/state and verifying affected row counts. Every path modifying that object must obey the chosen mechanism.
 
-Với quyền, cần định nghĩa điểm có hiệu lực của thu hồi. Nếu yêu cầu duyệt và thu hồi phải có thứ tự nhất quán, các đường thực thi phải phối hợp bằng khóa, epoch, conditional write hoặc cơ chế serial hóa thích hợp. Nếu quyền ở dịch vụ khác, transaction local không tự bao trùm nguồn quyền đó.
+For permissions, define the effective point of revocation. If approval and revocation must be strictly ordered, coordinate execution paths via locks, epochs, conditional writes, or appropriate serialization. If permissions live in another service, a local transaction does not automatically cover that remote store.
 
-Ví dụ service giữ khóa resource nhưng chưa tự chứng minh atomicity với việc thu hồi membership. Fact loader và luồng thu hồi phải được triển khai theo cam kết consistency đã định nghĩa. Khi xung đột, đánh giá lại toàn bộ điều kiện cần thiết; không chỉ retry một câu `save` với decision cũ.
+In the sample service, locking the resource does not automatically guarantee atomicity with membership revocation. Fact loaders and revocation flows must uphold the defined consistency contract. On conflict, re-evaluate all required conditions; never simply retry `save` with the old decision.
 
-Đối với job chạy chậm hoặc chờ hàng giờ, nên lưu command/approval và dữ liệu truy vết cần thiết, rồi thực thi theo policy/delegation đã chọn. Không giữ một object `PERMIT` trong queue để dùng như quyền vô thời hạn.
+For slow or hours-delayed jobs, persist the command/approval and required audit evidence, then execute under the chosen policy/delegation rules. Never park a `PERMIT` object in a queue as an indefinite capability.
 
-## 11. Nghĩa vụ bắt buộc cần được thực thi đầy đủ
+## 11. Mandatory Obligations Must Be Fully Executed
 
-### 11.1. Phân biệt nghĩa vụ với thông tin tham khảo
+### 11.1. Distinguishing Obligations From Advisory Information
 
-| Loại thông tin | Ví dụ | Có thể bỏ qua? |
+| Information Type | Example | Can It Be Ignored? |
 | --- | --- | --- |
-| Nghĩa vụ | Ghi audit cùng transaction, che field nhạy cảm trước khi trả kết quả | Không nếu muốn chấp nhận decision đó |
-| Thông tin tham khảo | Nhãn giải thích dùng cho quan sát hoặc gợi ý giao diện | Có theo hợp đồng, không được ảnh hưởng điều kiện bắt buộc |
-| Evidence đã được đánh giá | Phiên bản membership, mức assurance, revision nội dung | Không phải một công việc caller tự đánh dấu đã hoàn tất |
+| Obligation | Write audit in transaction, redact sensitive fields before returning | No, if accepting that decision |
+| Advisory metadata | Explanatory labels for telemetry or UI hints | Yes per contract; must not weaken mandatory checks |
+| Evaluated evidence | Membership version, assurance level, content revision | Not a task the caller marks complete on its own |
 
-Một service trả dữ liệu chưa che field không thể chấp nhận permit yêu cầu redaction chỉ vì nó đã gọi policy. Handler phải có khả năng xử lý đúng kiểu kết quả và đúng field; một nhãn `redacted=true` trong log không chứng minh response đã được xử lý.
+A service returning unredacted fields cannot accept a permit requiring redaction merely because it called the policy. The handler must know how to handle the result type and target fields; a `redacted=true` log entry does not prove the response was sanitized.
 
-Trong ví dụ duyệt, audit là nghĩa vụ ghi local cùng transaction. Nếu audit thất bại, hành động duyệt phải thất bại theo hợp đồng. Guard kiểm tra khả năng hỗ trợ trước hành động; service thực hiện nghĩa vụ và để lỗi bắt buộc làm rollback.
+In the approval example, auditing is a local obligation written in the same transaction. If auditing fails, the approval must fail under contract. The guard checks capability support prior to action; the service executes the obligation and lets mandatory failures trigger rollback.
 
-### 11.2. Xác định nghĩa vụ chạy trước, cùng hoặc sau tác dụng
+### 11.2. Placing Obligations Before, With, or After Effects
 
-| Thời điểm | Ví dụ thiết kế | Điều phải bảo đảm |
+| Timing | Design Example | What Must Be Guaranteed |
 | --- | --- | --- |
-| Trước hành động | Xác nhận assurance hoặc bằng chứng giao dịch cần thiết | Chưa đạt thì chưa được tạo tác dụng nghiệp vụ |
-| Cùng transaction | Ghi audit thành công, lưu command hoặc reservation bắt buộc | Ghi cùng ranh giới atomicity đã chọn |
-| Trước khi trả dữ liệu | Redaction hoặc giới hạn field | Dữ liệu chưa xử lý không được gửi ra caller |
-| Sau commit qua cơ chế bền vững | Thông báo hoặc đồng bộ sự kiện bắt buộc | Có bản ghi bền vững, retry và kiểm soát gửi lặp |
+| Before action | Verify assurance level or required transaction evidence | No business effect occurs until satisfied |
+| Same transaction | Write success audit, record command, or mandatory reservation | Written inside the chosen atomicity boundary |
+| Before returning data | Field redaction or projection limits | Unprocessed data never leaves to the caller |
+| Post-commit via durable mechanism | Mandatory notifications or event sync | Durable record, retries, and duplicate delivery controls |
 
-Không mô hình hóa một yêu cầu step-up chưa được đáp ứng thành permit mà caller có thể dùng ngay. Nếu cần người dùng xác thực thêm, có thể trả kết quả từ chối/challenge có kiểu riêng, ràng buộc với actor và giao dịch; chỉ đánh giá lại để cấp quyền sau khi bằng chứng phù hợp được xác minh.
+Never model an unsatisfied step-up authentication requirement as a permit the caller can immediately use. When additional user verification is needed, return a typed denial/challenge bound to the actor and transaction; re-evaluate to permit only after suitable evidence is verified.
 
-Mô hình enum trong bài chưa có challenge hoặc tham số nghĩa vụ. Khi mở rộng, cần schema có kiểu cho từng nghĩa vụ: field được che, phạm vi hành động hoặc loại bằng chứng cần thiết. Không dùng map tùy ý chứa tên class, script hoặc URL để caller thực thi như một lệnh do policy gửi tới.
+The enum model in this lesson does not yet cover challenges or parameterized obligations. When extending it, define typed schemas per obligation: fields to redact, action scope, or required evidence types. Never use arbitrary maps holding class names, scripts, or URLs for callers to execute as policy-issued commands.
 
-Nghĩa vụ không nhận diện được hoặc thiếu handler phải dừng đường thực thi tương ứng. Đổi schema cần kiểm thử tương thích cả producer quyết định lẫn consumer thực thi, không chỉ phía evaluator.
+Unrecognized obligations or missing handlers must halt the execution path. Schema changes require compatibility tests covering both decision producers and enforcing consumers, not just evaluators.
 
-## 12. Decision ID, idempotency và quyết định đã được chấp thuận
+## 12. Decision ID, Idempotency, and Approved Decisions
 
-### 12.1. Mỗi định danh giải quyết một vấn đề
+### 12.1. Each Identifier Solves a Distinct Problem
 
-| Định danh/dữ liệu | Câu hỏi được giải quyết |
+| Identifier / Data | Question Answered |
 | --- | --- |
-| `decisionId` | Lần đánh giá policy nào được dùng? |
-| Business command ID / idempotency key | Đây có phải cùng một ý định đã được thực thi trước đó? |
-| Resource revision | Nội dung nào được xem xét/phê duyệt? |
-| Approval record | Quyết định nghiệp vụ nào đã được chấp nhận và commit? |
-| Event ID | Đây có phải cùng sự kiện đang được gửi lại? |
+| `decisionId` | Which policy evaluation was used? |
+| Business command ID / idempotency key | Is this the same intent already executed previously? |
+| Resource revision | Which exact content was reviewed/approved? |
+| Approval record | Which business decision was accepted and committed? |
+| Event ID | Is this the exact same event being redelivered? |
 
-Hai lần đánh giá cho cùng command có thể có hai `decisionId` khác nhau. Ngược lại, một decision được phép sử dụng trong một phạm vi thời gian cũng không có nghĩa command chỉ chạy được một lần.
+Two evaluations of the same command may have two different `decisionId`s. Conversely, a decision remaining valid over a time interval does not make a command run only once.
 
-Không dùng `decisionId` làm cờ “đã thanh toán” hoặc thay unique constraint của command. Muốn chống tác dụng lặp, cần scope key, so sánh intent và ghi kết quả cùng ranh giới transaction phù hợp.
+Never use `decisionId` as a “paid” flag or substitute for a command unique constraint. Preventing duplicate effects requires scoped keys, intent comparison, and persisting outcomes within the appropriate transaction boundary.
 
-### 12.2. Retry không được dùng kết quả cũ để bỏ kiểm tra quyền
+### 12.2. Retries Must Not Use Stale Outcomes to Bypass Permission Checks
 
-Một scope chống lặp có thể gồm tenant, actor, action, resource và key. Intent cần chứa toàn bộ tham số ảnh hưởng nghiệp vụ. Cùng scope/key nhưng khác intent phải bị từ chối; các ghi đồng thời cần constraint hoặc cơ chế điều phối tương ứng.
+A deduplication scope may combine tenant, actor, action, resource, and key. Intent must include every parameter affecting business outcome. Same scope/key with different intent must be rejected; concurrent writes require constraints or appropriate coordination.
 
-Khi trả kết quả command cũ, vẫn phải kiểm tra caller có quyền đọc kết quả đó tại thời điểm tra cứu theo policy đã chọn. Đừng cho Alice dùng key của Carol để nhận số tiền, người nhận hoặc trạng thái ngoài quyền.
+When returning a prior command result, verify the caller still has permission to read that result at lookup time under the chosen policy. Never let Alice use Carol's key to obtain amounts, beneficiaries, or statuses outside her permissions.
 
-Service ở mục 9 minh họa một lần thực thi mới, chưa cài đặt API trả kết quả command cũ. Domain của nó vẫn phải từ chối chuyển trạng thái lặp. Khi bổ sung replay thân thiện với client, cần xác định riêng luồng tra kết quả, quyết định phân quyền và nghĩa vụ của luồng đó.
+The service in Section 9 illustrates a new execution and does not yet implement a replay lookup API. Its domain must still reject duplicate transitions. When adding client-friendly replay, design the result-lookup flow, its authorization decision, and its obligations separately.
 
-Ví dụ có thể mở rộng action thành một thao tác đọc kết quả command với policy riêng. Audit của lần truy cập/replay được phân biệt với approval/audit nghiệp vụ của lần chuyển trạng thái ban đầu. Không phát sinh approval hoặc outbox nghiệp vụ mới chỉ vì client retry.
+For example, the action enum can add a command-result read action with its own policy. Access/replay audits should be distinguished from the original business approval audit. Never emit a new approval or business outbox event merely because a client retried.
 
-Nếu một nghĩa vụ bắt buộc gắn với quyết định đang dùng, caller không được bỏ qua nó rồi trả kết quả cũ. Hãy xác định đúng action và nghĩa vụ của replay thay vì coi sự tồn tại của command record là bằng chứng mọi nghĩa vụ hiện tại đã hoàn tất.
+If a mandatory obligation attaches to the active decision, callers cannot skip it and return old results. Specify the replay action and its obligations explicitly rather than treating existence of a command record as proof that all current obligations are satisfied.
 
-### 12.3. Decision object không thay một approval bền vững
+### 12.3. A Decision Object Does Not Replace a Durable Approval
 
-Một workflow có thể cho Carol phê duyệt trước, rồi worker thực hiện sau. Khi đó cần approval record hoặc lệnh đã được tiếp nhận với revision, phạm vi, người phê duyệt và điều kiện tiếp tục rõ ràng.
+A workflow may let Carol approve first and have a worker execute later. That requires a persisted approval record or accepted command carrying revision, scope, approver, and continuation conditions explicitly.
 
-Worker thực hiện theo service identity/delegation hoặc quyết định nghiệp vụ đã được chấp nhận theo hợp đồng. Nó không tự trở thành Carol bằng cách deserialize một decision object cũ. Cần giữ riêng `initiatedBy`, `approvedBy`, `executedBy` khi chúng là các chủ thể khác nhau.
+The worker executes under a service identity/delegation or an accepted business decision per contract. It does not impersonate Carol by deserializing an old decision object. Keep `initiatedBy`, `approvedBy`, and `executedBy` separate when they represent distinct principals.
 
-## 13. Reason code, response công khai và audit
+## 13. Reason Codes, Public Responses, and Auditing
 
-### 13.1. Một lý do nội bộ không nhất thiết là thông báo cho client
+### 13.1. An Internal Reason Is Not Necessarily a Client Message
 
-Các reason như `TENANT_MISMATCH`, `MEMBERSHIP_INACTIVE` hoặc `APPROVAL_LIMIT_EXCEEDED` hữu ích khi kiểm thử/vận hành. Nếu trả chi tiết trước khi xác định caller có quyền biết đối tượng, chúng có thể tiết lộ tenant, quan hệ hoặc hạn mức nhạy cảm.
+Reasons such as `TENANT_MISMATCH`, `MEMBERSHIP_INACTIVE`, or `APPROVAL_LIMIT_EXCEEDED` are useful in testing and operations. Returning them verbatim before confirming the caller may see the object can leak sensitive tenant, relationship, or limit details.
 
-Tách hai hợp đồng:
+Separate the two contracts:
 
 ```text
-Kết quả nội bộ:
-    outcome + reason + scope + basis + nghĩa vụ + decisionId
+Internal outcome:
+    outcome + reason + scope + basis + obligations + decisionId
 
-Response công khai:
-    mã lỗi an toàn + thông báo phù hợp + reference để hỗ trợ tra cứu
+Public response:
+    safe error code + appropriate message + lookup reference for support
 ```
 
-Adapter ánh xạ lỗi authentication, không có quyền, không tìm thấy hoặc dependency không sẵn sàng theo hợp đồng API. `INDETERMINATE` không phải một loại cấp quyền tạm thời; việc phân loại response khác `DENY` giúp vận hành và retry mà vẫn không thực thi hành động.
+Adapters map authentication failures, missing permissions, not-found, or unavailable dependencies per API contract. `INDETERMINATE` is not a temporary grant; distinguishing its response from `DENY` aids operations and retries without executing the action.
 
-Đối với người đã có quyền xem đối tượng, ứng dụng có thể cung cấp chi tiết nghiệp vụ phù hợp như yêu cầu xác thực thêm hoặc revision đã cũ. Cần quyết định theo policy tiết lộ, không serialize nguyên decision object cho mọi caller.
+For callers already authorized to view the object, the application can supply appropriate business guidance such as step-up authentication required or stale revision. Decide disclosure by policy rather than serializing the entire decision object to every caller.
 
-### 13.2. Audit ghi cả quyết định và kết quả thực thi
+### 13.2. Audit Both Decisions and Execution Outcomes
 
-Một bản ghi truy vết phù hợp có thể gồm:
+A suitable audit trail entry can include:
 
 ```text
 decisionId, correlationId, commandReference
@@ -673,65 +673,65 @@ outcome, reason, policyVersion
 resourceVersion, contentRevisionId, authorizationVersion
 evaluatedAt, expiresAt
 enforcementResult, enforcementFailureCode
-businessResult, committedAt nếu có
+businessResult, committedAt if committed
 ```
 
-`outcome=PERMIT` và `businessResult=FAILED` không mâu thuẫn: actor có thể đủ quyền nhưng domain hoặc persistence từ chối. Không ghi “đã duyệt” chỉ vì policy trả permit.
+`outcome=PERMIT` and `businessResult=FAILED` are not contradictory: an actor may be authorized while domain invariants or persistence reject the write. Never record “approved” solely because the policy returned permit.
 
-Lần bị từ chối cần đường audit/telemetry phù hợp nếu chính transaction nghiệp vụ rollback. Audit thành công bắt buộc trong ví dụ phải phản ánh kết quả commit. Không log toàn bộ credential, token, entity hoặc facts nhạy cảm để giải thích policy.
+Denied attempts need a suitable audit/telemetry path if the business transaction rolls back. Mandatory success audits in this example must reflect actual commit. Never log credentials, tokens, full entities, or sensitive facts just to explain a policy verdict.
 
-Reason code nên ổn định và có tài liệu; thông báo hiển thị có thể thay đổi/ngôn ngữ hóa độc lập. Với nhiều điều kiện cùng sai, cần quy tắc chọn primary reason nhất quán; tránh trả toàn bộ danh sách facts chỉ để giải thích một lần từ chối.
+Reason codes should be stable and documented; display messages can evolve or localize independently. When multiple conditions fail simultaneously, define a consistent primary-reason selection rule; avoid returning the entire list of facts merely to explain a single denial.
 
-## 14. Cache, ranh giới mạng và tích hợp framework
+## 14. Caching, Network Boundaries, and Framework Integration
 
-### 14.1. Cache quyết định không chỉ theo user và role
+### 14.1. Never Cache Decisions Only by User and Role
 
-Cache key thiếu tenant, action, resource hoặc dữ liệu ý định có thể dùng permit của đối tượng này cho đối tượng khác. Cache theo các trường đầy đủ vẫn cần xử lý độ mới của quyền, resource và policy.
+A cache key missing tenant, action, resource, or intent data can apply one object's permit to another object. Even caching by all fields must still address freshness of permissions, resources, and policies.
 
-Khi thiết kế cache cần xác định:
+When designing a cache, determine:
 
-- Những thuộc tính nào ảnh hưởng đến policy và được gắn vào key/basis.
-- Cách phát hiện membership, hạn mức, quan hệ và revision thay đổi.
-- Thời hạn hiệu lực, invalidation và hành vi khi không kiểm chứng được version.
-- Có được dùng snapshot cũ trong cửa sổ nào và tại điểm nào phải đánh giá lại.
-- Cách tránh làm quyền đã bị thu hồi tiếp tục hiệu lực chỉ vì cache còn permit.
+- Which attributes affect the policy and must be included in the key/basis.
+- How changes to memberships, limits, relationships, and revisions are detected.
+- Validity lifetimes, invalidation, and behavior when versions cannot be verified.
+- Within which window stale snapshots are acceptable, and at which points re-evaluation is mandatory.
+- How to prevent revoked permissions from staying effective merely because a cached permit remains.
 
-Cache kết quả deny cũng có thể làm quyền mới chưa sử dụng được; đó là vấn đề availability/trải nghiệm cần hợp đồng rõ. Dù là permit hay deny, không biến lỗi đọc cache thành mặc định cho phép.
+Caching deny results can also delay newly granted permissions from taking effect; that is an availability/UX concern requiring an explicit contract. Whether caching permits or denies, never turn cache read errors into default allow.
 
-### 14.2. Decision đi qua mạng cần thêm hợp đồng tin cậy
+### 14.2. Decisions Crossing the Network Need Additional Trust Contracts
 
-Nếu PDP là dịch vụ riêng, cần xác thực bên trả lời, bảo vệ truyền tải và kiểm tra schema/outcome/nghĩa vụ. JSON parse được không chứng minh response đến từ evaluator được tin cậy hoặc dành cho đúng consumer.
+If the PDP is a separate service, authenticate the responder, protect transport, and validate schema, outcome, and obligations. Parseable JSON does not prove a response came from a trusted evaluator or was intended for the right consumer.
 
-Không dùng deserialization Java tùy ý để nạp object từ nguồn không tin cậy. Với wire schema, cần quy định version, kiểu trường, giá trị enum và hành vi khi thiếu field hoặc có nghĩa vụ chưa hỗ trợ. `Optional` trong model Java là cách biểu diễn nội bộ; format JSON cần mapping rõ, không phụ thuộc ngẫu nhiên vào thư viện serialize.
+Never use arbitrary Java deserialization to load objects from untrusted sources. For wire schemas, specify versions, field types, enum values, and behavior when fields are missing or obligations are unsupported. `Optional` in Java models is an internal representation; JSON formats need explicit mapping rather than relying accidentally on serialization library defaults.
 
-Nếu chủ động thiết kế một decision token có chữ ký, phải xác định issuer, audience, subject, action, resource/revision, ý định, hiệu lực và cách chống replay/thu hồi theo yêu cầu. Chữ ký bảo vệ nguồn và toàn vẹn theo cơ chế đã chọn; nó không tự làm dữ liệu mới, không tự giới hạn một lần sử dụng và không thực hiện nghĩa vụ thay service.
+If deliberately designing a signed decision token, specify issuer, audience, subject, action, resource/revision, intent, validity, and replay/revocation defenses as required. Signatures protect origin and integrity under the chosen mechanism; they do not keep data fresh, enforce single-use limits, or execute obligations on the service's behalf.
 
-### 14.3. Không đánh đồng với một kiểu framework cùng tên
+### 14.3. Do Not Equate With a Framework Type of the Same Name
 
-Spring Security có hợp đồng `AuthorizationResult` với `isGranted()`. Một business decision giàu metadata là mô hình ứng dụng; không tự được framework thực thi chỉ vì có cấu trúc hoặc tên tương tự. [Spring Security — AuthorizationResult API](https://docs.spring.io/spring-security/reference/7.0/api/java/org/springframework/security/authorization/AuthorizationResult.html).
+Spring Security defines an `AuthorizationResult` contract with `isGranted()`. A metadata-rich business decision is an application model; it is not automatically enforced by the framework merely because of a similar structure or name. [Spring Security — AuthorizationResult API](https://docs.spring.io/spring-security/reference/7.0/api/java/org/springframework/security/authorization/AuthorizationResult.html).
 
-Adapter chuyển sang kiểu framework cần ánh xạ rõ: chỉ kết quả permit phù hợp mới trở thành granted; thiếu policy và indeterminate không được coi là granted. Application service vẫn phải giữ các metadata cần thiết và thực thi nghĩa vụ ở ranh giới dữ liệu.
+An adapter translating to the framework type must map explicitly: only an appropriate permit result becomes granted; missing policy and indeterminate must never be treated as granted. The application service must still retain required metadata and enforce obligations at the data boundary.
 
-Nếu adapter chỉ giữ boolean rồi làm mất scope, basis hoặc nghĩa vụ, những bảo đảm tương ứng cũng bị mất. Method security cho phép vào một method không thay việc kiểm tra quyết định trên đúng đối tượng trong transaction và domain guard của ca sử dụng.
+If an adapter keeps only a boolean and discards scope, basis, or obligations, the corresponding guarantees are lost. Method security permitting entry into a method does not replace checking the decision on the exact object inside the use case's transaction and domain guards.
 
-## 15. Kiểm thử decision object và đường thực thi
+## 15. Testing Decision Objects and Execution Paths
 
-### 15.1. Những bất biến của model và policy
+### 15.1. Model and Policy Invariants
 
-| Nhóm | Ca kiểm thử cần có |
+| Group | Test Cases Needed |
 | --- | --- |
-| Constructor | Permit thiếu basis, khoảng thời gian sai, reason không tương thích hoặc nghĩa vụ gắn sai outcome bị từ chối |
-| Bất biến dữ liệu | Sửa set đầu vào không sửa được nghĩa vụ/permission đã lưu |
-| Account/membership | Account bị khóa hoặc membership không hoạt động không được permit |
-| Tenant/quyền | Role đúng nhưng tenant sai, thiếu permission hoặc vượt hạn mức vẫn bị từ chối |
-| Phân tách nhiệm vụ | Requester không tự duyệt dù có quyền thao tác thô |
-| Giá trị tiền | Tiền tệ khác hoặc số tiền vượt hạn mức được xử lý đúng policy |
-| Thiếu facts | Không tạo permit với giá trị quyền/hạn mức giả |
-| Kết hợp policy | Một permit theo role không xóa một deny bắt buộc về tự duyệt |
+| Constructor | Permit missing basis, invalid interval, incompatible reason, or obligation attached to wrong outcome is rejected |
+| Data immutability | Mutating input sets cannot alter stored obligations or permissions |
+| Account/membership | Disabled accounts or inactive memberships are never permitted |
+| Tenant/permissions | Valid role in wrong tenant, missing permission, or exceeded limit is still denied |
+| Separation of duties | Requester cannot self-approve even with raw action permission |
+| Monetary values | Mismatched currency or amount exceeding limit is handled per policy |
+| Missing facts | Never issues a permit using fabricated permission or limit values |
+| Policy composition | A role-based permit cannot erase a mandatory self-approval denial |
 
-### 15.2. Test guard với phạm vi, thời hạn và nghĩa vụ
+### 15.2. Testing the Guard for Scope, Lifetime, and Obligations
 
-Ví dụ JUnit Jupiter dưới đây kiểm tra các lớp model/guard đã trình bày. Các model nằm trong cùng package của test hoặc được import từ package tương ứng của ứng dụng.
+The JUnit Jupiter example below tests the model and guard classes presented above. Models reside in the same test package or are imported from the application's corresponding package.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -850,31 +850,31 @@ class ApprovalDecisionGuardTest {
 }
 ```
 
-Mở rộng test thay từng trường actor, tenant, action, resource version, revision, authorization version và policy version một cách độc lập. Khi test đổi nhiều trường cùng lúc, một guard chạy trước có thể che việc thiếu kiểm tra ở guard còn lại.
+Extend tests to vary each field—actor, tenant, action, resource version, revision, authorization version, and policy version—independently. When tests alter multiple fields at once, an earlier guard check can mask a missing check in a later guard.
 
-### 15.3. Test application service và concurrency
+### 15.3. Testing the Application Service and Concurrency
 
-Unit test model/guard chưa chứng minh service có gọi guard hoặc thực hiện audit. Cần integration test gọi application service qua bean thật với transaction/persistence phù hợp và fixture đã commit.
+Unit tests of the model and guard do not prove the service calls the guard or writes audits. You need integration tests invoking the application service through real beans with proper transactions, persistence, and committed fixtures.
 
-| Tình huống | Bằng chứng sau lần gọi |
+| Scenario | Observable Evidence After Call |
 | --- | --- |
-| Guard từ chối | Không gọi hành vi duyệt/không có thay đổi nghiệp vụ đã commit |
-| Audit bắt buộc ghi lỗi | Trạng thái phê duyệt cùng rollback |
-| Policy permit nhưng revision người dùng đã xem cũ | Domain từ chối, không duyệt nội dung mới |
-| Resource bị sửa sau lúc đánh giá | Khóa/conditional write xử lý theo cam kết, không lưu dựa trên snapshot cũ |
-| Quyền bị thu hồi cạnh tranh với duyệt | Kết quả đúng điểm hiệu lực thu hồi đã định nghĩa |
-| Hai command hoặc retry cạnh tranh | Không có tác dụng nghiệp vụ lặp; decision ID không thay cơ chế chống lặp |
-| Body giả decision hoặc actor | Đường inbound không dùng dữ liệu giả làm quyết định server |
-| Replay kết quả cũ | Kiểm tra quyền hiện tại và nghĩa vụ riêng; không tạo approval mới |
-| Caller ngoài HTTP | Đi qua entry point được bảo vệ hoặc mô hình service/delegation tương ứng |
+| Guard denies | Approval behavior not invoked / no committed business state changes |
+| Mandatory audit write fails | Approval state rolls back together |
+| Policy permits but user viewed stale revision | Domain rejects; new content is not approved |
+| Resource modified after evaluation | Locking/conditional write handles per contract; never saves from stale snapshot |
+| Permission revoked concurrently with approval | Outcome matches defined revocation effective point |
+| Two concurrent commands or retries | No duplicate business effects; decision ID does not substitute for deduplication |
+| Body spoofs decision or actor | Inbound path never uses spoofed data as server decisions |
+| Replaying old result | Checks current permissions and dedicated obligations; creates no new approval |
+| Non-HTTP caller | Passes through protected entry point or matching service/delegation model |
 
-Test rollback nên đọc trạng thái đã commit bằng transaction độc lập để tránh chỉ nhìn entity trong persistence context. Với tác dụng ngoài, quan sát fake service/outbox theo thiết kế. Một status code từ chối không đủ chứng minh không có thay đổi trái phép.
+Rollback tests should query committed state in an independent transaction to avoid inspecting stale entities in the persistence context. For external effects, inspect fake services or outboxes per design. A rejection status code alone does not prove no unauthorized mutation occurred.
 
-Test concurrency cần transaction độc lập, điểm đồng bộ hợp lý và timeout hữu hạn. Không đặt barrier yêu cầu cả hai worker cùng giữ một khóa độc quyền trên cùng row. Cũng không dùng vài lần gọi tuần tự rồi kết luận không có race.
+Concurrency tests require independent transactions, sensible synchronization points, and finite timeouts. Never place a barrier requiring two workers to hold an exclusive lock on the same row simultaneously. Nor should you run sequential calls and conclude there is no race.
 
-## 16. Bài tập áp dụng
+## 16. Applied Exercise
 
-Một ứng dụng hoàn tiền trả kết quả policy như sau:
+A refund application returns policy outcomes like:
 
 ```json
 {
@@ -884,17 +884,17 @@ Một ứng dụng hoàn tiền trả kết quả policy như sau:
 }
 ```
 
-Controller cho client gửi lại JSON này để xác nhận giao dịch. Service chỉ kiểm tra `allowed`; cache theo `userId`; lỗi kết nối policy được chuyển thành `allowed=true`. Sau khi gửi lệnh hoàn tiền, service mới cố ghi audit nhưng bỏ qua lỗi ghi.
+The controller lets clients submit this JSON back to confirm the transaction. The service only checks `allowed`; caches by `userId`; turns policy connection errors into `allowed=true`; and attempts to write an audit after sending the refund command while ignoring write failures.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Xác định ranh giới tin cậy bị vi phạm và các tham số hoàn tiền phải được ràng buộc: đối tượng, số tiền, tiền tệ, người nhận, revision và actor.
-2. Thiết kế outcome/reason có kiểu rõ ràng, đặc biệt cho thiếu policy và lỗi facts bắt buộc.
-3. Thiết kế scope/basis và quy tắc immutable; chỉ ra những thay đổi nào phải tăng version hoặc tạo revision mới.
-4. Viết guard kiểm tra phạm vi, thời hạn, phiên bản và nghĩa vụ trước tác dụng.
-5. Phân biệt decision ID, command ID, approval record và event ID.
-6. Chọn cơ chế nhất quán giữa hoàn tiền, hạn mức dùng chung và thu hồi quyền; nêu rõ giới hạn của transaction local.
-7. Định nghĩa response công khai, audit nội bộ và hành vi khi nghĩa vụ bắt buộc không thực hiện được.
-8. Viết test giả decision, đổi người nhận, cache khác tenant, decision cũ, policy timeout và yêu cầu trùng.
+1. Identify violated trust boundaries and the refund parameters that must be bound: object, amount, currency, beneficiary, revision, and actor.
+2. Design explicitly typed outcomes and reasons, especially for missing policies and unavailable mandatory facts.
+3. Design scope/basis and immutability rules; specify which changes must increment versions or create new revisions.
+4. Implement a guard checking scope, validity window, versions, and obligations before effects occur.
+5. Distinguish decision ID, command ID, approval record, and event ID.
+6. Choose consistency mechanisms across refunds, shared limits, and permission revocation; state the limits of local transactions.
+7. Define public responses, internal audits, and behavior when mandatory obligations fail.
+8. Write tests for forged decisions, beneficiary tampering, cross-tenant caching, stale decisions, policy timeouts, and duplicate requests.
 
-Bài làm đạt cần chứng minh một permit được dùng cho đúng chủ thể, hành động và snapshot, mọi điều kiện thực thi bắt buộc đều được đáp ứng, và các kết quả chưa xác định không mở đường cho tác dụng nghiệp vụ. Quyết định phân quyền, kết quả thực thi và bằng chứng commit phải được thể hiện riêng để có thể kiểm tra trách nhiệm và xử lý retry đúng.
+A complete solution must prove that a permit applies strictly to the right subject, action, and snapshot, all mandatory execution conditions are met, and indeterminate outcomes never open a path to business effects. Authorization decisions, execution results, and commit evidence must remain separate so responsibilities can be verified and retries handled properly.

@@ -1,122 +1,122 @@
-# Compliance exception approval — Phê duyệt ngoại lệ tuân thủ
+# Compliance exception approval
 
-## 1. Mục tiêu và tình huống xuyên suốt
+## 1. Objectives and running scenario
 
-Trong chương **Compliance** của bảo mật logic nghiệp vụ, **compliance exception approval** là quy trình xem xét, quyết định và cưỡng chế một ngoại lệ có giới hạn đối với yêu cầu hoặc kiểm soát được phép xử lý bằng ngoại lệ. Ngoại lệ phải gắn với thẩm quyền, phạm vi, rủi ro còn lại, điều kiện thực thi và bằng chứng.
+In the **Compliance** chapter of business logic security, **compliance exception approval** is the process of reviewing, deciding, and enforcing a bounded exception to a requirement or control that permits exception handling. Exceptions must bind to authority, scope, residual risk, execution conditions, and evidence.
 
-Ví dụ, chính sách nội bộ yêu cầu đối soát tự động trước khi thực thi một batch hoàn tiền. Dịch vụ đối soát tạm gián đoạn. Đội vận hành đề nghị dùng báo cáo đối soát thủ công do người độc lập xác nhận cho một batch cụ thể, trong hai giờ, với hạn mức rõ ràng.
+For example, internal policy requires automated reconciliation before executing a refund batch. The reconciliation service is temporarily down. Operations proposes using a manual reconciliation report verified by an independent person for one specific batch, for two hours, with explicit limits.
 
-Quyết định hợp lệ không phải là “tắt compliance cho tenant”. Nó chỉ thay thế một kiểm soát đã chỉ định bằng điều kiện khác được chấp thuận. Quyền theo đối tượng, trạng thái phê duyệt hoàn tiền, số tiền được phép hoàn, chống lặp và audit vẫn phải được giữ.
+A valid decision is not “disable compliance for the tenant”. It only replaces one designated control with another approved condition. Object-level authorization, refund approval states, refundable amount limits, deduplication, and auditing must remain intact.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt chấp nhận rủi ro, phê duyệt ngoại lệ và căn cứ cho phép thay đổi một nghĩa vụ.
-- Xác định ai được đề nghị, thẩm định, chấp thuận, sử dụng và thu hồi ngoại lệ.
-- Ràng buộc quyết định với một revision nội dung không bị thay đổi âm thầm.
-- Thiết kế state machine, thời hạn, quota và kiểm soát bù trừ.
-- Ngăn tự duyệt, mở rộng phạm vi, replay, sử dụng khác tenant hoặc vượt hạn mức khi chạy đồng thời.
-- Tạo bằng chứng và kiểm thử chứng minh ngoại lệ được sử dụng đúng giới hạn.
+- Distinguish risk acceptance, exception approval, and authority to alter an obligation.
+- Identify who may propose, review, approve, use, and revoke an exception.
+- Bind decisions to an immutable content revision that cannot be silently altered.
+- Design state machines, validity windows, quotas, and compensating controls.
+- Prevent self-approval, scope expansion, replay, cross-tenant misuse, or quota overruns under concurrency.
+- Produce evidence and tests proving exceptions are used strictly within limits.
 
-Các vai trò, hạn mức, mã Java, SQL và trạng thái trong bài là mô hình minh họa. Ví dụ áp dụng cho một kiểm soát nội bộ được xác định là có cơ chế ngoại lệ; không mặc định một phê duyệt trong ứng dụng làm thay đổi luật, hợp đồng hoặc yêu cầu bên ngoài.
+Roles, limits, Java code, SQL, and states in this lesson are illustrative models. The example applies to an internal control identified as permitting an exception mechanism; never assume an application-level approval alters laws, contracts, or external requirements.
 
-## 2. Xác định yêu cầu nào thực sự có thể có ngoại lệ
+## 2. Determine which requirements actually allow exceptions
 
-### 2.1. Phân loại nguồn yêu cầu trước khi đưa ra quyết định
+### 2.1. Classify requirement sources before deciding
 
-| Nguồn yêu cầu | Điều cần xác minh |
+| Requirement source | What must be verified |
 | --- | --- |
-| Chính sách nội bộ | Ai có thẩm quyền ban hành và cho phép ngoại lệ? Có giới hạn nào không được thay đổi? |
-| Hợp đồng với khách hàng/đối tác | Điều khoản có cho phép thay đổi hoặc cơ chế chấp thuận tương ứng không? |
-| Luật hoặc quy định áp dụng | Có cơ chế miễn trừ/thay thế phù hợp và thẩm quyền nào quyết định không? |
-| Tiêu chuẩn hoặc chương trình đánh giá | Điều kiện áp dụng, lựa chọn kiểm soát thay thế và bằng chứng phải đáp ứng là gì? |
-| Quy tắc nghiệp vụ kỹ thuật | Đâu là tùy chọn vận hành, đâu là bất biến bảo vệ quyền, tiền hoặc dữ liệu? |
+| Internal policy | Who holds authority to issue and grant exceptions? Which limits cannot be changed? |
+| Customer/partner contract | Do terms permit modification or specify an acceptance mechanism? |
+| Applicable law or regulation | Does a suitable waiver/substitution mechanism exist and which authority decides? |
+| Standard or assessment program | What are the applicability conditions, compensating-control options, and required evidence? |
+| Technical business rules | Which are operational options versus invariants protecting authorization, money, or data? |
 
-Một chức danh quản lý hoặc quyền admin trong phần mềm không tự chứng minh thẩm quyền đối với mọi nguồn yêu cầu. Quy trình cần có bước xác nhận căn cứ và người chịu trách nhiệm về cách hiểu yêu cầu đó.
+A management title or software admin privilege does not automatically confer authority over every requirement source. Workflows need a step confirming the basis and accountable owner for interpreting that requirement.
 
-Nếu không có căn cứ cho phép ngoại lệ, lựa chọn là giữ yêu cầu, đổi cách vận hành để đáp ứng hoặc chuyển quyết định tới đúng thẩm quyền. Không tạo một record APPROVED chỉ để hệ thống tiếp tục chạy.
+If no basis permits an exception, the options are to hold the request, adjust operations to comply, or escalate the decision to the proper authority. Never fabricate an `APPROVED` record just to keep the system moving.
 
-### 2.2. Chấp nhận rủi ro khác với có quyền miễn yêu cầu
+### 2.2. Risk acceptance differs from authority to waive a requirement
 
-Chấp nhận rủi ro mô tả việc một chủ thể có trách nhiệm chấp thuận mức rủi ro còn lại trong phạm vi của mình. Nó không tự cấp quyền bỏ qua một nghĩa vụ ngoài thẩm quyền đó.
+Risk acceptance describes an accountable party accepting residual risk within their mandate. It does not by itself grant permission to bypass an obligation outside that mandate.
 
-NIST RMF gắn quản lý rủi ro với trách nhiệm, hoạt động authorization và giám sát liên tục. Có thể tham khảo cách tiếp cận này để thiết kế quyền ra quyết định và theo dõi ngoại lệ, nhưng quy trình cụ thể vẫn phải dựa trên yêu cầu áp dụng cho tổ chức. [NIST SP 800-37 Rev. 2 — Risk Management Framework](https://csrc.nist.gov/pubs/sp/800/37/r2/final).
+NIST RMF ties risk management to accountability, authorization activities, and continuous monitoring. You can reference this approach when designing decision authority and exception tracking, though concrete workflows must still follow requirements applicable to the organization. [NIST SP 800-37 Rev. 2 — Risk Management Framework](https://csrc.nist.gov/pubs/sp/800/37/r2/final).
 
-Trong ví dụ, tổ chức đã xác định kiểm soát đối soát tự động nội bộ có thể được thay bằng đối soát thủ công có điều kiện. Quyết định đó không cho phép sửa giá trị hoàn tiền, đổi người thụ hưởng hoặc thực thi một yêu cầu chưa được phê duyệt.
+In the example, the organization determined that internal automated reconciliation may be substituted with conditional manual reconciliation. That decision does not permit changing refund amounts, switching beneficiaries, or executing an unapproved request.
 
-### 2.3. Phân biệt ba khái niệm dễ nhầm
+### 2.3. Distinguish three easily confused concepts
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 | --- | --- |
-| Biện pháp thay thế/bù trừ | Cách giảm rủi ro khi kiểm soát gốc không được thực hiện theo cách thông thường |
-| Ngoại lệ đã phê duyệt | Quyết định cho phép dùng điều kiện khác trong phạm vi, thời gian và hạn mức xác định |
-| Khắc phục nguyên nhân | Công việc đưa hệ thống về kiểm soát thông thường hoặc thay chính sách qua quy trình chính thức |
+| Alternative / compensating measure | How risk is reduced when the primary control cannot operate normally |
+| Approved exception | Decision permitting alternate conditions within defined scope, duration, and limits |
+| Root-cause remediation | Work restoring normal control operation or formally updating policy |
 
-Có báo cáo thủ công không đồng nghĩa ngoại lệ đã được duyệt. Có ngoại lệ đã duyệt không đồng nghĩa báo cáo cho batch hiện tại đã tồn tại. Cả hai điều kiện cần được kiểm tra độc lập.
+Having a manual report does not mean an exception was approved. Having an approved exception does not mean a report for the current batch exists. Both conditions must be verified independently.
 
-## 3. Viết bất biến cho quy trình ngoại lệ
+## 3. Write invariants for the exception workflow
 
-Một bộ bất biến minh họa:
+An illustrative set of invariants:
 
-| ID | Bất biến |
+| ID | Invariant |
 | --- | --- |
-| E1 | Chỉ yêu cầu được phân loại cho phép ngoại lệ mới đi vào quy trình phê duyệt tương ứng |
-| E2 | Người đề nghị không tự phê duyệt ngoại lệ của mình |
-| E3 | Quyết định phải đủ người có đúng thẩm quyền cho phạm vi và mức rủi ro |
-| E4 | Approval chỉ áp dụng cho đúng revision nội dung được xem xét |
-| E5 | Ngoại lệ chỉ dùng cho đúng tenant, merchant, hành động, kiểm soát và batch revision |
-| E6 | Quyết định sử dụng phải nằm trong khoảng hiệu lực và chưa bị thu hồi |
-| E7 | Một hành động chỉ được phép khi kiểm soát bù trừ đã có bằng chứng hợp lệ |
-| E8 | Tổng số lệnh và tổng giá trị được cấp không vượt quota, kể cả khi xử lý đồng thời |
-| E9 | Retry không tiêu thụ quota hoặc tạo tác dụng nghiệp vụ thêm lần nữa |
-| E10 | Các kiểm soát không thuộc phạm vi ngoại lệ vẫn được cưỡng chế |
-| E11 | API, worker, batch, replay và công cụ vận hành cùng chịu điều kiện tương ứng |
-| E12 | Có thể truy vết từ quyết định ngoại lệ tới từng lần sử dụng và kết quả thực tế |
+| E1 | Only requests classified as permitting exceptions may enter the exception approval workflow |
+| E2 | Proposers may not self-approve their own exceptions |
+| E3 | Decisions must have sufficient people holding proper authority for the scope and risk level |
+| E4 | Approval applies only to the exact content revision reviewed |
+| E5 | Exceptions apply only to the exact tenant, merchant, action, control, and batch revision |
+| E6 | Usage decisions must fall within the validity window and remain unrevoked |
+| E7 | An action is allowed only when the compensating control has valid evidence |
+| E8 | Total issued commands and total allocated value never exceed quota, even under concurrency |
+| E9 | Retries do not consume quota or produce business effects a second time |
+| E10 | Controls outside the exception's scope remain enforced |
+| E11 | APIs, workers, batches, replays, and operational tools share the same conditions |
+| E12 | Every usage and actual outcome is traceable back to the exception decision |
 
-Các kiểm soát như tenant isolation, quyền trên đối tượng, idempotency và toàn vẹn ledger được mô hình này quy định là không thể bỏ qua bằng loại ngoại lệ đang xét. Đây là phạm vi của thiết kế minh họa, không phải một danh sách pháp lý áp dụng chung.
+Controls such as tenant isolation, object-level authorization, idempotency, and ledger integrity are defined by this model as non-waivable via the exception type under consideration. This is the scope of the illustrative design, not a universal legal list.
 
-Một thiết kế chỉ có trường `exceptionApproved=true` không biểu diễn được E1-E12. Đặc biệt, nó không cho biết ai duyệt, duyệt dữ liệu nào, còn hiệu lực không và đã dùng hết hạn mức chưa.
+A design with only an `exceptionApproved=true` field cannot represent E1–E12. In particular, it cannot tell who approved, which data was approved, whether it remains valid, or whether its limits are exhausted.
 
-## 4. Vai trò, thẩm quyền và phân tách nhiệm vụ
+## 4. Roles, authority, and segregation of duties
 
-### 4.1. Ma trận vai trò minh họa
+### 4.1. Illustrative role matrix
 
-| Vai trò | Được làm | Không mặc định được làm |
+| Role | Permitted | Not permitted by default |
 | --- | --- | --- |
-| Requester | Tạo đề nghị, bổ sung bằng chứng trước khi chốt revision, rút đề nghị | Tự duyệt hoặc sửa nội dung đã duyệt |
-| Control owner | Xác định tác động tới kiểm soát, đánh giá biện pháp thay thế | Chấp nhận mọi rủi ro kinh doanh ngoài phạm vi được giao |
-| Risk owner | Chấp nhận rủi ro còn lại trong thẩm quyền | Miễn nghĩa vụ bên ngoài chỉ bằng quyết định nội bộ |
-| Compliance/legal reviewer khi cần | Xác minh yêu cầu áp dụng và căn cứ xử lý | Tự biến một hồ sơ chưa đủ điều kiện thành quyền thực thi |
-| Executor/service | Thực hiện đúng hành động được phép và ghi nhận usage | Mở rộng phạm vi hoặc thay điều kiện |
-| Auditor | Đọc bằng chứng theo quyền để kiểm tra | Phê duyệt thay hoặc sửa lịch sử |
-| Revocation operator | Thu hồi theo quyền và ghi lý do | Hợp thức hóa lần dùng sai đã xảy ra |
+| Requester | Draft proposals, attach evidence before locking revision, withdraw proposals | Self-approve or edit already-approved content |
+| Control owner | Assess impact on controls, evaluate compensating measures | Accept arbitrary business risk outside assigned scope |
+| Risk owner | Accept residual risk within mandate | Waive external obligations solely via internal decision |
+| Compliance/legal reviewer when needed | Verify applicable requirements and exception basis | Turn an ineligible record into execution authority |
+| Executor/service | Execute exact permitted actions and record usage | Expand scope or alter conditions |
+| Auditor | Read evidence per permissions for verification | Approve on others' behalf or edit history |
+| Revocation operator | Revoke per authorization and record rationale | Legitimize prior misuse |
 
-Trong mẫu này, một ngoại lệ cần approval của control owner và risk owner là hai người độc lập; requester không được là một trong hai. Đây là chính sách ví dụ, cần được thay bằng ma trận thẩm quyền thực tế.
+In this model, an exception requires approvals from both a control owner and a risk owner as two independent humans; the requester cannot be either one. This is an example policy and must be replaced by an actual authority matrix.
 
-### 4.2. Kiểm tra thẩm quyền theo thuộc tính, không chỉ theo tên role
+### 4.2. Check authority by attributes, not role names alone
 
-Người có role `RISK_APPROVER` vẫn có thể chỉ được duyệt cho một tenant, một loại kiểm soát, một mức tiền hoặc một khoảng thời gian tối đa. Cần kiểm tra:
+Someone holding `RISK_APPROVER` might still be authorized only for one tenant, one control type, one monetary tier, or a maximum duration. Verify:
 
-- Phạm vi tenant, đơn vị, sản phẩm và kiểm soát.
-- Hạn mức giá trị, số lượng và thời gian được phép chấp thuận.
-- Hiệu lực của quyền hoặc ủy quyền tại lúc ra quyết định.
-- Xung đột lợi ích và quan hệ với requester/người hưởng lợi theo chính sách.
-- Sự độc lập giữa những người tạo thành quorum.
+- Scope across tenant, business unit, product, and control.
+- Permitted value limits, count limits, and approval durations.
+- Validity of permissions or delegations at decision time.
+- Conflicts of interest and relationships to requester/beneficiary per policy.
+- Independence among people forming a quorum.
 
-Hai account khác nhau không nhất thiết là hai người độc lập. Nếu hệ thống yêu cầu phân tách theo con người, phải có định danh và dữ liệu quan hệ phù hợp; chỉ so username là chưa đủ.
+Two distinct accounts do not necessarily mean two independent humans. If the system requires human-level segregation, authoritative identities and relationship data are needed; comparing usernames alone is insufficient.
 
-Ủy quyền, nếu được cho phép, cần có phạm vi, người cấp, người nhận, thời hạn và audit. Không suy ra có thẩm quyền chỉ vì ai đó được chuyển tiếp email hoặc được gắn vào một nhóm chat.
+Delegations, when allowed, require scope, grantor, grantee, expiration, and auditing. Never infer authority merely because someone was forwarded an email or added to a chat channel.
 
-### 4.3. Quyền duyệt ngoại lệ không cấp quyền thực thi giao dịch
+### 4.3. Exception approval authority does not grant transaction execution authority
 
-Risk owner chấp thuận ngoại lệ không tự trở thành người có quyền hoàn tiền. Executor vẫn phải có quyền trên từng refund, còn refund vẫn cần approval nghiệp vụ riêng.
+A risk owner approving an exception does not automatically become authorized to execute refunds. Executors still need permissions on each refund, and refunds still need separate business approvals.
 
-Ngược lại, một executor được phép hoàn tiền thông thường không tự được chọn biện pháp thay thế cho kiểm soát tuân thủ. Hai quyết định bảo vệ hai mục đích khác nhau và cần được ghi nhận riêng.
+Conversely, an executor permitted to run routine refunds cannot unilaterally choose a compensating control for a compliance control. Both decisions protect distinct objectives and must be recorded separately.
 
-## 5. Hồ sơ ngoại lệ và revision được duyệt
+## 5. Exception records and approved revisions
 
-### 5.1. Nội dung cần đủ cụ thể để hệ thống cưỡng chế
+### 5.1. Contents specific enough for the system to enforce
 
-Ví dụ hồ sơ:
+Example record:
 
 ```text
 exceptionId, revisionId, requestId
@@ -135,163 +135,163 @@ evidenceReferences, remediationOwner, remediationTarget
 approvalPolicyVersion, decisionRecords
 ```
 
-Không phải mọi hệ thống đều cần đúng các field trên. Mục tiêu là biến mô tả “cho phép tạm thời” thành một phạm vi xác định, có thể từ chối các trường hợp không khớp.
+Not every system needs these exact fields. The goal is to turn a vague “temporary permission” into a deterministic boundary capable of rejecting mismatches.
 
-Trong mẫu, ngoại lệ cho phép thay `AUTO_RECONCILIATION/v3` bằng báo cáo thủ công đã được người độc lập xác nhận cho batch B1 revision BR7. Phạm vi là tenant T1, merchant M1, hành động EXECUTE_REFUND, tiền tệ VND, tối đa 200.000 mỗi lệnh, 20 lệnh và tổng 2.000.000 trong hai giờ.
+In the model, the exception permits replacing `AUTO_RECONCILIATION/v3` with a manual report verified by an independent person for batch B1 revision BR7. Scope is tenant T1, merchant M1, action `EXECUTE_REFUND`, currency VND, max 200,000 per command, 20 commands, and 2,000,000 total for two hours.
 
-Các con số này chỉ là dữ liệu bài học, không phải ngưỡng được suy ra từ một tiêu chuẩn.
+These numbers are lesson data only, not thresholds derived from any standard.
 
-### 5.2. Approval gắn với nội dung bất biến
+### 5.2. Approvals bind to immutable content
 
-Một revision phải xác định được toàn bộ nội dung quan trọng: scope, lý do, thời hạn, quota, biện pháp thay thế, bằng chứng và policy phê duyệt.
+A revision must capture all critical content: scope, rationale, window, quota, compensating measures, evidence, and approval policy.
 
-Nếu requester đổi merchant, tăng tổng hạn mức, kéo dài thời gian hoặc thay báo cáo sau khi một reviewer đã duyệt, phải tạo revision mới và thu thập lại approval cần thiết. Không giữ approval cũ rồi sửa row mà nó trỏ tới.
+If the requester changes merchant, raises total limit, extends duration, or swaps reports after one reviewer already approved, a new revision must be created and required approvals re-collected. Never keep an old approval while mutating the row it points to.
 
-Có thể dùng revision ID tham chiếu nội dung bất biến cùng digest để hỗ trợ đối chiếu. Digest không tự tạo ra thẩm quyền, tính xác thực của bằng chứng hoặc quyền sử dụng; vẫn cần nguồn tin cậy và kiểm soát truy cập.
+Revision IDs referencing immutable content alongside digests can aid verification. Digests do not create authority, evidence authenticity, or usage rights; trusted sources and access controls remain required.
 
-### 5.3. Không mở rộng bằng wildcard ngầm
+### 5.3. Never expand via implicit wildcards
 
-Tránh các cách diễn đạt như “mọi batch tương tự”, “cùng nhóm merchant” hoặc “cho tới khi xử lý xong” nếu không có định nghĩa máy có thể kiểm tra.
+Avoid phrases like “all similar batches”, “same merchant group”, or “until resolved” unless backed by machine-verifiable definitions.
 
-Nếu cần scope rộng, nó phải được đề nghị và chấp thuận rõ với hạn mức tương ứng. Không tự chuyển một field thiếu thành wildcard. `merchantId=null` không được hiểu là mọi merchant chỉ vì code tiện xử lý như vậy.
+If broad scope is needed, it must be explicitly proposed and approved with matching limits. Never let missing fields turn into wildcards. `merchantId=null` must never mean all merchants merely because code conveniently treats it that way.
 
-## 6. State machine phê duyệt và hiệu lực sử dụng
+## 6. Approval state machine and usage validity
 
-### 6.1. Trạng thái quyết định
+### 6.1. Decision states
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> SUBMITTED: Chốt revision
-    SUBMITTED --> IN_REVIEW: Bắt đầu thẩm định
-    IN_REVIEW --> APPROVED: Đủ quorum và điều kiện
-    IN_REVIEW --> REJECTED: Quyết định từ chối
-    SUBMITTED --> WITHDRAWN: Người có quyền rút đề nghị
-    IN_REVIEW --> WITHDRAWN: Người có quyền rút đề nghị
-    APPROVED --> REVOKED: Thu hồi hợp lệ
-    APPROVED --> EXPIRED: Qua thời hạn
-    APPROVED --> CLOSED: Kết thúc và đối soát usage
+    DRAFT --> SUBMITTED: Lock revision
+    SUBMITTED --> IN_REVIEW: Begin review
+    IN_REVIEW --> APPROVED: Quorum and preconditions met
+    IN_REVIEW --> REJECTED: Rejection decision
+    SUBMITTED --> WITHDRAWN: Authorized withdrawal
+    IN_REVIEW --> WITHDRAWN: Authorized withdrawal
+    APPROVED --> REVOKED: Valid revocation
+    APPROVED --> EXPIRED: Past expiration
+    APPROVED --> CLOSED: Completed and usage reconciled
 ```
 
-Mỗi transition cần kiểm tra state, version, actor và điều kiện hiện tại. Không cho client PATCH trực tiếp `state=APPROVED`.
+Every transition must check state, version, actor, and current preconditions. Never let clients `PATCH` `state=APPROVED` directly.
 
-APPROVED cho biết hồ sơ đã có quyết định phê duyệt. Nó chưa đủ chứng minh một lần sử dụng cụ thể hợp lệ. Ngoại lệ có thể chưa tới `notBefore`, đã hết hạn thực tế, bị thu hồi, hết quota hoặc thiếu bằng chứng bù trừ cho batch đang xử lý.
+`APPROVED` indicates the record received an approval decision. It does not by itself prove a specific usage is valid. The exception might not have reached `notBefore`, may already be expired, revoked, out of quota, or missing compensating evidence for the batch being processed.
 
-### 6.2. Hiệu lực không được phụ thuộc một job đổi nhãn
+### 6.2. Validity must not depend on a relabeling job
 
-Có thể đánh giá khả năng sử dụng theo các điều kiện:
+Usage eligibility can be evaluated via conditions:
 
 ```text
 decisionState == APPROVED
 AND notBefore <= decisionTime < expiresAt
-AND revision và policy còn được chấp nhận
-AND scope khớp hành động hiện tại
-AND điều kiện bù trừ đạt
-AND quota được cấp nguyên tử
-AND các quyền/kiểm soát còn lại đạt
+AND revision and policy remain accepted
+AND scope matches current action
+AND compensating conditions satisfied
+AND quota allocated atomically
+AND remaining permissions/controls satisfied
 ```
 
-Scheduler có thể đổi trạng thái sang EXPIRED để báo cáo, nhưng worker phải tự kiểm tra thời hạn ở ranh giới quyết định. Scheduler chạy chậm không được làm ngoại lệ sống thêm.
+A scheduler may transition states to `EXPIRED` for reporting, but workers must check expiration themselves at the decision boundary. A lagging scheduler must never keep an exception alive longer.
 
-Dùng thời gian từ nguồn server được quy định; không tin timestamp do client gửi. Cần định nghĩa mốc kiểm tra là lúc cấp quyền local hoặc dispatch, thay vì ngầm lấy thời điểm request tới gateway.
+Use server time from a designated source; never trust client-supplied timestamps. Define whether the check milestone is local permission grant or dispatch rather than implicitly using API gateway arrival time.
 
-### 6.3. Phê duyệt hoặc rút hồ sơ đồng thời
+### 6.3. Concurrent approvals or withdrawals
 
-Approval phải ghi nhận đúng revision và được xử lý cùng state/version. Nếu một người rút hồ sơ trong khi reviewer duyệt, chỉ một chuyển trạng thái hợp lệ được commit theo cơ chế điều phối.
+Approvals must record the exact revision and execute against state/version. If someone withdraws a proposal while a reviewer approves, only one valid transition commits under concurrency control.
 
-Quorum không chỉ là đếm hai row approval. Phải đủ loại thẩm quyền, đủ người độc lập, cùng revision và không có quyết định bị vô hiệu theo policy.
+Quorum is not just counting two approval rows. Required authority roles, distinct humans, matching revision, and absence of policy-invalidated decisions are all required.
 
-Nếu hồ sơ đã REJECTED hoặc WITHDRAWN, retry một request approve cũ không được mở lại hồ sơ. Việc đề nghị lại cần vòng đời và bằng chứng phù hợp.
+If a record is `REJECTED` or `WITHDRAWN`, retrying a stale approve request must not reopen it. Re-proposing requires an appropriate new lifecycle and evidence.
 
-## 7. Đánh giá rủi ro và kiểm soát bù trừ
+## 7. Risk assessment and compensating controls
 
-### 7.1. Phê duyệt phải trả lời được điều gì thay đổi
+### 7.1. Approvals must answer what changes
 
-Một bản thẩm định nên nêu:
+An assessment should state:
 
-- Kiểm soát gốc bảo vệ bất biến hoặc mục tiêu nào.
-- Khi thay kiểm soát, hành vi lạm dụng nào có thể trở nên dễ hơn.
-- Biện pháp bù trừ được thực hiện bởi ai, khi nào và trên đối tượng nào.
-- Bằng chứng nào chứng minh biện pháp đó thực sự đã có hiệu lực.
-- Rủi ro còn lại, giới hạn thiệt hại và điều kiện dừng.
-- Công việc đưa hệ thống trở lại vận hành thông thường.
+- Which invariant or objective the original control protects.
+- Which abuse vectors become easier when substituting the control.
+- Who performs the compensating measure, when, and on which targets.
+- What evidence proves that measure actually took effect.
+- Residual risk, blast-radius limits, and stop conditions.
+- Work required to return the system to normal operation.
 
-Ví dụ, “sẽ theo dõi sát” không thay cho đối soát có kết quả cụ thể. Với batch B1/BR7, cần báo cáo tham chiếu chính xác nội dung batch, người xác nhận độc lập, kết quả chênh lệch và thời điểm xác nhận theo policy.
+For example, “will monitor closely” does not replace concrete reconciliation results. For batch B1/BR7, you need a report referencing the exact batch contents, independent verifier, discrepancy results, and verification timestamp per policy.
 
-### 7.2. Không chỉ ghi tên biện pháp trong một ô text
+### 7.2. Do not merely name the measure in a text field
 
-Nếu điều kiện là “báo cáo thủ công đã được xác nhận trước thực thi”, service phải đối chiếu được evidence với batch revision. Một file đã upload nhưng chưa xác minh không đáp ứng điều kiện.
+If the condition is “manual report verified prior to execution”, the service must reconcile evidence against the batch revision. An uploaded but unverified file does not meet the condition.
 
-Nếu báo cáo chỉ bao phủ 18 trong 20 refund, không được gán cả batch là đã đối soát. Nếu batch thay nội dung sau khi xác nhận, bằng chứng cũ phải được xử lý theo quy tắc revision.
+If the report covers only 18 of 20 refunds, do not mark the whole batch reconciled. If batch contents change after verification, stale evidence must be handled per revision rules.
 
-Kiểm soát bù trừ có thể mất hiệu lực khi một điều kiện thay đổi. Ví dụ, người xác nhận bị thu hồi quyền hoặc phát hiện báo cáo sai. Policy cần chỉ ra việc giữ lại, thu hồi hoặc thẩm định lại, thay vì tiếp tục cho qua vì approval ban đầu vẫn tồn tại.
+Compensating controls can lose validity when a condition changes—for example, if the verifier loses permissions or a report turns out flawed. Policy must dictate holding, revoking, or re-reviewing rather than continuing to wave requests through simply because the initial approval exists.
 
-### 7.3. Hạn mức ngoại lệ không thay thế hạn mức nghiệp vụ
+### 7.3. Exception limits do not replace business limits
 
-Một ngoại lệ cho tổng 2.000.000 không tạo ra 2.000.000 tiền được phép hoàn. Mỗi payment vẫn phải có số tiền đủ điều kiện, reservation và trạng thái phù hợp.
+An exception permitting 2,000,000 total does not manufacture 2,000,000 of refundable funds. Every payment must still have eligible balance, reservations, and valid state.
 
-Ngược lại, có đủ số dư để hoàn không cho phép vượt tổng giá trị được ngoại lệ chấp thuận. Hai ngân sách bảo vệ hai mục đích khác nhau và phải cùng đạt.
+Conversely, having sufficient refundable balance does not permit exceeding the total value approved under the exception. Both budgets protect different objectives and both must pass.
 
-## 8. Cưỡng chế khi sử dụng ngoại lệ
+## 8. Enforcement when using exceptions
 
-### 8.1. Chỉ thay đúng kết quả kiểm soát được chỉ định
+### 8.1. Replace only the designated control outcome
 
-Cách kết hợp đúng trong mô hình:
+Proper combination in the model:
 
 ```text
-đạt kiểm soát đối soát =
-    đối soát tự động hợp lệ
-    OR (ngoại lệ phù hợp AND bằng chứng thủ công hợp lệ)
+reconciliation control satisfied =
+    valid automated reconciliation
+    OR (valid exception AND valid manual evidence)
 
-được thực thi =
-    quyền trên đối tượng hợp lệ
-    AND trạng thái/phê duyệt nghiệp vụ hợp lệ
-    AND dữ liệu và ngân sách hợp lệ
-    AND các kiểm soát còn lại hợp lệ
-    AND đạt kiểm soát đối soát
-    AND cấp quota ngoại lệ thành công nếu dùng ngoại lệ
+executable =
+    valid object-level authorization
+    AND valid business state/approval
+    AND valid payload and budget
+    AND remaining controls satisfied
+    AND reconciliation control satisfied
+    AND exception quota allocated if using exception
 ```
 
-Cách kết hợp nguy hiểm là `allChecksPassed || hasApprovedException`. Nó biến một quyết định hẹp thành quyền vượt toàn bộ policy.
+The dangerous combination is `allChecksPassed || hasApprovedException`. It turns a narrow decision into a pass across the entire policy.
 
-OWASP khuyến nghị từ chối theo mặc định và xác minh quyền trên mỗi request. Điều này đặc biệt cần khi request có thêm exception ID; việc biết ID không tự chứng minh quyền sử dụng. [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP recommends denying by default and verifying authorization on every request. This is especially critical when requests carry an exception ID; knowing an ID does not prove permission to use it. [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-### 8.2. Luồng xử lý minh họa
+### 8.2. Illustrative processing flow
 
-1. Xác thực actor, suy ra tenant và tải đối tượng từ nguồn server.
-2. Kiểm tra các quyền và bất biến không được miễn bởi loại ngoại lệ này.
-3. Thử đường kiểm soát thông thường; chỉ dùng ngoại lệ nếu cần và được phép.
-4. Tải đúng grant/revision, kiểm tra scope, state, thời hạn và policy.
-5. Xác minh bằng chứng bù trừ cho đúng batch revision.
-6. Xử lý idempotency và cấp quota cùng transaction với bản ghi sử dụng.
-7. Ghi ý định thực thi hoặc kết quả local theo thiết kế.
-8. Khi tiếp tục sau trì hoãn, kiểm tra lại các điều kiện cần còn hiệu lực.
+1. Authenticate actor, derive tenant, and load objects from server sources.
+2. Check permissions and invariants not waived by this exception type.
+3. Try the normal control path; use an exception only if needed and permitted.
+4. Load the exact grant/revision; verify scope, state, window, and policy.
+5. Verify compensating evidence for the exact batch revision.
+6. Handle idempotency and allocate quota in the same transaction as the usage record.
+7. Persist execution intent or local result per design.
+8. When resuming after delays, re-verify that preconditions remain valid.
 
-Actor không được tự gửi `controlPassed=true`, quota còn lại hoặc kết quả thẩm định. Exception ID trong request chỉ là tham chiếu để server kiểm tra.
+Actors must never supply `controlPassed=true`, remaining quota, or review outcomes. Exception IDs in requests are solely lookup references for server validation.
 
-### 8.3. Các đường xử lý khác phải có cùng hàng rào
+### 8.3. Alternate processing paths must share the same guardrails
 
-Endpoint batch, consumer, replay và nút “force process” trong công cụ vận hành đều có thể tạo cùng tác dụng. Cần lập bản đồ các đường này và đặt enforcement ở nơi bảo vệ tài nguyên.
+Batch endpoints, consumers, replays, and “force process” buttons in ops tools can produce the same effect. Map these paths and place enforcement where resources are protected.
 
-Không coi một header `X-Internal` hoặc nhãn “admin override” là quyền miễn điều kiện. Ngoại lệ khẩn cấp, nếu có, phải là một loại policy riêng với thẩm quyền, giới hạn và audit của nó.
+Never treat an `X-Internal` header or “admin override” label as a blanket exemption. Emergency exceptions, if they exist, must be their own policy type with their own authority, limits, and auditing.
 
-Nếu có nhiều grant chồng lấp, không ghép scope của grant A với quota của grant B để tạo quyền chưa từng được duyệt. Một hành động phải có căn cứ sử dụng hoàn chỉnh; các hạn mức tổng của policy vẫn cần kiểm tra độc lập.
+If overlapping grants exist, never combine scope from grant A with quota from grant B to invent an unapproved entitlement. A single action must have a complete usage basis; aggregate policy caps must still be checked independently.
 
-## 9. Transaction, quota và idempotency
+## 9. Transactions, quotas, and idempotency
 
-### 9.1. Định nghĩa rõ “đã dùng hạn mức”
+### 9.1. Define “quota used” explicitly
 
-Trong mẫu, quota tính theo **số lệnh và tổng giá trị đã được cấp cho các nghĩa vụ dưới ngoại lệ**. Bộ đếm tăng lúc allocation được commit, không đợi callback thành công.
+In this model, quota counts **commands and total value allocated to obligations under the exception**. Counters increment when allocation commits, without waiting for successful provider callbacks.
 
-Bộ đếm này tăng đơn điệu trong vòng đời grant. Lệnh lỗi, bị hủy hoặc UNKNOWN không tự hoàn lại quota. Nếu sản phẩm cho phép hoàn quota, đó phải là một hành động có điều kiện và audit riêng để tránh vòng lặp cấp-hủy-cấp.
+This counter increases monotonically over the grant's lifecycle. Failed, canceled, or `UNKNOWN` commands do not automatically refund quota. If a product allows quota refunds, that must be a separate conditional, audited action to avoid allocate-cancel-allocate loops.
 
-Lựa chọn này thận trọng và dễ đối soát, nhưng có thể giữ quota cho lệnh chưa thực thi. Cần công bố rõ cho vận hành, không ngầm gọi nó là “số giao dịch thành công”.
+This choice is conservative and easy to reconcile, though it may hold quota for unexecuted commands. Disclose it clearly to operations instead of calling it “succeeded transaction count”.
 
-### 9.2. Chống race khi hai worker cùng sử dụng
+### 9.2. Preventing races when two workers consume simultaneously
 
-Giả sử grant còn 300.000 hạn mức, hai worker cùng muốn cấp 200.000. Nếu mỗi worker đọc phần còn lại rồi ghi riêng, cả hai có thể cùng đi qua.
+Suppose a grant has 300,000 remaining and two workers each want to allocate 200,000. If each reads remaining quota and writes separately, both could slip through.
 
-Một khung PostgreSQL minh họa sau bước lấy khóa trên đúng grant row và kiểm tra các điều kiện liên quan:
+An illustrative PostgreSQL statement after locking the exact grant row and verifying preconditions:
 
 ```sql
 UPDATE compliance_exception_grant
@@ -312,36 +312,36 @@ WHERE tenant_id = :resolved_tenant_id
 RETURNING version;
 ```
 
-Yêu cầu đúng một row được cập nhật. SQL là khung minh họa, chưa phải schema/script hoàn chỉnh. Các cột phải có NOT NULL, miền giá trị và ràng buộc giữ bộ đếm không âm, không vượt max; số tiền phải đúng currency và lấy từ nội dung server đã kiểm tra.
+Exactly one row must be updated. This SQL is an illustrative skeleton, not a complete schema/script. Columns need `NOT NULL`, value-domain checks, and constraints keeping counters non-negative and within max; amounts must match currency and come from server-verified content.
 
-`:decision_at` do server lấy theo nguồn thời gian đã định sau khi có quyền xử lý row, không lấy từ client hoặc thời điểm cũ trước một lần chờ khóa dài. Hợp đồng này kiểm tra hiệu lực tại quyết định cấp quyền; nó không tự chứng minh mọi tác dụng bên ngoài sẽ hoàn tất trước expiresAt.
+`:decision_at` is taken by the server from the designated clock after acquiring row access, never from clients or captured before a long lock wait. This contract checks validity at allocation grant time; it does not guarantee all external effects finish before `expiresAt`.
 
-### 9.3. Allocation và kết quả lệnh phải cùng nhất quán
+### 9.3. Allocation and command outcome must be mutually consistent
 
-Trong cùng transaction local, cần phối hợp:
+Inside the same local transaction, coordinate:
 
-- Khóa/kiểm tra grant và revision.
-- Kiểm tra idempotency cùng nội dung lệnh.
-- Cấp quota.
-- Ghi allocation duy nhất cho nghĩa vụ được phép.
-- Ghi trạng thái nghiệp vụ cần thiết và ý định dispatch.
-- Ghi kết quả/bằng chứng bắt buộc.
+- Lock/verify grant and revision.
+- Check idempotency alongside command content.
+- Allocate quota.
+- Insert unique allocation for the authorized obligation.
+- Persist required business state and dispatch intent.
+- Persist required outcomes/evidence.
 
-Nếu một bước bắt buộc lỗi, rollback toàn bộ phần local. Không tăng quota rồi nuốt lỗi insert allocation. Chọn thứ tự khóa thống nhất với ngân sách payment và các tài nguyên khác để tránh deadlock không kiểm soát.
+If any mandatory step fails, roll back all local state. Never increment quota and swallow an allocation-insert error. Choose a consistent lock order alongside payment budgets and other resources to avoid uncontrolled deadlocks.
 
-Idempotency key có phạm vi tenant/hành động phù hợp. Cùng key nhưng khác refund, số tiền hoặc grant phải được xử lý như xung đột theo hợp đồng. Cùng nghĩa vụ với key mới cũng không được tạo allocation hoặc execution trùng chỉ vì client đổi key.
+Idempotency keys carry appropriate tenant/action scope. Same key with a different refund, amount, or grant must be handled as a conflict per contract. Same obligation with a new key must also not create duplicate allocations or executions merely because the client swapped keys.
 
-### 9.4. Retry không tạo ra một lần sử dụng mới
+### 9.4. Retries do not create a new usage
 
-Nếu allocation đã commit nhưng response mất, retry hợp lệ phải tra cứu/trả kết quả cũ hoặc tiếp tục cùng nghĩa vụ. Không tăng allocatedCount lần nữa.
+If allocation committed but the response was lost, valid retries must look up/return the prior result or resume the same obligation. Never increment `allocatedCount` again.
 
-Quyền xem kết quả cũ vẫn cần được kiểm tra. Nếu grant đã hết hạn sau allocation, response có thể cho biết lệnh cũ đang held hoặc đã có kết quả; điều đó không có nghĩa cấp quyền mới.
+Permission to view prior results must still be checked. If the grant expired after allocation, responses may show the prior command is held or finished; that does not grant new authority.
 
-Gia hạn bằng grant mới không được tự reset hạn mức tổng mà policy áp cho merchant, thời kỳ hoặc một sự cố. Nếu rủi ro được giới hạn trên nhiều grant, cần bộ đếm/chính sách tổng tương ứng, không chỉ quota riêng từng ID.
+Extending via a new grant must not silently reset aggregate limits imposed by policy on a merchant, period, or incident. If risk is capped across multiple grants, maintain aggregate counters/policies rather than per-ID quotas alone.
 
-## 10. Ví dụ Java kiểm tra phạm vi và thời hạn
+## 10. Java example checking scope and expiration
 
-Đoạn Java 17+ sau minh họa một phần quyết định sử dụng. Các field được giả định đã xác thực không null; `currentControlVersion` và `compensatingEvidenceValid` là dữ liệu do server xác minh.
+The Java 17+ snippet below illustrates part of the usage decision. Fields are assumed validated non-null; `currentControlVersion` and `compensatingEvidenceValid` are server-verified inputs.
 
 ```java
 import java.time.Instant;
@@ -418,83 +418,83 @@ public final class ExceptionUsePolicy {
 }
 ```
 
-ELIGIBLE chỉ có nghĩa các điều kiện trong hàm đạt. Nó chưa cấp quota, chưa kiểm tra quyền actor, chưa chứng minh hồ sơ có quorum hợp lệ và chưa thực thi giao dịch.
+`ELIGIBLE` means only that the checks inside this function passed. It has not allocated quota, checked actor authorization, proved valid quorum on the record, or executed the transaction.
 
-Mẫu giả định một loại kiểm soát cố định; hệ thống có nhiều loại cần đối chiếu cả control ID, không chỉ version. Batch revision ID phải được ràng buộc đúng batch trong dữ liệu có thẩm quyền.
+The sample assumes a single fixed control type; systems with multiple types must match control ID too, not version alone. `batchRevisionId` must bind to the exact batch in authoritative data.
 
-Hàm thuần này không bảo vệ race giữa kiểm tra và commit. Service phải sử dụng snapshot và cơ chế transaction/điều phối phù hợp với cam kết, không gọi hàm trên dữ liệu cache cũ rồi tin kết quả vô thời hạn.
+This pure function does not protect against races between check and commit. Services must use snapshots and transaction/coordination mechanisms matching commitments rather than calling the function on stale cache data and trusting the output indefinitely.
 
-## 11. Hết hạn, thu hồi, gia hạn và giao dịch đang bay
+## 11. Expiration, revocation, renewal, and in-flight transactions
 
-### 11.1. Hiệu lực thu hồi cần có ranh giới xác định
+### 11.1. Revocation effectiveness requires a deterministic boundary
 
-Lệnh revoke và lệnh cấp allocation cần điều phối trên cùng nguồn quyết định có thẩm quyền. Với mô hình cùng database và cùng grant lock:
+Revoke commands and allocation-grant commands must coordinate on the same authoritative decision source. In a shared-database, shared-grant-lock model:
 
-- Allocation lấy khóa và commit trước: allocation tồn tại trước ranh giới revoke, cần xử lý tiếp theo chính sách.
-- Revoke commit trước: lần cấp mới đọc trạng thái đã thu hồi và bị chặn.
-- Revoke chưa commit hoặc rollback: không được báo đã chặn thành công mọi lần cấp mới.
+- Allocation locks and commits first: allocation existed prior to the revoke boundary and proceeds per policy.
+- Revoke commits first: new allocations read the revoked state and are blocked.
+- Revoke uncommitted or rolled back: never report that all new allocations were successfully blocked.
 
-Quy tắc này không tự thu hồi tác dụng đã gửi ra provider. Phải công bố phần bảo đảm local và phần còn cần đối soát.
+This rule does not automatically recall effects already sent to the provider. Explicitly disclose local guarantees versus what still requires reconciliation.
 
-### 11.2. Kiểm tra lại tại dispatch
+### 11.2. Re-check at dispatch
 
-Ví dụ bài học chọn chính sách: allocation còn chờ chưa đủ để tiếp tục dispatch sau khi ngoại lệ hết hạn hoặc bị thu hồi. Dispatcher phải giữ lại lệnh nếu không còn căn cứ sử dụng; allocation đã tiêu thụ vẫn được lưu theo mục 9.
+This lesson's example selects the policy: a pending allocation is insufficient to proceed with dispatch once the exception expires or is revoked. Dispatchers must hold the command if usage grounds are gone; consumed allocation stays recorded per section 9.
 
-Nếu việc kiểm tra và gọi provider nằm ở hai hệ thống, vẫn có khoảng hở giữa kiểm tra và tạo tác dụng. Cần thiết kế điều phối/permit phù hợp và không hứa rằng một epoch hoặc exception ID tự được provider hiểu.
+If checks and provider calls live in separate systems, a gap still exists between check and effect. Design appropriate coordination/permits and never promise that an internal epoch or exception ID is understood by the provider.
 
-Một attempt đã gửi và UNKNOWN cần tiếp tục tra cứu, nhận callback hợp lệ và đối soát. Không đổi nó thành FAILED để giải phóng mọi giới hạn rồi gửi một lệnh khác.
+An already-sent `UNKNOWN` attempt must continue polling, receiving valid callbacks, and reconciling. Never flip it to `FAILED` to free up limits and dispatch another command.
 
-### 11.3. Gia hạn phải là quyết định mới có bằng chứng
+### 11.3. Renewals must be new decisions with evidence
 
-Không sửa trực tiếp expiresAt trên grant đã duyệt để “tranh thủ chạy nốt”. Gia hạn cần đề nghị/revision mới hoặc transition được policy cho phép rõ, đánh giá lại rủi ro, kiểm soát bù trừ và thẩm quyền.
+Never directly edit `expiresAt` on an approved grant to “squeeze in the rest of the run”. Renewals require a new proposal/revision or policy-permitted transition, re-evaluating risk, compensating controls, and authority.
 
-Cần xem lại tổng số lần gia hạn và exposure cộng dồn. Các ngoại lệ hai giờ nối tiếp nhiều ngày có thể đã trở thành một cách vận hành thường xuyên cần sửa chính sách hoặc hệ thống.
+Review total renewal count and cumulative exposure. Two-hour exceptions chained for days may indicate a routine operational mode requiring policy or system fixes.
 
-Quyền reviewer bị thu hồi sau khi duyệt cũng cần một chính sách rõ. Trong mẫu, việc đó kích hoạt đánh giá lại theo quy trình; không tự suy rằng mọi quyết định quá khứ đều vô hiệu hoặc luôn có hiệu lực vĩnh viễn.
+Reviewer permissions revoked after approval also need an explicit policy. In this model, that triggers re-review per procedure; never assume past decisions either automatically void or stay valid forever.
 
-## 12. Audit, bằng chứng và đóng ngoại lệ
+## 12. Auditing, evidence, and closing exceptions
 
-### 12.1. Chuỗi bằng chứng từ đề nghị tới sử dụng
+### 12.1. Evidence chain from proposal to usage
 
-Một lần sử dụng nên có liên kết:
+Each usage should link:
 
 ```text
 requirement/control
 -> exception revision
--> căn cứ và quyết định thẩm định
--> approvals đúng người/quyền/revision
--> grant và thời hạn
--> compensating evidence cho batch revision
--> allocation và business command
+-> review grounds and decision
+-> approvals by exact people/permissions/revision
+-> grant and validity window
+-> compensating evidence for batch revision
+-> allocation and business command
 -> execution/dispatch/provider operation
--> kết quả, đối soát và quyết định đóng
+-> outcome, reconciliation, and closure decision
 ```
 
-Audit cần ghi actor, action, before/after state, revision, reason, decision code, thời gian và correlation ID phù hợp. Nó phải đủ để phân biệt chưa sử dụng, đã cấp quota, đã gửi, thành công, thất bại chắc chắn và UNKNOWN.
+Audits must record actor, action, before/after state, revision, reason, decision code, timestamp, and appropriate correlation IDs. They must distinguish unused, quota allocated, sent, succeeded, confirmed failed, and `UNKNOWN`.
 
-Không báo “20 giao dịch thành công” chỉ từ allocatedCount=20. Cũng không kết luận không có usage chỉ vì queue đã rỗng.
+Never report “20 succeeded transactions” solely from `allocatedCount=20`. Nor conclude zero usage merely because the queue is empty.
 
-### 12.2. Bảo vệ bằng chứng và dữ liệu nhạy cảm
+### 12.2. Protecting evidence and sensitive data
 
-Áp dụng quyền đọc/ghi phù hợp, kiểm soát thay đổi, phát hiện sửa/xóa và lưu giữ theo yêu cầu đã xác định. Người vận hành một giao dịch không nên có khả năng âm thầm thay bằng chứng xác nhận cho chính nó.
+Enforce appropriate read/write permissions, change control, tamper/deletion detection, and retention per identified requirements. Someone operating a transaction must not be able to silently alter confirming evidence for that same transaction.
 
-Một hash nằm cùng row mà admin có thể sửa không tự tạo audit chống sửa. Nếu cần mức bảo đảm cao hơn, thiết kế nguồn bằng chứng, bảo vệ khóa, lưu trữ và đối chiếu độc lập theo threat model.
+A hash stored in the same row an admin can edit does not by itself create tamper-evident auditing. If higher assurance is required, design evidence sources, key protection, storage, and independent cross-checks per threat model.
 
-Tránh ghi credential, OTP, dữ liệu tài khoản đầy đủ hoặc nội dung nhạy cảm không cần thiết vào log. Bằng chứng có thể dùng tham chiếu tới kho có kiểm soát truy cập. Thời gian lưu giữ phải được xác định từ nghĩa vụ và mục đích áp dụng, không chọn tùy tiện trong code.
+Avoid logging credentials, OTPs, full account details, or unnecessary sensitive content. Evidence may use references to access-controlled stores. Retention periods must derive from applicable obligations and purposes rather than arbitrary constants in code.
 
-### 12.3. Đóng ngoại lệ không chỉ đổi trạng thái
+### 12.3. Closing exceptions is more than changing status
 
-Trước khi CLOSED, cần đối soát usage và khoản còn đang xử lý, xác nhận kiểm soát thông thường đã hoạt động trở lại hoặc có quyết định chuyển tiếp, ghi công việc khắc phục và phần exposure chưa giải quyết.
+Before `CLOSED`, reconcile usage and in-flight items, confirm normal controls have resumed or transition decisions exist, document remediation tasks, and record unresolved exposure.
 
-Hết expiresAt có thể chặn quyền mới trong khi vẫn còn UNKNOWN. Giữ trạng thái và trách nhiệm theo dõi phần đó; không xóa grant hoặc usage khi thời hạn kết thúc.
+Reaching `expiresAt` may block new grants while `UNKNOWN` items remain. Retain status and tracking ownership for those items; never delete grants or usage records when the window expires.
 
-Những chỉ số hữu ích gồm số ngoại lệ đang hiệu lực, gần hết hạn, số lần gia hạn, quota đã cấp, usage bị từ chối, control evidence mismatch và nghĩa vụ còn UNKNOWN.
+Useful metrics include active exceptions, soon-to-expire exceptions, renewal counts, allocated quota, denied usages, control-evidence mismatches, and obligations remaining `UNKNOWN`.
 
-## 13. Kiểm thử tình huống lạm dụng và lỗi
+## 13. Testing abuse and failure scenarios
 
-### 13.1. Kiểm chứng approval đúng revision
+### 13.1. Verifying approval binds to exact revision
 
-Các test dưới đây là minh họa integration harness, cần service/database thực của ứng dụng. Fixture và thay đổi đã được commit; không có worker nền cạnh tranh ngoài kiểm soát.
+The tests below illustrate an integration harness requiring the application's real services/database. Fixtures and updates are committed; no uncontrolled background workers compete.
 
 ```java
 @Test
@@ -526,61 +526,61 @@ void anApprovalCannotAuthorizeAChangedExceptionRevision() {
 }
 ```
 
-Harness giả định revision thay thế không kế thừa approval cũ và policy cần cả hai vai trò cho cùng revision. Kiểm tra thêm approval cũ vẫn tồn tại trong lịch sử đúng revision, không bị gán lại sang nội dung mới.
+The harness assumes replacement revisions do not inherit prior approvals and policy requires both roles on the same revision. Also verify the old approval remains in history under its exact revision rather than being reassigned to the new content.
 
-### 13.2. Kiểm thử thời gian và quota có điều khiển
+### 13.2. Controllable time and quota testing
 
-Dùng clock điều khiển được để kiểm tra trước notBefore, đúng notBefore, ngay trước expiresAt và đúng expiresAt. Trong mẫu, khoảng hiệu lực là `[notBefore, expiresAt)`; đúng expiresAt phải bị chặn dù scheduler chưa chạy.
+Use a controllable clock to test before `notBefore`, exactly at `notBefore`, just before `expiresAt`, and exactly at `expiresAt`. In the model, validity is `[notBefore, expiresAt)`; exact `expiresAt` must be blocked even if the scheduler has not run.
 
-Với quota còn 300.000, tạo hai lệnh độc lập mỗi lệnh 200.000 chạy trên hai transaction thật. Điều khiển cạnh tranh tại điểm cấp quota và kỳ vọng:
+With 300,000 quota left, create two independent 200,000 commands running in two real transactions. Control concurrency at quota allocation and expect:
 
-- Chỉ một allocation 200.000 được commit.
-- Bộ đếm chỉ tăng một lần; không có tác dụng của lệnh không được cấp quota.
-- Retry lệnh đã cấp thành công không tiêu thụ quota lần hai.
-- Lỗi sau cập nhật counter nhưng trước insert allocation làm rollback toàn bộ phần local.
-- Lệnh thuộc cùng nghĩa vụ với key mới không tạo allocation trùng.
+- Only one 200,000 allocation commits.
+- Counter increments once; the unallocated command produces no side effects.
+- Retrying the allocated command does not consume quota a second time.
+- Failure after counter update but before allocation insert rolls back all local state.
+- A command for the same obligation with a new key does not create a duplicate allocation.
 
-Thêm test revoke chạy đồng thời với allocation theo cả hai thứ tự khóa. Không chỉ assert response; đọc state, counter, allocation, outbox và dữ liệu nghiệp vụ đã commit trong ngữ cảnh mới.
+Add tests running `revoke` concurrently with `allocation` under both lock orderings. Do not assert only responses; read back state, counters, allocations, outbox, and committed business data in a fresh context.
 
-### 13.3. Ma trận kiểm thử bảo mật
+### 13.3. Security test matrix
 
-| Ca | Bằng chứng cần có |
+| Case | Required evidence |
 | --- | --- |
-| Requester tự approve | Bị từ chối, không tăng quorum |
-| Một người dùng hai account cho hai vai trò | Không đáp ứng tính độc lập nếu policy yêu cầu theo person |
-| Reviewer ngoài tenant/ngoài hạn mức | Không tạo quyết định có hiệu lực |
-| Hồ sơ thiếu căn cứ cho phép ngoại lệ | Không phát hành grant chỉ vì đã đủ click approval |
-| Đổi scope/expiry/quota sau approve | Cần revision/quyết định mới, không dùng approval cũ |
-| Exception của tenant hoặc merchant khác | Không tạo allocation hay tác dụng nghiệp vụ |
-| Batch đổi revision sau đối soát thủ công | Evidence cũ không cấp quyền cho nội dung mới |
-| Grant chưa tới hạn/hết hạn/đã revoke | Không cấp quyền mới |
-| Policy store hoặc evidence store lỗi | Không mặc định điều kiện được miễn đã đạt |
-| Replay qua worker hoặc công cụ nội bộ | Vẫn kiểm tra scope, quota, quyền và state |
-| Cùng key nhưng khác nội dung | Xung đột, không tăng counter hoặc tạo tác dụng |
-| Hai grant chồng lấp | Không ghép quyền hoặc vượt giới hạn tổng của policy |
-| Provider nhận rồi mất response | Giữ UNKNOWN và nhận diện cũ để đối soát |
-| Callback hợp lệ tới sau expiresAt | Ghi nhận bằng chứng cũ, không tự cấp quyền mới |
-| Audit bắt buộc ghi lỗi | Không trả thành công giả cho quyết định chưa lưu đủ |
-| Gia hạn liên tiếp | Có đánh giá và giới hạn cộng dồn theo policy |
-| Luồng bình thường không cần ngoại lệ | Vẫn hoạt động, không tiêu thụ quota ngoại lệ |
+| Requester self-approves | Rejected, does not advance quorum |
+| One person uses two accounts for two roles | Fails independence if policy requires per-person separation |
+| Reviewer outside tenant / over limit | Produces no effective decision |
+| Record lacks exception-permitting basis | Does not issue grant merely because enough approval clicks occurred |
+| Scope/expiry/quota edited after approval | Requires new revision/decision; old approval unusable |
+| Another tenant's or merchant's exception | Creates no allocation or business effect |
+| Batch changes revision after manual reconciliation | Old evidence grants no authority for new content |
+| Grant not yet active / expired / revoked | Grants no new authority |
+| Policy store or evidence store fails | Does not assume waived conditions passed |
+| Replay via worker or internal tool | Scope, quota, authorization, and state remain enforced |
+| Same key with different content | Conflict, no counter increment or side effects |
+| Two overlapping grants | Neither combines permissions nor exceeds policy aggregate caps |
+| Provider accepts then drops response | Keeps `UNKNOWN` and original identifiers for reconciliation |
+| Valid callback arrives after `expiresAt` | Records historical outcome; grants no new authority |
+| Mandatory audit write fails | Returns no false success for insufficiently persisted decisions |
+| Consecutive renewals | Assessed and capped cumulatively per policy |
+| Normal flow not needing exception | Continues working without consuming exception quota |
 
-Fake provider cần giữ bằng chứng đã nhận qua restart worker. Mock verifier luôn trả true không chứng minh evidence hoặc callback được xác thực đúng. Nếu có chữ ký, dùng thành phần xác minh thật trong kiểm thử adapter phù hợp.
+The fake provider must persist received evidence across worker restarts. A mock verifier always returning true does not prove evidence or callbacks are properly validated. If signatures exist, use real verification components in appropriate adapter tests.
 
-## 14. Bài tập áp dụng
+## 14. Applied exercise
 
-Một merchant đề nghị ngoại lệ cho batch B1 revision BR7 trong hai giờ, tối đa 20 lệnh và tổng 2.000.000 VND. Kiểm soát được thay thế là đối soát tự động; điều kiện bù trừ là báo cáo thủ công độc lập đúng revision.
+A merchant proposes an exception for batch B1 revision BR7 for two hours, max 20 commands and 2,000,000 VND total. The substituted control is automated reconciliation; the compensating condition is an independent manual report for the exact revision.
 
-Sau khi control owner duyệt, requester sửa merchant và tăng tổng hạn mức. Risk owner duyệt nội dung mới. Một worker vẫn giữ grant cũ trong cache. Gần thời điểm hết hạn, hai worker cùng muốn dùng phần quota còn lại 300.000 cho hai lệnh 200.000. Một attempt trước đó đã được provider nhận nhưng ứng dụng chưa biết kết quả.
+After the control owner approves, the requester changes the merchant and raises the total limit. The risk owner approves the new content. A worker still holds the old grant in cache. Near expiration, two workers both attempt to use the remaining 300,000 quota for two 200,000 commands. One prior attempt was accepted by the provider, though the application does not yet know the outcome.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Xác định revision nào có đủ quorum, approval nào còn áp dụng và vì sao không được cộng approval khác revision.
-2. Viết phạm vi có thể cưỡng chế và các kiểm soát không được miễn.
-3. Chỉ ra bằng chứng cần kiểm tra cho BR7 và cách xử lý nếu batch đã đổi nội dung.
-4. Thiết kế allocation, counter và idempotency để hai worker không vượt quota.
-5. Xác định mốc hết hạn, hành vi worker dùng cache cũ và chính sách dispatch sau thời hạn.
-6. Mô tả revoke đồng thời với allocation cùng giới hạn bảo đảm đối với provider.
-7. Giữ và đối soát attempt UNKNOWN mà không tạo key mới tùy tiện.
-8. Lập chuỗi audit, điều kiện đóng ngoại lệ và kiểm thử cho các hành vi lạm dụng.
+1. Determine which revision has sufficient quorum, which approvals remain valid, and why approvals across revisions cannot be summed.
+2. Write the enforceable scope and the non-waivable controls.
+3. Identify the evidence to verify for BR7 and how to handle batch content changes.
+4. Design allocation, counters, and idempotency so two workers cannot exceed quota.
+5. Define expiration boundaries, stale-cache worker behavior, and post-expiration dispatch policy.
+6. Describe concurrent revocation with allocation, plus guarantee boundaries toward the provider.
+7. Preserve and reconcile the `UNKNOWN` attempt without arbitrarily generating a new key.
+8. Construct the audit chain, closure conditions, and abuse tests.
 
-Bài làm đạt cần chứng minh ngoại lệ có căn cứ và thẩm quyền, chỉ áp dụng cho đúng nội dung được duyệt, bị giới hạn ở lúc sử dụng và không làm yếu các bất biến nghiệp vụ còn lại. Mỗi lần dùng phải truy vết được từ quyết định tới tác dụng; hết hạn hoặc thu hồi phải chặn quyền mới mà vẫn giữ khả năng đối soát các việc đã xảy ra.
+A passing solution must prove the exception has basis and authority, applies strictly to approved content, is bounded at usage time, and does not weaken remaining business invariants. Every usage must trace from decision to effect; expiration or revocation must block new authority while preserving the ability to reconcile past events.

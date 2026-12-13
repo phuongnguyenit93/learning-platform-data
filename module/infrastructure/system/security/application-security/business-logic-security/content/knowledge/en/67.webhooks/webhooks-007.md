@@ -1,186 +1,186 @@
 # Webhook subscription audit
 
-## 1. Subscription là một quyền nhận dữ liệu có vòng đời
+## 1. A subscription is a data reception privilege with a lifecycle
 
-Một webhook subscription là cấu hình cho phép gửi một nhóm sự kiện đến một nơi nhận, trong một phạm vi dữ liệu nhất định. Đăng ký sự kiện hóa đơn cho một cửa hàng có nghĩa là cấp một luồng truy cập dữ liệu ra ngoài hệ thống. Subscription vì vậy cần được quản lý như một quyền truy cập, không chỉ như một URL.
+A webhook subscription is a configuration authorizing a group of events to be sent to a destination within a defined data scope. Subscribing to invoice events for a store means granting an outbound data access stream outside the system. A subscription must therefore be governed like an access privilege, not merely like a URL.
 
-**Webhook subscription audit** gồm hai công việc:
+**Webhook subscription audit** comprises two tasks:
 
-- Ghi lại ai tạo, sửa, xác minh, phê duyệt, kích hoạt, tạm dừng hoặc thu hồi subscription; thay đổi nào thực sự được commit.
-- Rà soát subscription đang tồn tại để xác định chúng còn đúng chủ thể, phạm vi, nơi nhận và quy trình phê duyệt hay không.
+- Recording who creates, edits, verifies, approves, activates, pauses, or revokes a subscription, and which changes actually committed.
+- Reviewing existing subscriptions to determine whether they still match the right principal, scope, destination, and approval workflow.
 
-Trong bảo mật logic nghiệp vụ, audit giúp bảo vệ các bất biến trước hành vi bỏ qua phê duyệt, sửa sai đối tượng, mở rộng quyền, khai thác cạnh tranh và gửi yêu cầu trùng. Audit không thay thế việc chặn hành động sai ngay tại API.
+In business logic security, auditing helps protect invariants against approval bypasses, cross-object tampering, privilege escalation, race exploitation, and duplicate requests. Auditing does not replace blocking invalid actions directly at the API.
 
-Sau bài học, bạn có thể thiết kế lịch sử thay đổi gắn với transaction, truy ngược một delivery đến cấu hình đã cấp quyền gửi, và xây dựng các ca kiểm thử tấn công logic.
+After this lesson, you can design change histories bound to transactions, trace a delivery back to the configuration that authorized sending, and build logic-attack test cases.
 
-### Tình huống xuyên suốt
+### End-to-end scenario
 
-Nền tảng bán hàng phục vụ nhiều doanh nghiệp; mỗi doanh nghiệp là một tenant. Tenant “t-acme” có hai cửa hàng “shop-01” và “shop-02”. Ứng dụng kế toán “integration-acc” chỉ được nhận sự kiện “invoice.paid” của “shop-01” tại địa chỉ:
+An e-commerce platform serves multiple businesses; each business is a tenant. Tenant "t-acme" has two stores, "shop-01" and "shop-02". The accounting app "integration-acc" is only allowed to receive "invoice.paid" events for "shop-01" at:
 
 ~~~text
 https://receiver.example/hooks/invoices
 ~~~
 
-Nhân viên được tạo đề xuất tích hợp; người có thẩm quyền phải phê duyệt trước khi dữ liệu hóa đơn được gửi. Kẻ lạm dụng có thể đổi URL, thay bộ lọc cửa hàng thành toàn tenant, gọi thẳng API kích hoạt, dùng bằng chứng xác minh cũ hoặc phát lại job sau khi bị thu hồi quyền.
+Staff can draft an integration proposal; an authorized approver must approve before invoice data is sent. An abuser could change the URL, expand the store filter to the entire tenant, call the activation API directly, reuse old verification evidence, or replay jobs after revocation.
 
-**Chữ ký webhook hợp lệ không chứng minh việc gửi dữ liệu là đúng quyền.** Chữ ký giúp xác minh thông điệp được ký bằng khóa tương ứng. Quyết định ai được nhận hóa đơn vẫn thuộc logic nghiệp vụ.
+**A valid webhook signature does not prove sending the data was authorized.** Signatures verify that a message was signed with the corresponding key. Deciding who is permitted to receive invoices remains business logic.
 
-## 2. Ba loại bằng chứng cần phân biệt
+## 2. Three categories of evidence to distinguish
 
-| Loại dữ liệu | Câu hỏi trả lời | Ví dụ |
+| Data type | Question answered | Example |
 | --- | --- | --- |
-| Lịch sử quản lý subscription | Ai thay đổi quyền nhận dữ liệu? Thay đổi có thành công không? | Người đổi phạm vi, revision trước/sau, approval |
-| Lịch sử delivery | Sự kiện nào được thử gửi, bằng cấu hình nào, đến đâu? | Delivery ID, event ID, endpoint revision, kết quả |
-| Kết quả rà soát | Cấu hình đang có còn phù hợp với quyền và policy hiện tại không? | Grant đã thu hồi, approval không còn khớp |
+| Subscription management history | Who changed data reception permissions? Did the change succeed? | Who altered scope, before/after revisions, approval |
+| Delivery history | Which events were attempted, under which configuration, to where? | Delivery ID, event ID, endpoint revision, outcome |
+| Review findings | Does the existing configuration still comply with current permissions and policy? | Revoked grant, mismatched approval |
 
-Access log HTTP thường không đủ để dựng lại phạm vi dữ liệu trước/sau, căn cứ phê duyệt và quyết định quyền. Delivery trả mã 200 không chứng minh bên nhận có quyền nhận dữ liệu.
+HTTP access logs are usually insufficient to reconstruct before/after data scopes, approval basis, and authorization decisions. A delivery returning 200 does not prove the recipient had authority to receive the data.
 
-Ngược lại, audit record có kết quả COMMITTED chứng minh một thay đổi đã được lưu; nó không chứng minh bên nhận xử lý thành công. Timeout cũng không chứng minh dữ liệu chưa đến nơi nhận. Cần liên kết bằng chứng bằng các ID ổn định.
+Conversely, an audit record with outcome COMMITTED proves a change was persisted; it does not prove the recipient processed successfully. A timeout also does not prove data never reached the destination. Link evidence using stable IDs.
 
-Một mô hình subscription phục vụ bài học có các trường sau:
+A subscription model for this lesson has the following fields:
 
-| Trường | Ý nghĩa bảo mật |
+| Field | Security meaning |
 | --- | --- |
-| tenant_id, subscription_id | Ranh giới dữ liệu và đối tượng cần kiểm tra quyền |
-| integration_id, grant_id | Chủ thể tích hợp và quyền duy trì luồng dữ liệu |
-| created_by | Người tạo, không nhất thiết là chủ thể giữ quyền dài hạn |
-| event_types, resource_scope, payload_profile | Loại sự kiện, đối tượng và nhóm trường được xuất |
-| endpoint_id, endpoint_revision | Nơi nhận cụ thể đã được xác minh |
-| state, revision, authorization_epoch | Trạng thái, phiên bản cấu hình và thế hệ quyền |
-| verification_id, approval_id | Bằng chứng xác minh và phê duyệt |
-| signing_key_id | Tham chiếu khóa, không phải giá trị bí mật |
-| created_at, updated_at, revoked_at | Các mốc thời gian do máy chủ ghi nhận |
+| tenant_id, subscription_id | Data boundary and target object for authorization checks |
+| integration_id, grant_id | Integration principal and grant sustaining the data flow |
+| created_by | Creator, not necessarily the long-term privilege holder |
+| event_types, resource_scope, payload_profile | Event types, target objects, and exported field group |
+| endpoint_id, endpoint_revision | Specific verified destination |
+| state, revision, authorization_epoch | State, configuration revision, and authorization generation |
+| verification_id, approval_id | Verification and approval evidence |
+| signing_key_id | Key reference, not the secret value |
+| created_at, updated_at, revoked_at | Server-recorded timestamps |
 
-Đây là mô hình minh họa, không phải schema bắt buộc của một nhà cung cấp webhook. Hệ thống có thể dùng ít trường hơn nhưng phải mô tả rõ khi nào quyền và bằng chứng hết hiệu lực.
+This is an illustrative model, not a mandatory schema for any webhook provider. Systems may use fewer fields, yet must clearly define when permissions and evidence expire.
 
-## 3. Bất biến cần kiểm toán
+## 3. Invariants to audit
 
-### 3.1. Tenant, đối tượng và quyền xuất dữ liệu
+### 3.1. Tenant, objects, and data export rights
 
-Với subscription s và sự kiện e:
+For subscription s and event e:
 
 ~~~text
 s.tenant_id = e.tenant_id
-s.integration_id thuộc s.tenant_id
-grant của integration còn hiệu lực
-s.event_types là tập con của loại sự kiện được grant cho phép
-s.resource_scope là tập con của phạm vi đối tượng được grant cho phép
-payload chỉ chứa các trường được payload_profile cho phép
+s.integration_id belongs to s.tenant_id
+the integration's grant is still valid
+s.event_types is a subset of event types permitted by the grant
+s.resource_scope is a subset of object scopes permitted by the grant
+payload contains only fields permitted by payload_profile
 ~~~
 
-Quyền xem hóa đơn trên màn hình không tự động bao hàm quyền xuất hóa đơn liên tục sang hệ thống khác. Cần kiểm tra riêng quyền quản lý webhook và quyền cấp luồng dữ liệu, trên đúng tenant, integration, cửa hàng và loại sự kiện.
+Permission to view invoices on screen does not automatically imply permission to continuously export invoices to an external system. Separately check permission to manage webhooks and permission to grant data streams, on the exact tenant, integration, store, and event type.
 
-Người thực hiện request phải có quyền làm hành động đó. Quyền duy trì subscription có thể thuộc integration hoặc service account, không nhất thiết phụ thuộc vĩnh viễn vào người đã bấm tạo. Khi người tạo nghỉ việc, subscription cá nhân có thể bị đình chỉ; subscription của doanh nghiệp có thể tiếp tục nếu grant và chủ thể chịu trách nhiệm vẫn hợp lệ. Quy tắc này phải được công bố, không suy từ trường created_by.
+The caller executing the request must be authorized for that action. Authority to sustain a subscription may belong to an integration or service account rather than permanently depending on whoever clicked create. When a creator leaves the company, personal subscriptions may be suspended, while company subscriptions can continue if the grant and accountable principal remain valid. This rule must be explicit, not inferred from `created_by`.
 
-Nguyên tắc kiểm tra quyền trên mọi request và trên đúng đối tượng được trình bày trong [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html). Với webhook, cần áp dụng cho cả cấu hình, xem audit, xem delivery, gửi thử và replay.
+Principles for checking authorization on every request and on the exact object are detailed in [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html). For webhooks, apply this across configuration, viewing audits, viewing deliveries, test sends, and replays.
 
-### 3.2. Trạng thái và bằng chứng phê duyệt
+### 3.2. State and approval evidence
 
 ~~~text
 ACTIVE(s, r)
-  => endpoint revision đã được xác minh
-  AND approval khớp cấu hình bảo mật của revision r
-  AND grant hiện tại còn hợp lệ
-  AND các điều kiện policy còn được đáp ứng
+  => endpoint revision has been verified
+  AND approval matches the security configuration of revision r
+  AND current grant remains valid
+  AND policy conditions remain satisfied
 
-Thay đổi cấu hình bảo mật
-  => không tái sử dụng bằng chứng cũ khi bằng chứng không còn phù hợp
+Security configuration change
+  => do not reuse old evidence when it no longer matches
 
 REVOKED(s)
-  => không cấp phép lần gửi mới sau điểm thu hồi có hiệu lực
+  => do not authorize new deliveries after the effective revocation point
 ~~~
 
-Approval nên ràng buộc với một config_digest: dấu băm của biểu diễn chuẩn hóa các trường ảnh hưởng quyền, chẳng hạn tenant, integration, endpoint, tập sự kiện, phạm vi và payload profile. Tập hợp phải được sắp xếp ổn định trước khi băm. Không đưa secret vào dấu băm dùng trong audit.
+Approvals should bind to a `config_digest`: a hash of a canonical representation of authorization-impacting fields, such as tenant, integration, endpoint, event set, scope, and payload profile. Sets must be deterministically sorted before hashing. Do not include secrets in hashes stored in audit records.
 
-Đổi URL hoặc mở rộng scope làm approval cũ không còn đủ. Đổi tên hiển thị có thể không cần phê duyệt lại. Có thể tách revision toàn bản ghi với digest cấu hình bảo mật để không vô hiệu hóa bằng chứng vì thay đổi không liên quan.
+Changing a URL or expanding scope invalidates the prior approval. Changing a display name may not require re-approval. You can separate the full record revision from the security configuration digest so unrelated edits do not invalidate evidence.
 
-### 3.3. Transaction, cạnh tranh và yêu cầu trùng
+### 3.3. Transactions, concurrency, and duplicate requests
 
-- Mỗi thay đổi thành công có audit record tương ứng được lưu bền vững cùng transaction dữ liệu, hoặc bằng một cơ chế tương đương được mô tả rõ.
-- Request bị từ chối không để lại thay đổi subscription, quota hay job gửi thử dở dang.
-- Cùng một command và idempotency key chỉ tạo một hiệu ứng nghiệp vụ chuẩn.
-- Hai request dựa trên cùng revision cũ không được âm thầm ghi đè nhau.
-- Hai request tạo subscription không được cùng chiếm một suất quota cuối cùng.
+- Every successful change has a corresponding audit record durably persisted in the same data transaction, or via an explicitly documented equivalent mechanism.
+- Rejected requests leave no dangling subscription edits, quota changes, or test-send jobs.
+- The same command and idempotency key produce only one canonical business effect.
+- Two requests based on the same prior revision must not silently overwrite each other.
+- Two subscription creation requests must not both claim the last remaining quota slot.
 
-Log chỉ giúp biết một bất biến đã bị vi phạm. Chính service, transaction và cơ chế cấp phép gửi phải thực thi bất biến đó.
+Logs only show that an invariant was broken. The service, transactions, and send-authorization gate must enforce the invariant.
 
-## 4. Kiểm toán theo state machine
+## 4. Auditing along the state machine
 
-Ví dụ sau dùng chính sách dừng gửi khi sửa cấu hình nhạy cảm:
+The following example uses a halt-on-sensitive-edit policy:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PENDING_VERIFICATION: Yêu cầu xác minh
-    PENDING_VERIFICATION --> PENDING_APPROVAL: Xác minh endpoint
-    PENDING_APPROVAL --> ACTIVE: Duyệt đúng cấu hình
-    ACTIVE --> PAUSED: Tạm dừng
-    PAUSED --> ACTIVE: Kiểm tra lại điều kiện
-    ACTIVE --> PENDING_VERIFICATION: Đổi endpoint và dừng gửi
-    ACTIVE --> PENDING_APPROVAL: Đổi scope và dừng gửi
-    ACTIVE --> REVOKED: Thu hồi
-    PAUSED --> REVOKED: Thu hồi
-    PENDING_APPROVAL --> REVOKED: Hủy đề xuất
-    PENDING_VERIFICATION --> REVOKED: Hủy đề xuất
-    DRAFT --> REVOKED: Hủy bản nháp
+    DRAFT --> PENDING_VERIFICATION: Request verification
+    PENDING_VERIFICATION --> PENDING_APPROVAL: Verify endpoint
+    PENDING_APPROVAL --> ACTIVE: Approve exact configuration
+    ACTIVE --> PAUSED: Pause
+    PAUSED --> ACTIVE: Re-verify conditions
+    ACTIVE --> PENDING_VERIFICATION: Change endpoint and halt sends
+    ACTIVE --> PENDING_APPROVAL: Change scope and halt sends
+    ACTIVE --> REVOKED: Revoke
+    PAUSED --> REVOKED: Revoke
+    PENDING_APPROVAL --> REVOKED: Cancel proposal
+    PENDING_VERIFICATION --> REVOKED: Cancel proposal
+    DRAFT --> REVOKED: Cancel draft
     REVOKED --> [*]
 ~~~
 
-Sản phẩm cần chuyển đổi không gián đoạn có thể giữ revision cũ hoạt động và tạo đề xuất revision mới riêng. Revision cũ phải giữ nguyên quyền; revision mới chỉ nhận quyền sau khi hoàn tất điều kiện. Không sửa cấu hình đang chạy rồi giữ nguyên một cờ approved của lần duyệt trước.
+Products needing zero-downtime transitions can keep the old revision active and create a separate pending proposal revision. The old revision retains its existing permissions; the new revision receives permissions only after completing all requirements. Do not edit a running configuration while keeping an `approved` flag from a previous review.
 
-| Thao tác | Điều kiện kiểm tra | Bằng chứng lưu |
+| Operation | Checks required | Evidence persisted |
 | --- | --- | --- |
-| Tạo | Quyền trên tenant/integration, grant và quota | Actor, cấu hình đề xuất đã che secret |
-| Xác minh | Challenge đúng endpoint revision, còn hạn, chưa dùng | Verification ID, revision, kết quả |
-| Phê duyệt | Người duyệt có thẩm quyền với toàn bộ phạm vi | Approval ID, config digest, policy/grant version |
-| Kích hoạt | Bằng chứng còn hiệu lực, không có thay đổi xen ngang | Revision và quyết định quyền |
-| Đổi URL/scope | Quyền sửa, expected revision, quy trình duyệt lại | Diff an toàn và bằng chứng bị vô hiệu hóa |
-| Xoay khóa | Quyền chuyên biệt, khóa mới sẵn sàng | Key ID cũ/mới, thời hạn chuyển tiếp |
-| Tạm dừng/thu hồi | Quyền trên subscription, lý do phù hợp | Mốc hiệu lực, authorization epoch |
-| Replay | Quyền phát lại, phạm vi và nơi nhận còn hợp lệ | Batch ID, khoảng sự kiện, lý do |
+| Create | Permissions on tenant/integration, grant, and quota | Actor, proposed config with secrets masked |
+| Verify | Challenge matches endpoint revision, unexpired, unused | Verification ID, revision, outcome |
+| Approve | Approver authorized for the entire scope | Approval ID, config digest, policy/grant version |
+| Activate | Evidence still valid, no intervening changes | Revision and authorization decision |
+| Change URL/scope | Edit rights, expected revision, re-approval workflow | Safe diff and invalidated evidence |
+| Rotate key | Dedicated permission, new key ready | Old/new key IDs, overlap deadline |
+| Pause/revoke | Permissions on subscription, appropriate reason | Effective boundary, authorization epoch |
+| Replay | Replay permission, scope, and destination still valid | Batch ID, event range, reason |
 
-Nếu policy yêu cầu hai người độc lập, máy chủ phải kiểm tra người duyệt khác người đề xuất. Tính lại thẩm quyền khi duyệt; không tin danh sách vai trò được chụp từ lúc tạo đề xuất.
+If policy requires two independent people, the server must verify the approver differs from the proposer. Re-evaluate authority at approval time; do not trust a role list snapshotted when the proposal was created.
 
-Không bind toàn bộ entity từ request để client có thể tự gán state, approved_by, verified_at, tenant_id hoặc signing_key_id. Mỗi command chỉ nhận các trường được phép sửa. Với giao diện quản trị xác thực bằng cookie, các command thay đổi subscription cũng cần kiểm soát CSRF phù hợp.
+Do not mass-bind entire entities from requests so clients can inject `state`, `approved_by`, `verified_at`, `tenant_id`, or `signing_key_id`. Each command accepts only permitted editable fields. For cookie-authenticated admin UIs, subscription-mutating commands also need appropriate CSRF protection.
 
-## 5. Xác minh endpoint không phải phê duyệt xuất dữ liệu
+## 5. Endpoint verification is not data export approval
 
-Một challenge thành công chỉ chứng minh mức kiểm soát kỹ thuật đối với endpoint tại thời điểm xác minh. Nó không chứng minh người nhận được phép nhận hóa đơn, hay người xác minh có quyền phê duyệt.
+A successful challenge proves only a level of technical control over the endpoint at verification time. It does not prove the recipient is allowed to receive invoices, or that the verifier has approval authority.
 
-Challenge nên gắn với bộ:
+Challenges should bind to the tuple:
 
 ~~~text
 tenant_id + subscription_id + endpoint_revision + nonce + expires_at
 ~~~
 
-Challenge dùng một lần, có hạn, chỉ mang dữ liệu tổng hợp. Không gửi hóa đơn thật để thử kết nối. Không chấp nhận client tự gửi verified=true; kết quả phải đi qua kênh xác minh có kiểm tra challenge.
+Challenges are single-use, time-bounded, and carry only synthetic data. Never send real invoices to test connectivity. Never accept client-supplied `verified=true`; outcomes must go through the challenge-verifying channel.
 
-Đổi host, port, đường dẫn hoặc thành phần định tuyến có ý nghĩa phải tạo endpoint revision mới theo hợp đồng sản phẩm. Không chuẩn hóa đường dẫn/query theo cách làm thay đổi ngữ nghĩa rồi xem hai URL khác nhau là một. Ví dụ của bài không cho credential trong URL; bí mật xác thực bổ sung được lưu riêng trong kho secret.
+Changing host, port, path, or meaningful routing components must create a new endpoint revision per product contract. Do not normalize paths/queries in ways that alter semantics and treat two distinct URLs as one. This lesson's example forbids credentials in URLs; supplementary auth secrets live separately in a secret store.
 
-API verify, test và replay đều khiến máy chủ gọi ra ngoài. Chúng phải dùng chung kiểm soát egress với delivery. Có quyền sửa subscription không có nghĩa là được phép biến máy chủ thành công cụ gọi mạng nội bộ.
+Verify, test, and replay APIs all cause outbound server calls. They must share egress controls with delivery. Having permission to edit a subscription does not grant permission to turn the server into an internal-network scanner.
 
-[OWASP SSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html) đề cập kiểm soát ở lớp ứng dụng và mạng, nguy cơ redirect, cùng việc gắn kết nối với IP đã kiểm tra. Thiết kế minh họa dùng HTTPS, xét IPv4/IPv6, chặn loopback, mạng nội bộ, link-local và metadata; không tự theo redirect. Kiểm soát áp dụng cho cả retry và địa chỉ dự phòng, đồng thời giữ đúng hostname khi xác minh TLS.
+[OWASP SSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html) discusses application and network-layer controls, redirect risks, and pinning connections to checked IPs. The illustrative design uses HTTPS, evaluates IPv4/IPv6, blocks loopback, private networks, link-local, and metadata addresses, and disables auto-redirects. Controls apply to retries and fallback addresses too, while keeping the proper hostname for TLS verification.
 
-DNS an toàn lúc đăng ký không chứng minh đích đến an toàn lúc gửi. Audit lưu phiên bản policy egress và kết quả quyết định, nhưng rà soát định kỳ không thay thế kiểm soát tại điểm kết nối.
+Safe DNS at registration does not prove a safe destination at delivery time. Audits record egress policy versions and decision outcomes, yet periodic reviews do not replace connection-time enforcement.
 
-Giới hạn số lần xác minh, gửi thử và replay theo tenant, integration và chủ thể. Kiểm tra quota tạo subscription phải nguyên tử: count rồi insert bằng hai transaction độc lập có thể bị vượt bằng request song song. Gửi thử bằng dữ liệu tổng hợp vẫn là hành động cần audit.
+Rate-limit verifications, test sends, and replays per tenant, integration, and principal. Subscription quota checks must be atomic: counting then inserting in two separate transactions can be bypassed by concurrent requests. Synthetic test sends are still auditable actions.
 
-## 6. Audit record: đủ để dựng lại quyết định
+## 6. Audit records: sufficient to reconstruct decisions
 
-Dùng schema có phiên bản, mã hành động ổn định và danh sách trường được phép ghi. Tránh serialize toàn bộ request hoặc entity.
+Use a versioned schema, stable action codes, and an allowlist of logged fields. Avoid serializing entire requests or entities.
 
-| Nhóm trường | Ví dụ | Nguồn |
+| Field group | Example | Source |
 | --- | --- | --- |
-| Record | audit_id, schema_version, occurred_at | Máy chủ sinh |
-| Chủ thể | actor_type, actor_id, effective_subject_id | Ngữ cảnh xác thực/ủy quyền đã kiểm chứng |
-| Đối tượng | tenant_id, subscription_id, integration_id | Đối tượng được truy xuất trong tenant hợp lệ |
-| Quyết định | action, outcome, reason_code | Kết quả xử lý thực tế |
-| Phiên bản | before_revision, after_revision, authorization_epoch | Trạng thái trong transaction |
-| Diff | changed_fields, before_summary, after_summary | Projection an toàn |
-| Bằng chứng | approval_id, verification_id, policy_version, grant_version | Nguồn đã kiểm chứng |
-| Liên kết | request_id, command_id, trace_id, outbox_id | Hệ thống sinh hoặc chuẩn hóa |
+| Record | audit_id, schema_version, occurred_at | Server-generated |
+| Subject | actor_type, actor_id, effective_subject_id | Verified authentication/authorization context |
+| Target | tenant_id, subscription_id, integration_id | Object fetched within valid tenant |
+| Decision | action, outcome, reason_code | Actual processing outcome |
+| Version | before_revision, after_revision, authorization_epoch | Transactional state |
+| Diff | changed_fields, before_summary, after_summary | Safe projection |
+| Evidence | approval_id, verification_id, policy_version, grant_version | Verified sources |
+| Links | request_id, command_id, trace_id, outbox_id | System-generated or normalized |
 
-Ví dụ đổi phạm vi từ một sang hai cửa hàng, chưa duyệt phạm vi mới:
+Example expanding scope from one to two stores, pending approval for the new scope:
 
 ~~~json
 {
@@ -216,60 +216,60 @@ Ví dụ đổi phạm vi từ một sang hai cửa hàng, chưa duyệt phạm 
 }
 ~~~
 
-COMMITTED ở đây có nghĩa đề xuất và trạng thái chờ duyệt đã được lưu, không phải phạm vi mới đã được cấp quyền gửi. Theo mô hình dừng gửi của bài, rời ACTIVE đồng thời tăng authorization_epoch để vô hiệu hóa quyền gửi cũ.
+`COMMITTED` here means the proposal and pending-approval state were persisted, not that the new scope was authorized to send. Per the lesson's halt-on-edit model, leaving `ACTIVE` simultaneously increments `authorization_epoch` to invalidate old send authority.
 
-Request thiếu quyền dùng outcome DENIED cùng reason code an toàn; không tạo record COMMITTED. Không đưa tên tenant hay cấu hình mà caller không được xem vào phản hồi hoặc màn hình audit.
+Unauthorized requests use outcome `DENIED` with a safe reason code; never create a `COMMITTED` record. Never expose tenant names or configurations the caller is not permitted to see in responses or audit views.
 
-Không lấy actor_id, approved_by hoặc tenant_id do client khai báo làm sự thật kiểm toán. Thao tác quản trị thay mặt khách hàng phải giữ cả actor thực, chủ thể được đại diện và tham chiếu lý do đã kiểm soát. Job tự động dùng service identity, tên job và run ID cụ thể, tránh ghi mọi thứ dưới một actor chung tên “system”.
+Never take client-declared `actor_id`, `approved_by`, or `tenant_id` as audit truth. Administrative actions on behalf of customers must preserve both the real actor, the represented principal, and a controlled reason reference. Automated jobs use specific service identities, job names, and run IDs, avoiding logging everything under a generic "system" actor.
 
-### Tránh tạo thêm một kho rò rỉ dữ liệu
+### Avoid creating another data leak store
 
-OWASP khuyến nghị log ghi đủ thời gian, nơi phát sinh, chủ thể và hành động; tránh ghi trực tiếp access token, khóa và dữ liệu nhạy cảm. Audit webhook nên dùng projection đã kiểm soát và quyền đọc riêng. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+OWASP recommends logging sufficient time, origin, subject, and action while avoiding logging access tokens, keys, and sensitive data directly. Webhook audits should use controlled projections and separate read permissions. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
 
-Không ghi signing secret, authorization header, cookie, challenge token hay toàn bộ payload hóa đơn. Với endpoint, lưu ID, revision và mô tả đã che thông tin. Bản cấu hình chính xác phục vụ điều tra có thể nằm trong kho lịch sử được bảo vệ chặt hơn. Digest không khôi phục được URL đã mất; cần thiết kế cả việc lưu và truy cập cấu hình lịch sử.
+Never log signing secrets, authorization headers, cookies, challenge tokens, or full invoice payloads. For endpoints, store ID, revision, and a redacted description. Exact historical configurations for investigation can reside in a more tightly protected historical store. Digests cannot reconstruct lost URLs; design both historical configuration retention and access control.
 
-Giới hạn chiều dài lý do, User-Agent và request ID; dùng log có cấu trúc và encoding an toàn để ký tự xuống dòng không tạo record giả. IP nguồn phải được xác định qua proxy tin cậy, không từ header tùy ý. IP và dữ liệu nhận diện cũng cần quyền đọc, thời hạn lưu phù hợp.
+Bound lengths of reasons, User-Agents, and request IDs; use structured logging and safe encoding so newline characters cannot forge records. Source IPs must come from trusted proxies, not arbitrary headers. IPs and identifying metadata also need access control and appropriate retention limits.
 
-## 7. Transaction cho cấu hình, audit và outbox
+## 7. Transactions for configuration, audit, and outbox
 
-Sửa cấu hình xong mới gọi dịch vụ log từ xa có thể làm mất bằng chứng khi gọi log lỗi. Ghi “thành công” trước commit lại tạo lịch sử cho thay đổi sau đó bị rollback.
+Editing configuration first and calling a remote logging service afterward can lose evidence if the logging call fails. Writing "success" before commit creates history for a change that later rolls back.
 
-Mô hình minh họa đặt các bước sau trong cùng transaction cơ sở dữ liệu:
+The illustrative model places these steps inside one database transaction:
 
 ~~~text
 BEGIN
-  kiểm tra quyền hiện tại và kiểm soát revision liên quan
-  giữ chỗ idempotency key, kiểm tra fingerprint
-  cập nhật subscription và quota/trạng thái liên quan
-  INSERT subscription_audit với outcome COMMITTED
-  INSERT outbox_event liên kết audit_id và revision
-  lưu kết quả idempotency của command
+  check current permissions and related revision controls
+  reserve idempotency key, verify fingerprint
+  update subscription and related quota/state
+  INSERT subscription_audit with outcome COMMITTED
+  INSERT outbox_event linking audit_id and revision
+  persist command idempotency outcome
 COMMIT
 ~~~
 
-Outbox relay chuyển record sang kho giám sát sau commit. Relay có thể gửi trùng, nên nơi nhận khử trùng bằng audit_id hoặc outbox_id. Khi relay ngừng, dữ liệu local vẫn còn để chuyển tiếp.
+The outbox relay forwards records to the monitoring store after commit. Relays may deliver duplicates, so receivers deduplicate by `audit_id` or `outbox_id`. When the relay is down, local data remains intact for forwarding.
 
-Trong mô hình này, lỗi ghi audit bắt buộc trong transaction làm rollback command thay đổi quyền. Gián đoạn kho giám sát từ xa không nhất thiết chặn command nếu audit và outbox đã được lưu bền vững. Không buộc mọi request đợi một dịch vụ log ngoài database.
+In this model, failure to write mandatory audit inside the transaction rolls back the privilege-changing command. Outages in the remote monitoring store need not block commands once audit and outbox are durably persisted. Do not force every request to wait on a log service outside the database.
 
-Request DENIED, conflict hoặc rollback cần kênh security event độc lập, vì audit row nằm trong transaction bị rollback cũng mất. Kênh này phải có giám sát mất log và chống spam. Không biến thao tác bị từ chối thành thành công vì log lỗi. Nếu timeout khiến kết quả commit chưa rõ, tra lại command_id trước khi kết luận hoặc làm lại bằng command mới.
+`DENIED`, conflicted, or rolled-back requests require an independent security event channel, because audit rows inside a rolled-back transaction disappear too. This channel must monitor log loss and resist spam. Never convert a rejected operation into success because logging failed. If a timeout leaves commit status unknown, look up `command_id` before concluding or retrying with a new command.
 
-### Mã giả Java: đổi endpoint
+### Java pseudocode: changing an endpoint
 
-Đây là mã giả tầng ứng dụng để minh họa thứ tự kiểm soát, không phải chương trình có thể biên dịch trực tiếp:
+This is application-layer pseudocode illustrating control ordering, not directly compilable code:
 
 ~~~java
 ChangeResult changeEndpoint(AuthContext auth, ChangeEndpoint cmd) {
     TrustedActor actor = authentication.requireActor(auth);
     TenantId tenant = authorization.requireTenantContext(actor);
     EndpointProposal proposal = endpointPolicy.validateSyntax(cmd.endpoint());
-    // Chưa gọi HTTP/DNS bên ngoài trong transaction cấu hình.
+    // Do not perform external HTTP/DNS calls inside the config transaction.
 
     return unitOfWork.inTransaction(() -> {
         Subscription current = subscriptions.lockByTenantAndId(
             tenant, cmd.subscriptionId());
 
         PolicySnapshot policy = authorization.lockAndRequireChange(
-            actor, current); // Kiểm tra cả grant duy trì integration.
+            actor, current); // Also checks the integration's sustaining grant.
 
         String fingerprint = fingerprints.ofCanonicalCommand(
             tenant, actor.id(), cmd.subscriptionId(), "CHANGE_ENDPOINT",
@@ -277,18 +277,18 @@ ChangeResult changeEndpoint(AuthContext auth, ChangeEndpoint cmd) {
 
         IdempotencyClaim claim = commands.claimOrRead(
             tenant, actor.id(), "CHANGE_ENDPOINT", cmd.idempotencyKey(),
-            fingerprint); // Unique constraint; xử lý request cạnh tranh.
+            fingerprint); // Unique constraint; handles concurrent requests.
         claim.requireSameFingerprint();
 
         if (claim.completed()) {
-            return claim.storedResult(); // Đã kiểm tra quyền hiện tại.
+            return claim.storedResult(); // Current permissions already checked.
         }
 
         current.requireRevision(cmd.expectedRevision());
         current.requireNotRevoked();
         SafeSnapshot before = auditProjection.of(current);
 
-        current.proposeEndpoint(proposal); // Endpoint revision mới.
+        current.proposeEndpoint(proposal); // New endpoint revision.
         current.invalidateVerificationAndApproval();
         current.moveToPendingVerification();
         current.incrementRevisionAndAuthorizationEpoch();
@@ -307,104 +307,104 @@ ChangeResult changeEndpoint(AuthContext auth, ChangeEndpoint cmd) {
 }
 ~~~
 
-Hợp đồng lockAndRequireChange phải có thật: các đường cập nhật grant và subscription dùng cùng chiến lược khóa hoặc kiểm tra phiên bản, tránh khoảng hở kiểm tra quyền rồi grant bị thu hồi trước commit. Thứ tự lấy khóa phải nhất quán để hạn chế deadlock. Nếu policy nằm ở dịch vụ ngoài, cần giao thức phiên bản, lease hoặc thu hồi rõ ràng; một lần gọi kiểm tra quyền từ xa không tạo transaction nguyên tử với database local.
+The `lockAndRequireChange` contract must be real: grant-updating paths and subscription paths use the same locking strategy or version checks, preventing a gap where permissions are checked and the grant is revoked before commit. Lock acquisition ordering must be consistent to minimize deadlocks. If policy lives in an external service, an explicit versioning, lease, or revocation protocol is needed; a remote authorization check call does not form an atomic transaction with the local database.
 
-Xác minh endpoint qua mạng diễn ra bất đồng bộ, ngoài transaction giữ khóa. Khi kết quả quay lại, command xác minh khóa lại đối tượng và kiểm tra endpoint revision, nonce, hạn dùng. Kết quả endpoint cũ không được kích hoạt cấu hình mới.
+Network endpoint verification runs asynchronously outside lock-holding transactions. When the result returns, the verification command re-locks the object and verifies endpoint revision, nonce, and expiration. Old endpoint results must not activate a new configuration.
 
-Thao tác kho secret cũng không tự rollback theo database. Khi xoay khóa, có thể chuẩn bị key reference bất biến trước, commit cấu hình tham chiếu cùng audit, rồi dọn khóa chưa dùng nếu thất bại. Cần quy trình riêng cho kích hoạt và hủy khóa.
+Secret-store operations also do not automatically roll back with the database. During key rotation, prepare an immutable key reference first, commit the configuration referencing it alongside audit, and clean up unused keys if commit fails. Separate workflows are needed for key activation and destruction.
 
-## 8. Idempotency và cạnh tranh
+## 8. Idempotency and concurrency
 
-Namespace idempotency key cần rõ, ví dụ:
+Idempotency key namespaces must be explicit, for example:
 
 ~~~text
 (tenant_id, actor_id, operation, idempotency_key)
 ~~~
 
-Unique constraint đảm bảo hai request đồng thời không cùng sở hữu một key. Fingerprint gồm đối tượng đích, các trường có ý nghĩa và expected revision. Cùng key nhưng đổi URL hoặc scope phải bị từ chối, không nhận kết quả cũ cho nội dung mới.
+A unique constraint ensures two concurrent requests cannot both own a key. Fingerprints include the target object, meaningful fields, and expected revision. Reusing a key while changing URL or scope must be rejected rather than returning old results for new content.
 
-Khi trả kết quả đã lưu, vẫn xác thực và kiểm tra quyền đọc hiện tại để không tiết lộ cấu hình sau khi caller mất quyền. Kết quả idempotency trong ví dụ không chứa secret.
+When returning a stored result, still authenticate and check current read permissions so configurations are not leaked after the caller loses access. Idempotency results in this example contain no secrets.
 
-| Tình huống | Hiệu ứng mong muốn | Dấu vết |
+| Scenario | Desired effect | Trail |
 | --- | --- | --- |
-| Cùng key, cùng nội dung, gửi đồng thời | Một commit; request kia nhận kết quả chung hoặc trạng thái đang xử lý | Một audit thay đổi, liên kết retry |
-| Cùng key, khác nội dung | Conflict, không đổi thêm | Record từ chối an toàn |
-| Hai key, cùng expected revision | Chỉ một thay đổi từ revision đó thành công | Một commit, một revision conflict |
-| Hai request tranh suất quota cuối | Chỉ một request giữ được suất | Audit tạo và quota denied |
-| Retry sau khi key hết thời hạn | Theo hợp đồng API đã công bố | Uniqueness nghiệp vụ vẫn bảo vệ khi cần |
+| Same key, same content, sent concurrently | One commit; the other gets the shared result or in-progress status | One change audit, linked retries |
+| Same key, different content | Conflict, no further changes | Safe rejection record |
+| Two keys, same expected revision | Only one change from that revision succeeds | One commit, one revision conflict |
+| Two requests racing for last quota slot | Only one request secures the slot | Creation audit and quota denied |
+| Retry after key expires | Per published API contract | Business uniqueness still protects where needed |
 
-API có thể dùng 409 cho conflict hoặc 412 khi điều kiện If-Match thất bại, tùy hợp đồng. Không được thực hiện một phần thay đổi rồi mới trả lỗi.
+The API may use 409 for conflicts or 412 when `If-Match` fails, per contract. Partial changes must never be committed before returning an error.
 
-Idempotency không ngăn người có quyền tạo nhiều subscription với nhiều key khác nhau. Nếu đăng ký trùng cùng integration, endpoint và scope không có ý nghĩa, cần ràng buộc uniqueness nghiệp vụ riêng. Hạn mức phải bao phủ cả subscription, proposal chờ, challenge và replay.
+Idempotency does not stop an authorized user from creating multiple subscriptions with different keys. If duplicate registrations for the same integration, endpoint, and scope make no sense, add a dedicated business uniqueness constraint. Quotas must cover subscriptions, pending proposals, challenges, and replays.
 
-Có thể ghi nhiều attempt retry để điều tra, nhưng chỉ một record thay đổi cấu hình đã commit. Không phát thêm “subscription created” mỗi lần đọc lại kết quả idempotency.
+Multiple retry attempts may be logged for investigation, yet only one committed configuration-change record exists. Do not emit another "subscription created" event every time an idempotency result is re-read.
 
-## 9. Từ audit đến delivery và thu hồi
+## 9. From audit to delivery and revocation
 
-Nếu queue chỉ lưu subscription_id rồi worker lấy URL hiện tại, sự kiện cũ có thể bị chuyển sang nơi nhận chưa từng được cấp quyền đối với sự kiện đó.
+If the queue stores only `subscription_id` and workers look up the current URL, old events can be diverted to a destination never authorized for those events.
 
-Job trong ví dụ tham chiếu:
+Jobs in this example reference:
 
 ~~~text
 delivery_id, event_id, event_tenant_id
 subscription_id, subscription_revision, authorization_epoch
 endpoint_id, endpoint_revision, payload_profile_version
-routing_decision_id hoặc origin_command_id
+routing_decision_id or origin_command_id
 ~~~
 
-Metadata không chứa signing secret. Cấu hình lịch sử phải đủ để dựng đúng payload và đích gửi, nhưng bản lịch sử không tự cho phép tiếp tục gửi khi quyền hiện tại đã bị thu hồi.
+Metadata contains no signing secrets. Historical configuration must suffice to build the exact payload and target, yet historical records must never authorize continuing sends once current permissions are revoked.
 
-Trước khi cấp phép mỗi attempt, kiểm tra subscription còn ACTIVE, grant còn hiệu lực, tenant/scope phù hợp, authorization_epoch chưa bị thay thế và endpoint revision còn được phép. Thu hẹp quyền không được đợi queue cũ chạy hết. Job hết quyền được đánh dấu CANCELLED_AUTHORIZATION_CHANGED, liên kết audit record gây vô hiệu hóa.
+Before authorizing each attempt, verify the subscription is still `ACTIVE`, grant remains valid, tenant/scope match, `authorization_epoch` has not been superseded, and endpoint revision remains permitted. Narrowing permissions must not wait for old queues to drain. De-authorized jobs are marked `CANCELLED_AUTHORIZATION_CHANGED`, linked to the invalidating audit record.
 
-### Race giữa kiểm tra và gửi
+### Race between check and send
 
-Worker có thể đọc ACTIVE, sau đó subscription bị thu hồi, rồi mới gửi HTTP. Một phép đọc trạng thái đơn lẻ không giải quyết race. Cần định nghĩa điểm tuần tự hóa giữa **cấp phép gửi** và **thu hồi**.
+A worker may read `ACTIVE`, then the subscription is revoked, and then HTTP is sent. A single status read does not solve the race. Define a serialization point between **send authorization** and **revocation**.
 
-Một thiết kế dùng coordinator hoặc khóa chung theo subscription để tuần tự hóa việc cấp send permit và thu hồi. Permit gắn epoch, có hạn ngắn, chỉ dùng một attempt và được worker thực thi theo giao thức xác định. Worker không tự cấp permit mới khi coordinator không truy cập được.
+One design uses a coordinator or per-subscription lock to serialize issuing send permits and revocations. Permits bind to an epoch, are short-lived, cover a single attempt, and are enforced by workers per a deterministic protocol. Workers must not self-issue new permits when the coordinator is unreachable.
 
-Permit được cấp trước điểm thu hồi có thể đang thực thi. Chính sách cần xác định cách đợi hết, hủy hoặc báo cáo attempt đó. Không thể thu hồi byte đã đi ra mạng.
+Permits issued prior to the revocation point may already be executing. Policy must define how to wait for completion, cancel, or report those attempts. Bytes already placed on the wire cannot be recalled.
 
-Cam kết mặc định của ví dụ là “không cấp phép lần gửi mới sau điểm thu hồi có hiệu lực”, đồng thời báo cáo attempt đã được cấp phép trước đó còn đang chạy. Nếu API hứa khi thu hồi trả về thì không còn attempt đang gửi, cần cơ chế drain phối hợp và xử lý worker treo; đổi một cột trạng thái không đủ.
+The example's default commitment is "no new send attempts authorized after the effective revocation point", while reporting previously authorized in-flight attempts. If the API promises that upon return no sending attempts remain, coordinated draining and hung-worker handling are required; flipping one status column is insufficient.
 
-### Replay là một lần cấp quyền mới
+### Replay is a new authorization
 
-Biết event_id không đủ để phát lại. Phải kiểm tra quyền replay, tenant sự kiện, phạm vi, khoảng thời gian, endpoint và grant hiện tại. Dữ liệu trước ngày subscription được kích hoạt cần chính sách cho phép backfill riêng, không tự được cấp theo quyền nhận sự kiện mới.
+Knowing `event_id` is insufficient to replay. Check replay permissions, event tenant, scope, time range, endpoint, and current grant. Data predating subscription activation needs an explicit backfill policy rather than automatically riding on live-event permissions.
 
-Replay có batch ID, lý do, quota và idempotency riêng. Giữ event ID nghiệp vụ và tạo metadata delivery/attempt theo hợp đồng tích hợp để bên nhận khử trùng đúng. Không dùng chức năng gửi thử làm đường tắt phát lại payload thật.
+Replays have their own batch ID, reason, quota, and idempotency. Keep the business event ID and generate delivery/attempt metadata per integration contract so the receiver deduplicates properly. Never use test-send features as a shortcut to replay real payloads.
 
-GitHub khuyến nghị đăng ký những sự kiện cần thiết, dùng webhook secret, HTTPS và xác minh chứng chỉ. Những kiểm soát kênh gửi này hữu ích, nhưng ứng dụng vẫn phải quản lý quyền và vòng đời subscription. [GitHub: Best practices for using webhooks](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks).
+GitHub recommends subscribing only to needed events, using webhook secrets, HTTPS, and verifying certificates. These transport controls are helpful, yet applications must still govern permissions and subscription lifecycles. [GitHub: Best practices for using webhooks](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks).
 
-## 10. Rà soát subscription đang tồn tại
+## 10. Reviewing existing subscriptions
 
-Endpoint trả 200 vẫn có thể đang nhận dữ liệu vượt quyền. Rà soát cần đối chiếu trạng thái thực với nguồn quyền và bằng chứng được chấp nhận.
+An endpoint returning 200 may still be receiving data beyond its authority. Reviews must reconcile actual state against authorization sources and accepted evidence.
 
-Mỗi run nên có audit_run_id, thời điểm snapshot, phiên bản policy và phạm vi tenant. Dùng snapshot nhất quán hoặc checkpoint rõ để phân biệt sai lệch thật với dữ liệu thay đổi giữa lúc quét.
+Each run should have `audit_run_id`, snapshot time, policy version, and tenant scope. Use consistent snapshots or clear checkpoints to distinguish real drift from data mutating mid-scan.
 
-1. Liệt kê subscription cùng integration, grant, endpoint revision và bằng chứng.
-2. Tính entitlement hiện tại từ nguồn quyền chính thức, gồm cả scope và payload profile.
-3. Đối chiếu cấu hình ACTIVE với verification, approval và config digest.
-4. Đối chiếu chuỗi revision với audit; tìm thay đổi qua admin API, script hoặc migration thiếu lịch sử.
-5. Kiểm tra job/delivery quanh lần đổi URL, thu hẹp quyền và thu hồi.
-6. Tạo finding có bằng chứng, mức độ, chủ thể xử lý và cách khắc phục.
-7. Trước khi khắc phục, đọc lại quyền và revision để tránh sửa theo snapshot đã cũ.
+1. List subscriptions with integration, grant, endpoint revision, and evidence.
+2. Compute current entitlement from the authoritative permission source, including scope and payload profile.
+3. Cross-check `ACTIVE` configurations against verification, approval, and config digest.
+4. Reconcile revision chains against audits; look for admin APIs, scripts, or migrations missing history.
+5. Inspect jobs/deliveries around URL changes, permission reductions, and revocations.
+6. Generate findings with evidence, severity, owner, and remediation.
+7. Before remediating, re-read permissions and revision to avoid acting on a stale snapshot.
 
-| Finding | Bằng chứng | Hướng xử lý |
+| Finding | Evidence | Remediation direction |
 | --- | --- | --- |
-| ORPHANED_INTEGRATION | Integration bị xóa hoặc grant bị thu hồi | Dừng cấp phép gửi theo policy, rà soát delivery |
-| SCOPE_EXCEEDS_GRANT | Sự kiện, cửa hàng hoặc trường dữ liệu vượt entitlement | Thu hẹp/đình chỉ bằng command có audit |
-| APPROVAL_STALE | Digest cấu hình không khớp approval | Duyệt lại, chặn kích hoạt sai quy trình |
-| ENDPOINT_PROOF_STALE | Verification sai revision hoặc hết hiệu lực theo policy | Xác minh lại bằng challenge tổng hợp |
-| REVISION_HISTORY_GAP | Trạng thái hiện tại không khớp chuỗi chuyển revision | Điều tra nguồn cập nhật và độ đầy đủ audit |
-| DELIVERY_AFTER_REVOCATION | Permit mới được cấp sau điểm thu hồi | Điều tra race, cache quyền, đường replay |
-| STALE_UNUSED_SUBSCRIPTION | Không có hoạt động trong khoảng policy quy định | Yêu cầu chủ thể chịu trách nhiệm xác nhận |
+| ORPHANED_INTEGRATION | Integration deleted or grant revoked | Halt send authorizations per policy, review deliveries |
+| SCOPE_EXCEEDS_GRANT | Events, stores, or data fields exceed entitlement | Narrow/suspend via audited command |
+| APPROVAL_STALE | Config digest mismatches approval | Re-approve; block improper activation paths |
+| ENDPOINT_PROOF_STALE | Verification mismatches revision or expired per policy | Re-verify via synthetic challenge |
+| REVISION_HISTORY_GAP | Current state mismatches revision transition chain | Investigate update sources and audit completeness |
+| DELIVERY_AFTER_REVOCATION | New permit issued after revocation point | Investigate races, permission caches, and replay paths |
+| STALE_UNUSED_SUBSCRIPTION | No activity within policy-defined period | Request accountable owner confirmation |
 
-Không có delivery gần đây không chứng minh subscription không còn cần: sự kiện có thể hiếm. Endpoint timeout không chứng minh chủ sở hữu mất quyền. Lỗi đọc dịch vụ quyền tạo trạng thái chưa xác định; việc chặn gửi hoặc retry phải theo policy, không tự kết luận mọi subscription đều trái phép.
+Having no recent deliveries does not prove a subscription is unneeded: events may be rare. Endpoint timeouts do not prove the owner lost authority. Errors reading the permission service produce an indeterminate state; halting sends or retrying must follow policy rather than concluding all subscriptions are unauthorized.
 
-Chỉ tự động đình chỉ khi điều kiện và quyền khắc phục đủ rõ. Job audit có quyền tối thiểu, không tự gọi hàng loạt URL đã thu thập. Nếu kiểm tra kết nối, dùng egress được bảo vệ và hạn mức như delivery. Hành động khắc phục của job là command riêng với service identity và audit riêng.
+Auto-suspend only when conditions and remediation authority are clear. Audit jobs have least privilege and must not bulk-call collected URLs. If testing connectivity, use protected egress and rate limits just like deliveries. Job remediation actions are separate commands with their own service identity and audit trail.
 
-### Truy vấn tìm approval không khớp
+### Querying for mismatched approvals
 
-Giả sử dùng PostgreSQL; subscription có security_config_digest, approval có approved_config_digest, trạng thái và expires_at. ID approval là duy nhất trong tenant:
+Suppose PostgreSQL is used; subscriptions hold `security_config_digest`, approvals hold `approved_config_digest`, status, and `expires_at`. Approval IDs are unique within a tenant:
 
 ~~~sql
 SELECT s.tenant_id,
@@ -426,72 +426,72 @@ WHERE s.state = 'ACTIVE'
   );
 ~~~
 
-Truy vấn chỉ tìm ứng viên trong schema minh họa. Nó chưa đánh giá thẩm quyền người duyệt, grant version, endpoint proof và thay đổi policy. Bổ sung các kiểm tra đó khi kết luận finding, tốt nhất theo cùng mốc snapshot. Không lấy danh sách kết quả rồi tự tắt hàng loạt subscription.
+This query only identifies candidates in the illustrative schema. It does not evaluate approver authority, grant version, endpoint proof, or policy changes. Supplement those checks when finalizing findings, ideally at the same snapshot. Never take the query output and bulk-disable subscriptions automatically.
 
-Không dùng updated_at bằng timestamp audit mới nhất làm bằng chứng lịch sử đầy đủ. Đồng hồ, transaction cạnh tranh và độ trễ chuyển log có thể làm kết quả sai. Liên kết theo revision, command ID và audit ID được ghi cùng transaction đáng tin hơn.
+Do not use `updated_at` matching the latest audit timestamp as proof of complete history. Clocks, concurrent transactions, and log-shipping delays can skew results. Linking by revision, command ID, and audit ID written in the same transaction is more reliable.
 
-## 11. Bảo vệ chính lịch sử kiểm toán
+## 11. Protecting the audit history itself
 
-Người sửa subscription không nên có khả năng xóa lịch sử thay đổi của mình. Tách quyền ghi audit khỏi quyền sửa/xóa, cấp quyền tối thiểu cho tài khoản ứng dụng và có thể chuyển bản sao sang kho với ranh giới quản trị độc lập.
+Someone editing a subscription must not be able to erase their own change history. Separate audit write permissions from update/delete permissions, grant least privilege to application accounts, and consider replicating copies to a store with an independent administrative boundary.
 
-Append-only ở tầng service không ngăn được tài khoản database/hạ tầng có đặc quyền. Lưu trữ bất biến, retention lock hoặc checkpoint độc lập có thể tăng khả năng phát hiện và chống sửa. Chuỗi hash chỉ hữu ích khi điểm neo và khóa không nằm hoàn toàn trong cùng quyền kiểm soát với dữ liệu bị sửa; nó không tạo tính chống chối bỏ tuyệt đối.
+Service-layer append-only enforcement does not stop privileged database/infrastructure accounts. Immutable storage, retention locks, or independent checkpoints can improve tamper detection and resistance. Hash chains are useful only when anchors and keys do not lie wholly within the same control boundary as the modified data; they do not provide absolute non-repudiation.
 
-Quy định thời hạn lưu audit, cấu hình lịch sử, metadata delivery, backup và export theo nhu cầu điều tra và chính sách dữ liệu. Không mặc định lưu vĩnh viễn toàn bộ payload. Đồng bộ thời gian, lưu UTC và dùng revision để không phụ thuộc hoàn toàn vào timestamp khi sắp thứ tự.
+Define retention periods for audits, historical configurations, delivery metadata, backups, and exports per investigation needs and data policies. Do not retain all payloads forever by default. Synchronize clocks, store UTC, and use revisions so ordering does not depend solely on timestamps.
 
-API xem/export audit phải kiểm tra tenant, đối tượng và vai trò chuyên biệt. Quyền sửa webhook không mặc nhiên cho quyền tải toàn bộ lịch sử doanh nghiệp. Các lần xem, xuất hoặc thay đổi chính sách audit cũng cần dấu vết; file export cần hạn truy cập và không làm lộ secret.
+Audit view/export APIs must verify tenant, object, and specialized roles. Permission to edit webhooks does not implicitly grant permission to download the entire company's history. Viewing, exporting, or changing audit policies also requires trails; export files need restricted access and must not expose secrets.
 
-Theo dõi độ trễ outbox/ingest, record lỗi schema, mất log và sức khỏe pipeline. Không có audit event có thể là không có thay đổi, nhưng cũng có thể pipeline đã dừng; cần tín hiệu sức khỏe riêng để phân biệt.
+Monitor outbox/ingest lag, schema errors, dropped logs, and pipeline health. Absence of audit events might mean no changes occurred, yet could also mean the pipeline stalled; separate health signals are needed to tell them apart.
 
-## 12. Kiểm thử tình huống tấn công logic
+## 12. Testing logic attack scenarios
 
-Mỗi ca cần kiểm tra cả phản hồi API, trạng thái dữ liệu, audit và side effect. Nhận 403 là chưa đủ nếu phía sau vẫn có job gửi dữ liệu.
+Each test case must verify API responses, data state, audits, and side effects. Receiving 403 is insufficient if background jobs still send data.
 
-| Tình huống | Cách thử trong môi trường kiểm thử | Kết quả cần khẳng định |
+| Scenario | How to test in test environment | Outcome to assert |
 | --- | --- | --- |
-| Sửa sai tenant | Tài khoản A gọi subscription của B | Không sửa, không gửi thử, không lộ thông tin B |
-| Mass assignment | Gửi thêm state=ACTIVE, approved_by, tenant_id | Không gán trường đặc quyền, không kích hoạt ngầm |
-| Bỏ qua phê duyệt | Gọi activate trước approval | Không có send permit; có lý do từ chối |
-| Tự duyệt trái policy | Người đề xuất tự phê duyệt | Từ chối ở máy chủ, trạng thái không đổi |
-| Đổi URL sau duyệt | Duyệt revision 7, đổi endpoint ở revision 8 | Approval cũ không cho phép gửi đến URL mới |
-| Challenge cũ | Hoàn tất challenge của endpoint revision trước | Không xác minh cấu hình hiện tại |
-| Mở rộng bằng bộ lọc | Bỏ filter, dùng wildcard hoặc tập cửa hàng lớn hơn | Kiểm tra quyền theo ngữ nghĩa, không ngầm thành toàn tenant |
-| Retry/tranh quota | Gửi song song cùng và khác idempotency key | Một hiệu ứng cho retry, không vượt quota |
-| Ghi đè cạnh tranh | Hai cập nhật cùng expected revision | Một commit; diff và revision audit đúng |
-| Audit insert lỗi | Gây lỗi ghi audit trong transaction | Cấu hình, outbox và kết quả command cùng rollback |
-| Kho log ngoài ngừng | Dừng relay sau commit local | Audit/outbox còn; gửi lại không tạo record trùng |
-| Race thu hồi/gửi | Chặn worker tại bước permit rồi thu hồi | Không có permit mới sau điểm hiệu lực |
-| Job epoch cũ | Đưa job cũ vào queue sau đổi quyền | Job bị hủy, không tự lấy URL hiện tại để gửi |
-| Replay vượt quyền | Chọn tenant khác hoặc dữ liệu lịch sử chưa được cấp | Không tạo batch xuất dữ liệu trái phép |
-| SSRF qua test/retry | Dùng endpoint nội bộ hoặc redirect trong lab | Egress chặn verify, test, retry và replay |
-| Secret trong audit | Đặt canary ở secret/header rồi chạy command | Canary không xuất hiện trong log, diff, lỗi hoặc export |
-| Log injection | Đặt CR/LF trong lý do/tên | Một record có cấu trúc, không có dòng giả |
-| Đọc audit sai tenant | Gọi list/get/export bằng tenant khác | Không đọc được lịch sử và cấu hình được bảo vệ |
+| Cross-tenant edit | Account A calls B's subscription | No edit, no test send, no info leak of B |
+| Mass assignment | Inject state=ACTIVE, approved_by, tenant_id | Privileged fields ignored, no silent activation |
+| Approval bypass | Call activate before approval | No send permit; rejection reason logged |
+| Policy-violating self-approval | Proposer self-approves | Server rejects; state unchanged |
+| URL changed after approval | Approve revision 7, change endpoint in revision 8 | Old approval does not permit sending to new URL |
+| Stale challenge | Complete challenge of prior endpoint revision | Does not verify current configuration |
+| Filter-based expansion | Drop filter, use wildcard, or larger store set | Permissions checked semantically, not silently tenant-wide |
+| Retry / quota race | Send concurrently with same and different idempotency keys | One effect on retry, quota not exceeded |
+| Concurrent overwrite | Two updates with same expected revision | One commit; diff and revision audit accurate |
+| Audit insert fails | Inject audit write failure inside transaction | Config, outbox, and command outcome roll back together |
+| External log store down | Stop relay after local commit | Audit/outbox retained; redelivery creates no duplicate records |
+| Revocation / send race | Pause worker at permit step then revoke | No new permit after effective boundary |
+| Old-epoch job | Enqueue stale job after permission change | Job cancelled, does not auto-fetch current URL |
+| Unauthorized replay | Pick another tenant or ungranted historical data | No unauthorized data-export batch created |
+| SSRF via test/retry | Use internal endpoint or redirect in lab | Egress blocks verify, test, retry, and replay |
+| Secret in audit | Place canary in secret/header then run commands | Canary never appears in logs, diffs, errors, or exports |
+| Log injection | Put CR/LF in reason/name | One structured record, no forged lines |
+| Cross-tenant audit read | Call list/get/export as another tenant | Protected history and configs cannot be read |
 
-Với ca cạnh tranh, dùng barrier/latch điều khiển thứ tự thay vì chỉ thêm sleep rồi hy vọng race xảy ra. Quan sát số transaction commit, audit record thay đổi, outbox event và send permit. Thử cả trường hợp response bị mất nhưng transaction đã commit.
+For concurrency cases, use barriers/latches to control ordering rather than adding sleeps and hoping races occur. Observe committed transactions, change audit records, outbox events, and send permits. Also test cases where the response is lost yet the transaction committed.
 
-Các ca mạng dùng endpoint và dữ liệu do nhóm kiểm thử kiểm soát. Không cần payload thật hay hạ tầng bên thứ ba để chứng minh bất biến.
+Network tests use endpoints and data controlled by the test team. Real payloads or third-party infrastructure are unnecessary to prove invariants.
 
-## 13. Điều tra một subscription đáng ngờ
+## 13. Investigating a suspicious subscription
 
-Giả sử sub-17 mở rộng từ một cửa hàng sang toàn tenant rồi yêu cầu replay lịch sử. Chuỗi điều tra nên trả lời:
+Suppose `sub-17` expanded from one store to the entire tenant and then requested a historical replay. The investigation chain should answer:
 
-1. Actor thực nào gửi command, có đại diện ai và được xác thực thế nào?
-2. Revision/digest nào được đề xuất, approval nào đã chấp nhận và có dùng bằng chứng cũ không?
-3. Grant/policy nào có hiệu lực khi commit? Quyền hiện tại có cho tiếp tục gửi không?
-4. Routing decision, replay batch, send permit và delivery attempt nào liên quan?
-5. Event, khoảng thời gian, nhóm đối tượng và payload profile nào có khả năng đã ra ngoài?
-6. Command thu hồi/đình chỉ nào đã ngăn gửi tiếp? Queue và attempt đang chạy được xử lý thế nào?
+1. Which real actor sent the command, whom did they represent, and how were they authenticated?
+2. Which revision/digest was proposed, which approval accepted it, and was stale evidence reused?
+3. Which grant/policy was active at commit? Do current permissions allow continuing sends?
+4. Which routing decisions, replay batches, send permits, and delivery attempts are involved?
+5. Which events, time ranges, target objects, and payload profiles likely exited the system?
+6. Which revocation/suspension commands halted further sends? How were queued and in-flight attempts handled?
 
-Không lấy số response 200 làm toàn bộ phạm vi dữ liệu có thể đã rò rỉ. Giữ nguyên lịch sử cũ, ghi thêm finding và hành động khắc phục; không sửa audit để làm sạch kết quả.
+Do not take 200 response counts as the complete scope of potentially leaked data. Preserve old history intact, record additional findings and remediation actions; never edit audits to sanitize outcomes.
 
-Xoay signing secret có thể cần khi secret bị lộ, nhưng không thu hồi dữ liệu đã gửi và không sửa lỗi cấp quyền tenant/cửa hàng. Khắc phục phải nhắm đúng nguyên nhân: authorization, chuyển trạng thái, ràng buộc approval, race hoặc đường thực thi bỏ qua kiểm soát.
+Rotating signing secrets may be necessary when secrets are exposed, though it does not recall already-sent data or fix tenant/store authorization bugs. Remediation must target the root cause: authorization, state transitions, approval binding, races, or execution paths bypassing checks.
 
-## 14. Tiêu chí hoàn thành thiết kế
+## 14. Design completion criteria
 
-- Với subscription ACTIVE, chỉ ra được grant, endpoint proof, approval và cấu hình cụ thể đang cho phép gửi.
-- Với thay đổi nhạy cảm, chỉ ra được actor thực, revision trước/sau, quyết định quyền và audit đã commit cùng dữ liệu.
-- Với delivery, truy ngược được event, tenant, revision, endpoint và căn cứ cấp phép attempt.
-- Khi đổi URL, thu hẹp scope hoặc thu hồi, mô tả rõ số phận job đã xếp hàng và attempt đang chạy.
-- Khi request trùng, cạnh tranh hoặc pipeline log lỗi, dữ liệu nghiệp vụ và lịch sử giữ đúng bất biến đã công bố.
-- Audit, delivery và export không làm lộ secret hoặc dữ liệu khác tenant.
-- Job rà soát tạo finding có bằng chứng và khắc phục qua command được kiểm soát.
+- For any `ACTIVE` subscription, pinpoint the exact grant, endpoint proof, approval, and configuration authorizing sends.
+- For any sensitive change, pinpoint the real actor, before/after revisions, authorization decision, and audit committed alongside the data.
+- For any delivery, trace back to the event, tenant, revision, endpoint, and attempt authorization basis.
+- On URL changes, scope reductions, or revocations, clearly specify the fate of queued jobs and in-flight attempts.
+- Under duplicate requests, concurrency, or logging pipeline failures, business data and history preserve published invariants.
+- Audits, deliveries, and exports do not leak secrets or cross-tenant data.
+- Review jobs produce evidence-backed findings and remediate through controlled commands.

@@ -1,118 +1,118 @@
-# Impersonation expiration: hết hạn quyền thao tác thay người dùng
+# Impersonation Expiration: Expiring Delegated User Access
 
-## 1. Hết hạn impersonation bảo vệ điều gì?
+## 1. What Does Impersonation Expiration Protect?
 
-Trong chương **Impersonation**, impersonation là cơ chế cho phép một actor đã xác thực thao tác trong ngữ cảnh của một người dùng khác theo phạm vi được cấp. Ví dụ: nhân viên hỗ trợ xem giao diện hoặc kiểm tra một giỏ hàng của khách để xử lý sự cố.
+In the **Impersonation** chapter, impersonation is a mechanism that allows an authenticated actor to operate within the context of another user according to a granted scope. For example: a support agent views the interface or inspects a customer's shopping cart to resolve an incident.
 
-Impersonation expiration là việc chấm dứt quyền sử dụng ngữ cảnh đó khi đến thời hạn. Nó không chỉ là ẩn một thanh thông báo, xóa một cookie hoặc chờ một token biến mất khỏi trình duyệt.
+Impersonation expiration is the termination of permission to use that context when the deadline arrives. It is not merely hiding a notification bar, deleting a cookie, or waiting for a token to disappear from the browser.
 
-Sau deadline, hệ thống phải ngăn:
+After the deadline, the system must prevent:
 
-- Tiếp tục đọc dữ liệu của người dùng bằng phiên thao tác thay đã hết hạn.
-- Ghi dữ liệu dựa trên một lần kiểm tra quyền trước hạn.
-- Refresh token để âm thầm kéo dài quyền.
-- Phát lại request hoặc idempotency response nhằm vượt cửa sổ truy cập.
-- Giữ WebSocket, job nền hoặc đường tải dữ liệu hoạt động không giới hạn.
-- Tự chuyển sang quyền quản trị của actor rồi thực hiện lại thao tác cũ.
+- Continuing to read the user's data using an expired impersonation session.
+- Writing data based on a pre-expiration permission check.
+- Refreshing tokens to silently extend permissions.
+- Replaying requests or idempotency responses to bypass the access window.
+- Keeping WebSockets, background jobs, or data download channels active indefinitely.
+- Falling back to the actor's administrative permissions to re-execute the old operation.
 
-Đây là vấn đề bảo vệ quy tắc nghiệp vụ. Actor có thể vẫn đăng nhập hợp lệ trong cổng hỗ trợ, nhưng quyền thao tác thay một subject cụ thể đã kết thúc.
+This is a business-rule protection concern. The actor may still be validly logged into the support portal, yet permission to act on behalf of a specific subject has ended.
 
-Bài học tập trung vào deadline như một điều kiện cấp quyền phía máy chủ, gắn với đúng actor, subject, tenant, phiên đăng nhập gốc, hành động và đối tượng.
+This lesson focuses on the deadline as a server-side authorization condition bound to the exact actor, subject, tenant, parent login session, action, and object.
 
-## 2. Ví dụ và ranh giới danh tính
+## 2. Example and Identity Boundaries
 
-Giả sử nhân viên hỗ trợ A được phép mở phiên impersonation cho khách hàng U để xử lý vụ việc K.
+Suppose support agent A is permitted to open an impersonation session for customer U to handle case K.
 
-Chính sách minh họa:
+Illustrative policy:
 
-| Thành phần | Quy định |
+| Component | Rule |
 | --- | --- |
-| Actor | A, được xác thực bằng tài khoản nhân viên của chính mình |
-| Subject | U, người dùng được thao tác thay |
-| Tenant đích | Tenant chứa dữ liệu của U, phải nằm trong phạm vi hỗ trợ của A |
-| Lý do | Vụ việc K còn hiệu lực và cho phép loại truy cập này |
-| Thời hạn tuyệt đối | Tối đa 10 phút, còn bị giới hạn bởi các điều kiện cha |
-| Mặc định | Chỉ đọc những dữ liệu được chính sách cho phép |
-| Quyền ghi bổ sung | Chỉ khi có scope cụ thể, ví dụ sửa giỏ hàng còn ở trạng thái nháp |
-| Hành động bị cấm trong ví dụ | Thanh toán, đổi mật khẩu, thay MFA, cấp role, cấp thông tin đăng nhập dài hạn |
-| Kết thúc | Hết hạn, chủ động dừng hoặc bị thu hồi đều chặn việc sử dụng tiếp |
+| Actor | A, authenticated with their own employee account |
+| Subject | U, the user being acted on behalf of |
+| Target tenant | The tenant containing U's data, which must be within A's support scope |
+| Reason | Case K is valid and permits this type of access |
+| Absolute duration | Maximum 10 minutes, further capped by parent conditions |
+| Default | Read-only for data permitted by policy |
+| Additional write permission | Only when holding a specific scope, e.g., editing a cart still in draft state |
+| Prohibited actions in example | Checkout/payment, password change, MFA change, role assignment, issuing long-lived credentials |
+| Termination | Expiration, active stop, or revocation all block further use |
 
-Scope sửa giỏ hàng là một quyền bổ sung trong ví dụ, không phải quyền mặc định của mọi phiên hỗ trợ.
+The cart-editing scope is an additional permission in the example, not a default permission for every support session.
 
-Ba danh tính hoặc ngữ cảnh cần phân biệt:
+Three identities or contexts to distinguish:
 
-- **Actor:** A là người thực sự thực hiện.
-- **Subject:** U là người dùng có dữ liệu hoặc quyền nghiệp vụ được xét.
-- **Phiên đăng nhập gốc:** phiên xác thực của A mà phiên impersonation được ràng buộc vào.
+- **Actor:** A is the person actually performing the action.
+- **Subject:** U is the user whose data or business permissions are evaluated.
+- **Parent login session:** A's authentication session to which the impersonation session is bound.
 
-Không dùng thông tin đăng nhập thật của U để triển khai tính năng. Phiên impersonation không phải phiên khách hàng đã đăng nhập và không nên tạo ra mật khẩu, refresh token hoặc quyền đăng nhập dài hạn của U.
+Do not use U's real credentials to implement this feature. An impersonation session is not a logged-in customer session and should not generate U's passwords, refresh tokens, or long-lived login rights.
 
-Nhân viên hỗ trợ có thể thuộc một miền quản trị khác tenant đích. Khi đó máy chủ phải xác minh phạm vi hỗ trợ cho tenant đích, không tự coi quyền nhân viên là quyền xuyên mọi tenant.
+A support agent may belong to a different administrative domain than the target tenant. In that case, the server must verify support scope for the target tenant rather than assuming employee privileges span all tenants.
 
-## 3. Mô hình quyền khi đang impersonation
+## 3. Permission Model During Impersonation
 
-Một thao tác được phép cần thỏa đồng thời:
+A permitted operation must simultaneously satisfy:
 
 ~~~text
-actor được xác thực và phiên gốc còn hợp lệ
-AND actor còn quyền hỗ trợ cho tenant và subject này
-AND vụ việc hoặc căn cứ cấp quyền còn hợp lệ
-AND phiên impersonation đúng actor, subject và phiên gốc
-AND phiên impersonation còn hiệu lực
-AND hành động nằm trong scope impersonation
-AND subject được phép thực hiện hành động trên đối tượng
-AND các business invariants của thao tác vẫn đúng
+actor is authenticated and parent session is valid
+AND actor still has support permission for this tenant and subject
+AND case or authorization basis is still valid
+AND impersonation session matches actor, subject, and parent session
+AND impersonation session is still active
+AND action is within impersonation scope
+AND subject is permitted to perform the action on the object
+AND business invariants of the operation still hold
 ~~~
 
-Scope impersonation có thể hẹp hơn quyền của subject. Đồng thời, quyền quản trị của actor không được hợp với quyền của subject để tạo ra một quyền rộng hơn.
+The impersonation scope may be narrower than the subject's permissions. At the same time, the actor's administrative privileges must not be unioned with the subject's permissions to create broader access.
 
-Ví dụ:
+For example:
 
-- U không được xem đơn của khách khác thì A đang thao tác thay U cũng không được.
-- Scope chỉ cho đọc thì một request sửa giỏ hàng vẫn bị từ chối.
-- Giỏ đã khóa để thanh toán thì scope sửa giỏ không tự cho phép mở khóa.
-- Giá sản phẩm do máy chủ tính; actor không được sửa giá qua payload chỉ vì đang hỗ trợ.
-- A có role quản trị riêng không có nghĩa một endpoint impersonation được bỏ qua hạn chế của mode đó.
+- If U is not allowed to view another customer's order, A acting on behalf of U is not allowed either.
+- If the scope is read-only, a cart update request is still rejected.
+- If the cart is locked for checkout, the cart-edit scope does not automatically allow unlocking it.
+- Product prices are computed server-side; the actor cannot alter prices via payload just because they are providing support.
+- A holding a separate admin role does not mean an impersonation endpoint can bypass the mode's restrictions.
 
-Nếu sản phẩm có thao tác quản trị riêng, nó cần tuyến cấp quyền và audit riêng. Không âm thầm chuyển từ impersonation sang tuyến quản trị khi một điều kiện thất bại.
+If the product has separate administrative operations, they require separate authorization routes and audit trails. Never silently switch from impersonation to an admin route when a condition fails.
 
-## 4. Business invariants về thời hạn
+## 4. Business Invariants for Expiration
 
-Các invariant cốt lõi:
+Core invariants:
 
-1. Mỗi phiên impersonation gắn với một actor, một subject, một tenant đích và một phiên đăng nhập gốc xác định.
-2. Những liên kết đó không đổi sau khi phát hành.
-3. Deadline do máy chủ tính; client không được chọn hoặc ghi đè.
-4. Thời hạn không vượt trần chính sách và những deadline cha áp dụng.
-5. Token mới không được kéo dài phiên impersonation cũ.
-6. Phiên hết hạn hoặc đã thu hồi không được tự trở lại ACTIVE.
-7. Trạng thái ACTIVE trong DB không thay thế kiểm tra thời gian.
-8. Đúng tại deadline là hết hiệu lực.
-9. Mỗi quyết định có tác động phải kiểm tra thời gian tại điểm quyết định phù hợp.
-10. Retry không tạo tác động trùng và cũng không miễn kiểm tra phiên impersonation hiện hành.
-11. Kết thúc impersonation không đăng xuất hoặc đổi phiên đăng nhập thật của U.
-12. Audit giữ actor A và subject U riêng biệt.
+1. Each impersonation session is bound to one actor, one subject, one target tenant, and one specific parent login session.
+2. Those bindings do not change after issuance.
+3. The deadline is computed by the server; clients cannot choose or override it.
+4. Duration does not exceed policy caps or applicable parent deadlines.
+5. New tokens must not extend an old impersonation session.
+6. Expired or revoked sessions must not automatically return to ACTIVE.
+7. An ACTIVE status in the DB does not replace time checks.
+8. At the exact deadline, the session is expired.
+9. Every impactful decision must check time at the appropriate decision point.
+10. Retries neither create duplicate effects nor bypass active impersonation session checks.
+11. Ending impersonation does not log out or alter U's real login session.
+12. Audit logs keep actor A and subject U distinct.
 
-Một chính sách dựa trên thời điểm quyết định có thể dùng:
+A policy based on decision time may use:
 
 ~~~text
 started_at <= decision_time < effective_expires_at
 ~~~
 
-Nếu có thêm trạng thái, điều kiện đầy đủ còn yêu cầu state cho phép và mọi điều kiện cha còn hiệu lực.
+If state is also tracked, the full condition additionally requires an allowed state and all parent conditions remaining valid.
 
-Không dùng hai dấu bằng ở cả hai phía của ranh giới kết thúc:
+Do not use equality on both sides of the expiration boundary:
 
 ~~~text
-Còn hiệu lực: decision_time < effective_expires_at
-Đã hết hạn:   decision_time >= effective_expires_at
+Still valid: decision_time < effective_expires_at
+Expired:     decision_time >= effective_expires_at
 ~~~
 
-## 5. Tính deadline từ những giới hạn cha
+## 5. Computing the Deadline from Parent Constraints
 
-### 5.1. Deadline tuyệt đối khi phát hành
+### 5.1. Absolute Deadline at Issuance
 
-Ví dụ, máy chủ tính:
+For example, the server computes:
 
 ~~~text
 expires_at = min(
@@ -123,230 +123,230 @@ expires_at = min(
 )
 ~~~
 
-Chỉ đưa vào phép min những deadline thực sự áp dụng. Một căn cứ không có deadline cố định vẫn cần được kiểm tra trạng thái thu hồi và không làm mất trần thời gian của phiên impersonation.
+Include in `min` only deadlines that actually apply. A basis without a fixed deadline still requires revocation status checks and must not remove the impersonation session's duration cap.
 
-Ví dụ A mở phiên lúc 10:00:
+Example: A opens a session at 10:00:
 
-| Điều kiện | Deadline |
+| Condition | Deadline |
 | --- | --- |
-| Trần impersonation 10 phút | 10:10 |
-| Phiên đăng nhập gốc của A | 10:30 |
-| Quyền hỗ trợ tạm thời | 10:08 |
-| Quyền truy cập vụ việc K | 10:20 |
+| 10-minute impersonation cap | 10:10 |
+| A's parent login session | 10:30 |
+| Temporary support authorization | 10:08 |
+| Access to case K | 10:20 |
 
-Kết quả expires_at là 10:08. Không phát hành một token cho phép thao tác thay đến 10:10.
+The resulting `expires_at` is 10:08. Do not issue a token allowing delegated operations until 10:10.
 
-Tại 10:08:00 đúng bằng deadline, phiên đã hết hạn.
+At 10:08:00, right on the deadline, the session is already expired.
 
-### 5.2. Điều kiện cha có thể làm quyền kết thúc sớm hơn
+### 5.2. Parent Conditions Can End Access Earlier
 
-Ngoài deadline được cố định khi phát hành, một lần sử dụng vẫn cần xét điều kiện hiện hành:
+In addition to the deadline fixed at issuance, each use must still evaluate current conditions:
 
-- A bị vô hiệu hóa hoặc mất quyền hỗ trợ.
-- Phiên đăng nhập gốc bị thu hồi.
-- Quyền đối với vụ việc K bị rút.
-- Scope hoặc điều kiện truy cập không còn thỏa.
-- Subject bị vô hiệu hóa theo chính sách áp dụng cho tính năng này.
+- A is disabled or loses support permissions.
+- The parent login session is revoked.
+- Access to case K is withdrawn.
+- Scope or access conditions are no longer met.
+- The subject is disabled under the policy applicable to this feature.
 
-Các điều kiện đó có thể chấm dứt quyền trước expires_at.
+Those conditions can terminate access before `expires_at`.
 
-Nếu subject bị vô hiệu hóa nhưng bộ phận hỗ trợ vẫn cần điều tra hồ sơ, sản phẩm có thể cung cấp một tuyến đọc quản trị riêng. Không tự coi đó là lý do để tiếp tục một phiên impersonation trái chính sách.
+If the subject is disabled yet support still needs to investigate the record, the product may offer a separate administrative read route. Do not treat that as a reason to continue an impersonation session against policy.
 
-### 5.3. Gia hạn phiên đăng nhập gốc không gia hạn phiên cũ
+### 5.3. Extending the Parent Login Session Does Not Extend Old Sessions
 
-Một lần đăng nhập mới hoặc kéo dài phiên gốc không được tự nâng expires_at đã cấp cho impersonation.
+A new login or extension of the parent session must not automatically raise the `expires_at` issued for impersonation.
 
-Liên kết parent_actor_session_id phải cố định. Không tự chuyển phiên impersonation sang một phiên gốc mới khi A đăng nhập lại.
+The `parent_actor_session_id` binding must remain fixed. Do not automatically rebind an impersonation session to a new parent session when A logs in again.
 
-Đặc biệt, cần phân biệt hạn của access token dùng để gọi API với hạn tuyệt đối của phiên đăng nhập gốc. Việc luân chuyển access token trong cùng phiên không tự cấp thêm thời gian thao tác thay.
+In particular, distinguish the lifetime of an access token used to call APIs from the absolute lifetime of the parent login session. Rotating access tokens within the same session does not grant extra impersonation time.
 
-## 6. State machine và hết hạn logic
+## 6. State Machine and Logical Expiration
 
-Một mô hình vòng đời:
+A lifecycle model:
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> ACTIVE: Được cấp theo chính sách
-    ACTIVE --> ENDED: Actor chủ động dừng
-    ACTIVE --> REVOKED: Thu hồi quyền
-    ACTIVE --> EXPIRED: Đến hạn và được đánh dấu
+    [*] --> ACTIVE: Granted per policy
+    ACTIVE --> ENDED: Actor stops manually
+    ACTIVE --> REVOKED: Access revoked
+    ACTIVE --> EXPIRED: Deadline reached and marked
 ~~~
 
-Không có cạnh EXPIRED → ACTIVE hay REVOKED → ACTIVE. Nếu được phép mở một phiên mới, phải có quyết định phát hành mới, định danh mới và kiểm tra quyền mới.
+There is no transition from EXPIRED → ACTIVE or REVOKED → ACTIVE. If opening a new session is permitted, it requires a new issuance decision, a new identifier, and fresh authorization checks.
 
-Hai khái niệm cần phân biệt:
+Two concepts to distinguish:
 
-- **Hết hạn logic:** decision_time đã đạt deadline; quyền không còn dùng được.
-- **Trạng thái EXPIRED được lưu:** DB hoặc worker đã ghi nhận trạng thái kết thúc.
+- **Logical expiration:** `decision_time` has reached the deadline; access is no longer usable.
+- **Stored EXPIRED status:** The DB or a worker has recorded the terminated state.
 
-Một bản ghi có state = ACTIVE và expires_at trong quá khứ vẫn phải bị từ chối. Worker chậm không được kéo dài quyền.
+A record with `state = ACTIVE` and `expires_at` in the past must still be rejected. A slow worker must never extend access.
 
-API trạng thái nên tính hiệu lực hiện tại từ dữ liệu chuẩn, không trả “còn hoạt động” chỉ vì chưa chạy job dọn.
+Status APIs should compute current validity from authoritative data, not return "active" simply because a cleanup job has not run yet.
 
-Nếu hệ thống đánh dấu EXPIRED ngay khi phát hiện, cần chọn cách commit phù hợp. Ném một exception khiến transaction rollback sẽ hủy cả lần đánh dấu đó. Tuy nhiên, ngay cả khi chưa lưu được EXPIRED, quyết định từ chối vẫn phải dựa trên predicate thời gian.
+If the system marks EXPIRED immediately upon detection, an appropriate commit strategy is needed. Throwing an exception that rolls back the transaction will undo that state update as well. However, even if EXPIRED is not yet persisted, rejection must still rely on the time predicate.
 
-## 7. Thời điểm kiểm tra và nguồn đồng hồ
+## 7. Check Timing and Clock Source
 
-### 7.1. Request đến trước hạn chưa chắc được thực hiện
+### 7.1. A Request Arriving Before the Deadline May Still Be Denied
 
-Giả sử deadline là 10:08:00.000:
+Suppose the deadline is 10:08:00.000:
 
 ~~~text
-10:07:59.800  Request sửa giỏ hàng bắt đầu.
-10:07:59.850  Request chờ khóa giỏ hàng.
-10:08:00.100  Request có đủ khóa để quyết định.
+10:07:59.800  Cart update request begins.
+10:07:59.850  Request waits for lock on cart.
+10:08:00.100  Request acquires locks to decide.
 ~~~
 
-Theo chính sách của bài, request phải bị từ chối. Thời gian đã đọc lúc bắt đầu không chứng minh quyền còn hiệu lực sau khi chờ khóa.
+Under this lesson's policy, the request must be rejected. Time read at the start does not prove permission remains valid after waiting for locks.
 
-Một trình tự phù hợp:
+An appropriate sequence:
 
 ~~~text
-xác thực actor
--> vào transaction
--> xác định và bảo vệ điều kiện cha
--> khóa phiên impersonation
--> khóa đối tượng cần thao tác
--> kiểm tra quyền và dữ liệu hiện hành
--> lấy decision_time
--> kiểm tra deadline
--> ghi thay đổi và audit
+authenticate actor
+-> enter transaction
+-> identify and protect parent conditions
+-> lock impersonation session
+-> lock target object
+-> check current permissions and data
+-> obtain decision_time
+-> check deadline
+-> write changes and audit
 -> commit
 ~~~
 
-Nếu điều kiện phê duyệt hoặc scope thay đổi đồng thời, chúng cũng cần tham gia cơ chế nhất quán. Chỉ đọc trong transaction không tự làm điều kiện đó bất biến.
+If approval conditions or scope can change concurrently, they must also participate in the consistency mechanism. Simply reading inside a transaction does not make those conditions immutable.
 
-### 7.2. Quyết định và commit là hai mốc khác nhau
+### 7.2. Decision and Commit Are Two Distinct Moments
 
-Bài này chọn điều kiện còn hiệu lực tại thời điểm quyết định sau khi có đủ khóa.
+This lesson chooses validity at the decision time after acquiring required locks.
 
-Ví dụ quyết định lúc 10:07:59.999 và commit lúc 10:08:00.003 vẫn có thể hợp lệ theo hợp đồng đó. Không dùng giờ trả HTTP để thay accepted_at hoặc decision_time.
+For example, deciding at 10:07:59.999 and committing at 10:08:00.003 can still be valid under that contract. Do not use the HTTP response timestamp in place of `accepted_at` or `decision_time`.
 
-Nếu sản phẩm yêu cầu việc phát hành dữ liệu hay tác động thực tế phải xảy ra trước deadline, cần thêm kiểm soát tại chính điểm phát hành hoặc thực thi. Một lần kiểm tra trước commit không tự chứng minh yêu cầu nghiêm ngặt hơn.
+If a product requires data release or real-world side effects to occur strictly before the deadline, additional controls are needed at the exact release or execution point. A pre-commit check alone does not prove a stricter requirement.
 
-### 7.3. Đồng hồ do máy chủ chọn
+### 7.3. Server-Selected Clock
 
-Không tin now, clientSentAt hoặc expiresAt trong request. Đồng hồ đếm ngược trên UI chỉ phục vụ trải nghiệm.
+Do not trust `now`, `clientSentAt`, or `expiresAt` in the request. The UI countdown timer is only for user experience.
 
-Nên có một nguồn thời gian chuẩn trong miền quyết định, ví dụ thời gian thực của cơ sở dữ liệu sau khi đã lấy khóa. Phải phân biệt biểu thức trả:
+There should be one authoritative time source in the decision domain, such as the database's real time after acquiring locks. Distinguish expressions returning:
 
-- Thời điểm bắt đầu transaction.
-- Thời điểm bắt đầu câu lệnh.
-- Thời gian thực tại lúc được đánh giá.
+- Transaction start time.
+- Statement start time.
+- Real wall-clock time at evaluation.
 
-Không mặc định một hàm tên “current time” có ngữ nghĩa phù hợp. Implementation phải được kiểm chứng trên hệ quản trị đang dùng.
+Do not assume a function named "current time" has the desired semantics. The implementation must be verified on the target database engine.
 
-UTC giúp thống nhất biểu diễn instant nhưng không tự đồng bộ đồng hồ. Hệ thống còn cần theo dõi sai lệch và phản ứng khi nguồn thời gian mất độ tin cậy.
+UTC standardizes instant representation but does not synchronize clocks on its own. The system also needs drift monitoring and a response when the time source loses reliability.
 
-Độ chính xác khi lưu, ký token và so sánh cũng phải thống nhất. Không cắt riêng now xuống giây trong khi deadline giữ mili giây, vì cách đó có thể tạo thêm một khoảng chấp nhận muộn.
+Precision when storing, signing tokens, and comparing must also align. Do not truncate `now` to seconds while keeping milliseconds on the deadline, as doing so can introduce a late acceptance window.
 
-## 8. Refresh, idle timeout và việc mở phiên mới
+## 8. Refresh, Idle Timeout, and Opening New Sessions
 
-### 8.1. Refresh không phải gia hạn impersonation
+### 8.1. Refresh Is Not Extending Impersonation
 
-Nếu có access token riêng cho mode này, thời hạn của token không được vượt deadline của phiên và những giới hạn áp dụng.
+If there is a dedicated access token for this mode, the token's lifetime must not exceed the session deadline and applicable limits.
 
-Khi refresh hoặc cấp lại token, máy chủ vẫn phải kiểm tra:
+When refreshing or re-issuing a token, the server must still check:
 
-- Đúng actor, subject, tenant và parent session.
-- Phiên impersonation còn hiệu lực.
-- Điều kiện hỗ trợ hiện hành còn thỏa.
-- Scope không mở rộng.
-- Deadline tuyệt đối giữ nguyên.
+- Exact actor, subject, tenant, and parent session.
+- Impersonation session is still valid.
+- Current support conditions still hold.
+- Scope is not expanded.
+- Absolute deadline remains unchanged.
 
-Không làm:
+Do not do:
 
 ~~~text
-Mỗi lần refresh:
-    expires_at = now + 10 phút
+On every refresh:
+    expires_at = now + 10 minutes
 ~~~
 
-Một client có thể gọi liên tục và giữ quyền mãi.
+A client could call repeatedly and hold access forever.
 
-Refresh token còn tồn tại cũng không chứng minh còn quyền refresh. Đặc biệt, không trả refresh token đăng nhập của U cho A để sử dụng sau khi mode hỗ trợ kết thúc.
+An existing refresh token also does not prove permission to refresh remains. In particular, never return U's login refresh token to A for use after support mode ends.
 
-### 8.2. Idle timeout là giới hạn bổ sung
+### 8.2. Idle Timeout Is an Additional Cap
 
-Nếu chính sách có thời gian không hoạt động tối đa:
+If policy specifies a maximum inactivity duration:
 
 ~~~text
 effective_expires_at = min(
-    expires_at tuyệt đối,
+    absolute expires_at,
     last_qualifying_activity_at + idle_timeout,
-    những deadline cha hiện hành áp dụng
+    applicable current parent deadlines
 )
 ~~~
 
-Cập nhật last_qualifying_activity_at không được làm thay đổi expires_at tuyệt đối.
+Updating `last_qualifying_activity_at` must not alter the absolute `expires_at`.
 
-Cần định nghĩa hoạt động nào được tính. Ví dụ này chỉ tính một số thao tác nghiệp vụ được máy chủ chấp nhận, không tính:
+Which activities count must be defined. This example only counts specific server-accepted business operations, excluding:
 
-- Polling trạng thái phiên.
-- Refresh token.
-- Ping giữ kết nối.
-- Request bị từ chối.
-- Phát lại kết quả idempotency.
+- Session status polling.
+- Token refresh.
+- Keep-alive pings.
+- Rejected requests.
+- Idempotency result replays.
 
-Nếu client tự khai lastActivityAt, người dùng có thể kéo dài phiên hoặc ghi thời điểm tương lai.
+If the client self-reports `lastActivityAt`, a user could extend the session or supply a future timestamp.
 
-Kiểm tra idle deadline và cập nhật hoạt động phải nhất quán khi có nhiều request. Một phiên đã hết idle timeout không được hồi sinh chỉ vì request mới đến và ghi last activity trước khi kiểm tra.
+Checking the idle deadline and updating activity must be consistent under concurrent requests. An idle-expired session must not be revived simply because a new request arrives and writes `last activity` before the check.
 
-### 8.3. Mở phiên mới là quyết định mới
+### 8.3. Opening a New Session Is a New Decision
 
-Có thể cho phép A mở một phiên mới sau khi phiên trước kết thúc, nhưng cần kiểm tra lại quyền, vụ việc, subject, scope và các giới hạn phát hành.
+A may be permitted to open a new session after the previous one ends, but permissions, case validity, subject, scope, and issuance limits must be re-verified.
 
-Nếu sản phẩm cần giới hạn tổng thời gian thao tác thay theo vụ việc hoặc actor, phải có quota hoặc chính sách bổ sung. Giới hạn 10 phút mỗi session không tự ngăn việc mở hàng trăm session liên tiếp.
+If the product needs to cap total impersonation duration per case or actor, additional quotas or policies are required. A 10-minute cap per session does not prevent opening hundreds of consecutive sessions.
 
-Một retry của thao tác tạo phiên với cùng idempotency key nên nhận lại quyết định tạo ban đầu. Nếu phiên đó đã hết hạn, không âm thầm tạo một phiên mới bằng cùng key.
+A retry of session creation with the same idempotency key should receive the original creation decision. If that session has already expired, do not silently create a new session with the same key.
 
-Đăng nhập lại, refresh, mở tab khác hoặc request thất bại không phải căn cứ tự động mở lại impersonation.
+Re-logging in, refreshing, opening another tab, or a failed request is not grounds to automatically reopen impersonation.
 
-## 9. Dữ liệu phiên và transaction bảo vệ thao tác
+## 9. Session Data and Transactions Protecting Operations
 
-### 9.1. Bản ghi quyền thao tác thay
+### 9.1. Delegated Access Record
 
-Một impersonation_session có thể chứa:
+An `impersonation_session` may contain:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| session_id | Định danh phiên thao tác thay |
-| actor_id | Người thực sự được cấp quyền |
-| subject_id | Người dùng đích |
-| target_tenant_id | Phạm vi dữ liệu đích |
-| parent_actor_session_id | Phiên đăng nhập gốc đã cấp căn cứ |
-| support_authorization_id | Quyền hỗ trợ hoặc quyết định cấp quyền liên quan |
-| case_id | Vụ việc làm căn cứ |
-| allowed_actions | Scope được máy chủ cấp |
-| started_at, expires_at | Khoảng thời gian tuyệt đối |
-| last_qualifying_activity_at | Hoạt động được tính cho idle timeout nếu có |
-| state, row_version | Vòng đời và kiểm soát ghi |
-| ended_at, end_reason | Dấu vết kết thúc |
+| `session_id` | Identifier of the impersonation session |
+| `actor_id` | The person actually granted access |
+| `subject_id` | Target user |
+| `target_tenant_id` | Target data scope |
+| `parent_actor_session_id` | Parent login session providing the basis |
+| `support_authorization_id` | Related support permission or authorization decision |
+| `case_id` | Supporting case reference |
+| `allowed_actions` | Server-granted scope |
+| `started_at`, `expires_at` | Absolute time window |
+| `last_qualifying_activity_at` | Activity counted toward idle timeout, if applicable |
+| `state`, `row_version` | Lifecycle and write control |
+| `ended_at`, `end_reason` | Termination trail |
 
-Định danh phiên không phải bí mật đủ để cấp quyền. Biết session_id vẫn phải chứng minh đúng actor, phiên gốc và điều kiện hiện hành.
+The session identifier is not a secret sufficient to grant access. Knowing `session_id` still requires proving the right actor, parent session, and current conditions.
 
-Không cho một API sửa subject_id hoặc parent_actor_session_id của phiên ACTIVE. Chuyển sang khách hàng khác phải là quyết định mới có quyền, thời hạn và audit riêng.
+Do not allow an API to modify `subject_id` or `parent_actor_session_id` of an ACTIVE session. Switching to another customer must be a new decision with its own authorization, deadline, and audit.
 
-Không cần gắn phiên hỗ trợ vào cookie đăng nhập thật của U. Điều đó dễ làm việc dừng hỗ trợ ảnh hưởng nhầm tới phiên khách hàng.
+Do not attach the support session to U's real login cookie. Doing so easily causes ending support to mistakenly affect the customer's session.
 
-### 9.2. Phạm vi nhất quán
+### 9.2. Consistency Scope
 
-Ví dụ transaction dưới đây giả sử dữ liệu phiên gốc, quyền hỗ trợ, impersonation session, đối tượng và idempotency có thể được bảo vệ trong cùng một cơ sở dữ liệu hoặc miền nhất quán tương đương.
+The transaction example below assumes parent session data, support permissions, impersonation session, target object, and idempotency can be protected within the same database or equivalent consistency domain.
 
-Một thứ tự khóa minh họa:
+An illustrative locking order:
 
-1. Bản ghi idempotency.
-2. Phiên đăng nhập gốc và những hàng thẩm quyền hỗ trợ cần kiểm tra.
-3. Phiên impersonation.
-4. Đối tượng nghiệp vụ.
-5. Các hàng quota hoặc tổng hợp nếu có.
+1. Idempotency record.
+2. Parent login session and support authority rows requiring checks.
+3. Impersonation session.
+4. Business object.
+5. Quota or aggregate rows, if any.
 
-Mọi luồng dừng, thu hồi và thực thi phải theo giao thức chung đối với các hàng cùng được sử dụng. Nếu chính sách đòi subject còn hoạt động hoặc vụ việc còn cho phép truy cập, dữ liệu quyết định các điều kiện đó cũng cần được bảo vệ thích hợp.
+All stop, revocation, and execution flows must follow a common protocol for shared rows. If policy requires the subject to remain active or the case to still permit access, the data determining those conditions must also be appropriately protected.
 
-Nếu IAM hoặc quyền hỗ trợ nằm ở một dịch vụ khác, không mặc định một lần HTTP check sẽ commit nguyên tử với DB nghiệp vụ. Cần thiết kế ngữ nghĩa phiên bản, độ mới và thu hồi đáp ứng mức bảo đảm đã chọn.
+If IAM or support permissions reside in another service, do not assume an HTTP check commits atomically with the business DB. Versioning, freshness, and revocation semantics meeting the chosen assurance level must be designed.
 
-### 9.3. Mã giả Java: cập nhật giỏ hàng trong scope được cấp
+### 9.3. Java Pseudocode: Updating Cart Within Granted Scope
 
-Đây là trường hợp phiên đã được cấp thêm scope UPDATE_CART. Nó không áp dụng cho phiên chỉ đọc.
+This is the case where the session has been granted the additional `UPDATE_CART` scope. It does not apply to read-only sessions.
 
 ~~~java
 CartUpdateResult updateCart(
@@ -402,373 +402,373 @@ CartUpdateResult updateCart(
 }
 ~~~
 
-Hợp đồng đi kèm:
+Accompanying contract:
 
-- Đây là mã giả; các API là abstraction của ứng dụng.
-- Tất cả thay đổi local liên quan dùng cùng connection và transaction.
-- tx.required chỉ trả thành công ra ngoài sau commit.
-- lockCurrentContext đọc lại và bảo vệ những điều kiện cần nhất quán.
-- Actor không lấy từ body; subject và tenant lấy từ context đã được xác minh.
-- requireLiveAt kiểm tra state, deadline tuyệt đối, idle deadline nếu có và các deadline cha áp dụng.
-- Thời gian được lấy sau khi đã chờ những khóa cần thiết, không phải thời gian khởi tạo transaction.
-- updateIfCurrent kiểm tra revision và số hàng cập nhật; thất bại phải rollback.
-- recordQualifyingActivity không thay đổi expires_at tuyệt đối.
-- Replay chỉ được trả sau các kiểm tra phiên hiện hành và quyền đọc kết quả; nó không làm mới idle timeout.
-- Giá tính phía máy chủ, không nhận giá đã sửa từ client.
-- Không gọi dịch vụ mạng chậm khi đang giữ khóa.
+- This is pseudocode; the APIs are application abstractions.
+- All related local changes use the same connection and transaction.
+- `tx.required` only returns success outward after commit.
+- `lockCurrentContext` re-reads and protects conditions requiring consistency.
+- Actor is not taken from the body; subject and tenant come from the verified context.
+- `requireLiveAt` verifies state, absolute deadline, idle deadline if applicable, and applicable parent deadlines.
+- Time is obtained after waiting for necessary locks, not at transaction initialization.
+- `updateIfCurrent` checks revision and updated row count; failure must roll back.
+- `recordQualifyingActivity` does not change absolute `expires_at`.
+- Replay is only returned after active session and result-read permission checks; it does not refresh the idle timeout.
+- Price is computed server-side, never accepting client-modified prices.
+- Do not call slow network services while holding locks.
 
-Ví dụ chọn từ chối bằng lỗi nếu phiên không còn hiệu lực, không bắt buộc ghi EXPIRED trong transaction đó. Trạng thái lưu có thể được dọn sau; predicate thời gian vẫn phải chặn ngay.
+The example chooses to reject with an error if the session is no longer valid, without requiring writing EXPIRED in that transaction. Stored state can be cleaned up later; the time predicate must still block immediately.
 
-### 9.4. Không cache một lần cho phép thành quyền vĩnh viễn
+### 9.4. Do Not Cache a One-Time Allow into Permanent Permission
 
-Middleware có thể kiểm tra sớm để loại request sai, nhưng một kết quả hợp lệ lúc bắt đầu không thay thế kiểm tra cuối tại thao tác cần bảo vệ.
+Middleware can check early to reject bad requests, but a valid result at the start does not replace final verification at the protected operation.
 
-Không truyền authorized = true xuống một hàng đợi rồi dùng nó nhiều phút sau. Một snapshot context có thể hỗ trợ ghi audit, nhưng không tự là quyền thực thi mới sau deadline.
+Do not pass `authorized = true` down to a queue and use it minutes later. A context snapshot can aid audit logging, but is not on its own a fresh execution authorization after the deadline.
 
-Trong Java, tránh sửa một đối tượng Authentication dùng chung thành danh tính U rồi để nó tồn tại qua request khác. Nếu dùng context theo request hoặc ThreadLocal, phải dọn và truyền ngữ cảnh async một cách có kiểm soát. Worker nhận context cũ vẫn phải áp dụng quy tắc hiệu lực tại điểm thực thi.
+In Java, avoid mutating a shared `Authentication` object to U's identity and letting it persist across other requests. If using per-request or `ThreadLocal` context, clean up and propagate async context in a controlled manner. Workers receiving an old context must still enforce validity rules at execution time.
 
-## 10. Idempotency khi impersonation đã hết hạn
+## 10. Idempotency When Impersonation Has Expired
 
-### 10.1. Không thực hiện lại và không tiết lộ thêm
+### 10.1. Do Not Re-Execute and Do Not Leak More
 
-Tình huống:
-
-~~~text
-10:07:59.900  Cập nhật giỏ hàng thành công, commit.
-10:08:00.100  Client mất phản hồi, retry cùng key.
-10:08:00.100  Phiên impersonation đã hết hạn.
-~~~
-
-Hệ thống phải bảo toàn kết quả của lần đầu và không cập nhật giỏ lần nữa. Tuy nhiên, theo chính sách của bài, endpoint impersonation cũng không tiếp tục trả dữ liệu của U bằng phiên đã hết hạn.
-
-Kết quả phù hợp là lỗi phiên hết hạn cho lần retry, trong khi bản ghi nghiệp vụ và idempotency của lần trước vẫn được giữ.
-
-Nếu sản phẩm cần cho nhân viên tra cứu biên nhận sau đó, cung cấp một tuyến kiểm tra riêng dựa trên quyền actor hiện hành và dữ liệu được phép xem. Không tái sử dụng phiên đã hết hạn như một quyền đọc vô thời hạn.
-
-Đây là hai yêu cầu đồng thời:
+Scenario:
 
 ~~~text
-retry không gây tác động lần hai
-AND retry không miễn kiểm tra quyền truy cập hiện hành
+10:07:59.900  Cart update succeeds, commits.
+10:08:00.100  Client loses response, retries with same key.
+10:08:00.100  Impersonation session has expired.
 ~~~
 
-Không đưa nhánh return cachedResponse lên trước mọi kiểm tra impersonation chỉ vì đó là cách xử lý idempotency của một endpoint thông thường.
+The system must preserve the first attempt's result and not update the cart again. However, under this lesson's policy, the impersonation endpoint also stops returning U's data through an expired session.
 
-### 10.2. Key phải gắn với ngữ cảnh
+The appropriate outcome is an expired-session error on the retry, while the business record and previous idempotency entry remain intact.
 
-Không để key của A thao tác thay U được dùng để lấy phản hồi của một phiên khác hoặc một subject khác.
+If the product needs agents to look up receipts afterward, provide a separate inspection route based on the actor's current permissions and permitted data. Do not reuse an expired session as an indefinite read permission.
 
-Namespace và fingerprint nên ràng buộc các thành phần phù hợp:
+These are two simultaneous requirements:
 
-- Actor đã xác thực.
-- Tenant đích.
+~~~text
+retry does not cause a second side effect
+AND retry does not bypass current access permission checks
+~~~
+
+Do not place `return cachedResponse` ahead of all impersonation checks just because that is how idempotency is handled on a normal endpoint.
+
+### 10.2. Keys Must Be Bound to Context
+
+Do not let a key from A acting for U be used to retrieve responses from another session or another subject.
+
+The namespace and fingerprint should bind the appropriate components:
+
+- Authenticated actor.
+- Target tenant.
 - Impersonation session.
-- Loại thao tác.
-- Nội dung nghiệp vụ, đối tượng và revision liên quan.
+- Operation type.
+- Business payload, target object, and relevant revision.
 
-Same key với payload khác phải bị từ chối xung đột. Nội dung subject hoặc tenant không được lấy tùy ý từ client để tra phản hồi của người khác.
+The same key with a different payload must be rejected as a conflict. Subject or tenant identifiers must not be arbitrarily taken from the client to look up someone else's response.
 
-Đọc trạng thái key trong nội bộ transaction không có nghĩa được phép trả nội dung cho caller. Quyền truy cập phải được kiểm tra trước khi phát phản hồi.
+Reading key status inside a transaction does not mean permission to return the contents to the caller. Access permission must be checked before returning the response.
 
-### 10.3. Đổi mode không phải lý do retry tự động
+### 10.3. Mode Switching Is Not Grounds for Automatic Retry
 
-Sau khi hết hạn, không tự gửi lại request với:
+After expiration, do not automatically re-send the request with:
 
-- Quyền actor bình thường.
-- Một impersonation session mới.
-- Subject khác.
-- Key mới nhằm né lỗi.
+- Normal actor permissions.
+- A new impersonation session.
+- Another subject.
+- A new key to evade the error.
 
-Nếu người dùng chủ động mở phiên mới rồi thử một hành động mới, ràng buộc nghiệp vụ vẫn phải bảo vệ tác động trùng. Idempotency gắn với session khác không tự nhận diện hai request là cùng một ý định.
+If the user actively opens a new session and attempts a new action, business constraints must still protect against duplicate effects. Idempotency bound to a different session will not automatically recognize two requests as the same intent.
 
-Với thao tác không tự idempotent, cần định danh nghiệp vụ hoặc ràng buộc duy nhất thích hợp. Trong ví dụ giỏ hàng, expectedRevision giúp ngăn áp dụng lại một thay đổi trên revision cũ; nó không thay thế mọi cơ chế chống trùng của các nghiệp vụ khác.
+For operations that are not naturally idempotent, business identifiers or appropriate unique constraints are needed. In the cart example, `expectedRevision` helps prevent re-applying a change on an old revision; it does not replace all deduplication mechanisms across other business domains.
 
-## 11. Dừng mode và trở về ngữ cảnh actor
+## 11. Ending the Mode and Returning to Actor Context
 
-### 11.1. Dừng impersonation không đăng xuất khách hàng
+### 11.1. Ending Impersonation Does Not Log Out the Customer
 
-Khi A chọn “Dừng thao tác thay”, server xác minh quyền sở hữu phiên hoặc quyền thu hồi tương ứng, rồi kết thúc phiên đó.
+When A selects "Stop impersonating", the server verifies session ownership or corresponding revocation rights, then terminates that session.
 
-Không:
+Do not:
 
-- Xóa phiên đăng nhập thật của U.
-- Đổi mật khẩu hoặc vô hiệu hóa tài khoản U.
-- Tạo một phiên đăng nhập U mới.
-- Chuyển sang một subject được truyền trong redirect.
-- Dùng dữ liệu trong browser để khôi phục danh tính có đặc quyền.
+- Delete U's real login session.
+- Change the password or disable U's account.
+- Create a new U login session.
+- Switch to a subject passed in a redirect.
+- Use browser-stored data to restore a privileged identity.
 
-Phiên đăng nhập gốc của A có thể vẫn còn hiệu lực. UI có thể đưa A về khu vực hỗ trợ sau một thao tác chuyển mode rõ ràng, qua ngữ cảnh actor đã được server xác thực.
+A's parent login session may still be valid. The UI can return A to the support area after an explicit mode switch via the server-authenticated actor context.
 
-### 11.2. Endpoint dừng sau khi đã hết hạn
+### 11.2. Stop Endpoint After Expiration
 
-Có thể cho phép actor đã xác thực gọi một endpoint dừng hoặc xem metadata tối thiểu của chính phiên mình sau khi deadline qua.
+An authenticated actor may be allowed to call a stop endpoint or view minimal metadata of their own session after the deadline passes.
 
-Đây là quyền quản lý phiên theo actor, không phải tiếp tục thao tác thay U. Endpoint này không được trả giỏ hàng, đơn hàng hoặc dữ liệu subject ngoài phạm vi riêng được cấp.
+This is actor-level session management permission, not continuing to act on behalf of U. This endpoint must not return carts, orders, or subject data outside its specifically granted scope.
 
-Lệnh dừng nên idempotent: phiên đã ENDED, EXPIRED hoặc REVOKED thì trả trạng thái kết thúc phù hợp, không mở lại. Audit giữ được nguyên nhân kết thúc thực tế.
+The stop command should be idempotent: a session already ENDED, EXPIRED, or REVOKED returns the appropriate terminal status without reopening. Audit logs retain the actual termination reason.
 
-Nếu actor đã đăng xuất, mọi thao tác impersonation gắn với phiên gốc đó phải bị chặn theo chính sách; việc dọn bản ghi có thể do hệ thống thực hiện.
+If the actor has logged out, all impersonation operations tied to that parent session must be blocked per policy; record cleanup can be handled by the system.
 
-### 11.3. Không fallback khi tham chiếu impersonation lỗi
+### 11.3. Do Not Fall Back When the Impersonation Reference Fails
 
-Nếu request được gửi trong mode impersonation nhưng session đã hết hạn hoặc không hợp lệ, trả lỗi rõ ràng sau khi xác minh quyền nhận thông tin lỗi.
+If a request is sent in impersonation mode but the session is expired or invalid, return a clear error after verifying permission to receive error details.
 
-Không làm:
+Do not do:
 
 ~~~text
-Không xác minh được impersonation:
-    bỏ context này
-    chạy lại bằng role ADMIN của actor
+Unable to verify impersonation:
+    discard this context
+    rerun using actor's ADMIN role
 ~~~
 
-Cách đó biến hết hạn thành một đường nâng quyền, đồng thời khiến audit phản ánh sai ý định của thao tác.
+That turns expiration into a privilege escalation path and causes audit logs to misrepresent the operation's intent.
 
-Client cũng không nên tự retry một lệnh ghi dưới mode khác. Một thao tác chuyển mode phải là quyết định mới, không thay đổi âm thầm cơ sở cấp quyền của request đã gửi.
+The client should also not automatically retry a write command under another mode. Switching modes must be a new decision, never silently altering the authorization basis of an already-submitted request.
 
-## 12. Browser, nhiều tab và cache
+## 12. Browsers, Multiple Tabs, and Caching
 
-### 12.1. UI hỗ trợ người dùng nhận biết mode
+### 12.1. UI Helps Users Recognize the Mode
 
-Giao diện nên thể hiện rõ:
+The interface should clearly indicate:
 
-- A đang thao tác thay U.
-- Tenant hoặc phạm vi đích.
-- Scope chính và deadline.
-- Cách kết thúc mode.
+- A is acting on behalf of U.
+- Target tenant or scope.
+- Primary scope and deadline.
+- How to end the mode.
 
-Đồng hồ đếm ngược giúp tránh thao tác sát hạn nhưng server vẫn là nơi quyết định.
+A countdown timer helps avoid acting right near the deadline, though the server remains the authority.
 
-Khi nhận lỗi hết hạn, UI dừng gửi hành động impersonation, đóng hoặc làm mới các thành phần liên quan và cho phép trở về ngữ cảnh actor theo luồng được thiết kế. Không chỉ ẩn banner trong khi API vẫn mang session cũ.
+Upon receiving an expiration error, the UI stops sending impersonation actions, closes or refreshes relevant components, and allows returning to the actor context via the designed flow. Do not just hide the banner while APIs still carry the old session.
 
-### 12.2. Nhiều tab cần ngữ cảnh rõ ràng
+### 12.2. Multiple Tabs Require Clear Context
 
-Nếu một cookie toàn trình duyệt chỉ chứa “subject hiện tại”, việc tab thứ nhất đổi khách có thể khiến tab thứ hai gửi lệnh trên khách khác.
+If a browser-wide cookie only holds the "current subject", switching customers in the first tab can cause the second tab to issue commands against the wrong customer.
 
-Nên có tham chiếu mode rõ ràng cho từng request hoặc ngữ cảnh tab, với server xác minh actor, subject và tenant tương ứng. Cơ chế cụ thể tùy kiến trúc nhưng không được dựa vào một biến toàn cục mơ hồ.
+There should be an explicit mode reference per request or tab context, with the server verifying the corresponding actor, subject, and tenant. The specific mechanism depends on architecture, but must not rely on an ambiguous global variable.
 
-Dừng một phiên phải chặn đúng phiên đó. Nếu chính sách muốn dừng mọi phiên của actor, cần thao tác và căn cứ rõ ràng.
+Stopping one session must block that exact session. If policy requires stopping all sessions of an actor, it needs an explicit action and basis.
 
-Các endpoint dùng cookie vẫn cần bảo vệ request theo cơ chế chống giả mạo và quản lý phiên của ứng dụng. Thêm impersonation không được làm mất những kiểm soát hiện có.
+Cookie-based endpoints still require request protections under the application's anti-forgery and session management mechanisms. Adding impersonation must not weaken existing controls.
 
-### 12.3. Cache phải phân biệt actor và subject
+### 12.3. Caches Must Distinguish Actor and Subject
 
-Không dùng một cache key chỉ theo URL cho các phản hồi có thể khác nhau giữa actor, subject, tenant và mode. Một phản hồi của U không được trả cho một ngữ cảnh khác vì URL giống nhau.
+Do not use a URL-only cache key for responses that can differ by actor, subject, tenant, and mode. A response for U must never be served to another context because the URL matches.
 
-Dữ liệu nhạy cảm cần chính sách cache phù hợp. Sau khi kết thúc mode, UI nên loại bỏ dữ liệu subject còn giữ trong state hoặc cache phía ứng dụng để tránh hiển thị nhầm.
+Sensitive data requires appropriate caching policies. After ending the mode, the UI should purge subject data held in application state or cache to prevent accidental display.
 
-Điều đó không thể thu hồi dữ liệu đã được người dùng hợp lệ nhận trước đó. Mục tiêu của expiry là chặn việc cấp quyền và phát hành dữ liệu mới theo hợp đồng, không phải xóa ngược mọi bản sao đã tồn tại.
+This cannot recall data a legitimate user already received earlier. The goal of expiration is to block new authorization and data issuance per contract, not retroactively erase all existing copies.
 
-## 13. WebSocket, stream, job và đường tải dữ liệu
+## 13. WebSockets, Streams, Jobs, and Download Paths
 
-### 13.1. Handshake hợp lệ không cấp quyền vô hạn
+### 13.1. A Valid Handshake Does Not Grant Infinite Access
 
-Một WebSocket được mở trước deadline có thể tiếp tục sống sau deadline. Nếu server chỉ xác thực khi handshake, client giữ được kênh đọc hoặc ghi ngoài thời hạn.
+A WebSocket opened before the deadline can remain alive past the deadline. If the server only authenticates during the handshake, the client keeps a read or write channel beyond the time limit.
 
-Cần quy định và thực thi:
+It is necessary to specify and enforce:
 
-- Kiểm tra thời hạn tại các thông điệp hoặc tác động được bảo vệ.
-- Chặn sự kiện mới khi quyền hết hiệu lực.
-- Hủy đăng ký hoặc đóng kết nối theo chính sách.
-- Không dựa duy nhất vào timer phía browser.
+- Checking the deadline on protected messages or side effects.
+- Blocking new events when permissions expire.
+- Unsubscribing or closing connections per policy.
+- Not relying solely on browser-side timers.
 
-Timer đóng kết nối phía server hỗ trợ vận hành, nhưng kiểm tra thời gian ở đường xử lý vẫn cần thiết để chịu được trễ lịch chạy.
+Server-side connection-closing timers aid operations, but time checks on the processing path remain necessary to tolerate scheduling delays.
 
-Với luồng dữ liệu dài, chọn đơn vị quyết định phù hợp như mỗi thông điệp hoặc mỗi đợt phát hành. Khi đòi chặn dữ liệu mới sau hạn, cần kiểm tra trước khi server phát đơn vị dữ liệu đó; không thể lấy thời điểm client nhận gói tin làm mốc mà server kiểm soát hoàn toàn.
+For long-lived data streams, choose an appropriate decision unit such as each message or each batch emission. When new data must be blocked after expiration, check before the server emits that data unit; client packet arrival time cannot be used as the server-controlled boundary.
 
-### 13.2. Job được tạo trước hạn chưa chắc được chạy sau hạn
+### 13.2. A Job Created Before the Deadline May Not Run After the Deadline
 
-Một job mang yêu cầu thực hiện thao tác thay U sau này phải kiểm tra lại quyền theo chính sách khi thực thi. Không coi việc enqueue trước hạn là quyền vô thời hạn.
+A job carrying a request to perform an action on behalf of U later must re-verify permissions per policy at execution time. Do not treat enqueuing before the deadline as indefinite authorization.
 
-Phân biệt hai trường hợp:
+Distinguish two cases:
 
-| Công việc | Ý nghĩa |
+| Task | Meaning |
 | --- | --- |
-| Gửi thông báo về một thay đổi đã commit hợp lệ | Hệ quả của quyết định đã ghi |
-| Job thực hiện một thay đổi chưa được quyết định | Một hành động mới cần điều kiện cấp quyền tương ứng |
+| Sending a notification about a validly committed change | Consequence of a recorded decision |
+| Job executing an undecided change | A new action requiring corresponding authorization conditions |
 
-Consumer của thông báo cần xác minh sự kiện và chống xử lý trùng. Consumer của hành động mới còn phải kiểm tra phiên hoặc một quyền thực thi riêng được thiết kế rõ ràng.
+Notification consumers must verify events and prevent duplicate processing. Consumers for new actions must also verify the session or a clearly designed separate execution authorization.
 
-Không tạo một job dài hạn chỉ để đưa tác động ra ngoài đường kiểm tra impersonation.
+Do not create a long-lived job just to move side effects outside impersonation checks.
 
-### 13.3. Token tải file có thể vượt deadline
+### 13.3. File Download Tokens Can Outlive the Deadline
 
-Nếu phiên hỗ trợ được phép tạo đường tải có chữ ký, thời hạn của đường tải phải được thiết kế cùng hợp đồng impersonation.
+If the support session is allowed to generate signed download links, the link's expiration must be designed alongside the impersonation contract.
 
-Một URL còn dùng được sau khi phiên hết hạn có thể trở thành quyền truy cập độc lập ngoài ý muốn. Chỉ rút ngắn exp của token không tự hỗ trợ thu hồi ngay nếu nơi nhận không kiểm tra trạng thái phiên.
+A URL that remains usable after the session expires can become an unintended independent access path. Merely shortening the token's `exp` does not support immediate revocation if the receiver does not check session status.
 
-Có thể cần:
+It may be necessary to:
 
-- Cấm loại artifact đó trong mode này.
-- Dùng proxy kiểm tra phiên hiện hành trước khi phát dữ liệu.
-- Hoặc cấp một quyền độc lập hẹp với thời hạn và ngữ nghĩa thu hồi được chính sách cho phép.
+- Prohibit that type of artifact in this mode.
+- Use a proxy that checks the active session before serving data.
+- Or issue a narrow independent grant with lifetime and revocation semantics permitted by policy.
 
-Trong chính sách minh họa chỉ đọc hạn chế, không mặc định cho phép xuất hàng loạt, cấp API key hoặc tạo quyền tải dài hạn. Những hành động đó cần quyết định riêng, không suy ra từ quyền xem một màn hình.
+In the illustrative restricted read-only policy, do not allow bulk exports, API key issuance, or long-lived download grants by default. Those actions require separate decisions, not inference from permission to view a screen.
 
-## 14. Những thiết kế dễ làm expiry mất tác dụng
+## 14. Designs That Easily Defeat Expiration
 
-| Thiết kế | Lỗi nghiệp vụ | Hướng xử lý |
+| Design | Business Flaw | Remediation |
 | --- | --- | --- |
-| Hết giờ chỉ ẩn banner | Server vẫn cho gọi API | Kiểm tra deadline phía máy chủ |
-| Chỉ nhìn state = ACTIVE | Worker chậm kéo dài quyền | Kiểm tra cả trạng thái và thời gian |
-| Refresh đặt lại TTL từ now | Có thể giữ mode vô hạn | Deadline tuyệt đối bất biến |
-| Token còn hạn thì coi hợp lệ | Bỏ qua session hoặc điều kiện cha đã kết thúc | Kiểm tra theo hợp đồng trạng thái hiện hành |
-| Chỉ kiểm tra đầu request | Chờ khóa qua deadline vẫn ghi | Quyết định lại sau khi có đủ khóa |
-| Return idempotency response trước kiểm tra phiên | Rò rỉ dữ liệu qua phản hồi cũ | Kiểm tra quyền hiện hành trước replay |
-| Context lỗi thì fallback sang actor | Request đổi sang tuyến đặc quyền | Từ chối mode lỗi, chuyển mode rõ ràng |
-| Copy credential của U | Quyền sống ngoài session hỗ trợ | Dùng context impersonation có giới hạn |
-| Dừng hỗ trợ bằng logout U | Làm ảnh hưởng phiên khách hàng thật | Kết thúc đúng impersonation session |
-| WebSocket chỉ kiểm tra handshake | Kênh vẫn đọc hoặc ghi sau hạn | Kiểm soát thông điệp và đóng theo chính sách |
-| Job giữ snapshot authorized | Thực hiện muộn bằng quyền cũ | Kiểm tra lúc thực thi hoặc quyền riêng |
-| Cache không có mode và subject | Trả dữ liệu nhầm ngữ cảnh | Phân vùng cache và kiểm tra truy cập |
+| Timeout only hides banner | Server still allows API calls | Enforce deadline server-side |
+| Checking only `state = ACTIVE` | Slow worker extends access | Check both state and time |
+| Refresh resets TTL from `now` | Mode can be kept indefinitely | Immutable absolute deadline |
+| Valid token treated as valid session | Ignores ended session or parent condition | Verify against current state contract |
+| Checking only at request start | Lock wait past deadline still writes | Re-decide after acquiring locks |
+| Returning idempotency response before session check | Data leak via stale response | Check current permission before replay |
+| Context error falls back to actor | Request switches to privileged route | Reject bad mode, switch mode explicitly |
+| Copying U's credentials | Access outlives support session | Use bounded impersonation context |
+| Ending support by logging out U | Disrupts real customer session | End only the impersonation session |
+| WebSocket checks handshake only | Channel still reads or writes past limit | Control messages and close per policy |
+| Job holds `authorized` snapshot | Executes late using stale rights | Check at execution time or separate grant |
+| Cache lacks mode and subject | Serves data to wrong context | Partition cache and verify access |
 
-## 15. Kiểm thử ranh giới và tình huống tấn công
+## 15. Boundary Testing and Attack Scenarios
 
-### 15.1. Ma trận kiểm thử
+### 15.1. Test Matrix
 
-| Tình huống | Điều cần chứng minh |
+| Scenario | What Must Be Proven |
 | --- | --- |
-| Ngay trước deadline | Có thể thực hiện nếu đủ mọi điều kiện khác |
-| Đúng deadline | Bị từ chối |
-| Ngay sau deadline | Bị từ chối, không phụ thuộc worker |
-| State vẫn ACTIVE nhưng quá giờ | Không đọc hoặc ghi bằng phiên đó |
-| Request bắt đầu trước hạn, lấy khóa sau hạn | Dùng thời gian quyết định mới và từ chối |
-| Quyết định trước hạn, commit sau hạn | Theo hợp đồng đã chọn, không nhầm với giờ trả HTTP |
-| Parent actor session hết hạn sớm hơn | Phiên impersonation không vượt parent |
-| Parent session bị thu hồi trước deadline | Chặn thao tác mới |
-| Actor đăng nhập lại | Phiên cũ không tự gắn parent mới |
-| Actor mất quyền hỗ trợ | Không tiếp tục dựa vào token cũ |
-| Vụ việc mất quyền truy cập | Áp dụng điều kiện cha hiện hành |
-| Subject không còn thỏa chính sách | Không dùng impersonation để bỏ hạn chế |
-| Client sửa expiresAt hoặc now | Không thay đổi deadline hoặc đồng hồ chuẩn |
-| Refresh liên tục | Không thay expires_at tuyệt đối |
-| Ping hoặc polling trạng thái | Không làm mới idle timeout theo ví dụ |
-| Request idle đã hết hạn đến rồi ghi activity | Không hồi sinh phiên |
-| Cấp lại token | Token không vượt deadline hiệu lực |
-| Tạo phiên retry cùng key sau khi phiên cũ hết hạn | Không tự mở phiên mới |
-| Retry sau commit, trước hết hạn | Có thể trả kết quả cũ nếu còn quyền |
-| Retry sau commit, sau hết hạn | Chặn truy cập theo mode, không gây tác động mới |
-| Key trùng khác payload hoặc context | Không lấy nhầm phản hồi |
-| Key mới cho cùng tác động cũ | Ràng buộc revision hoặc nghiệp vụ ngăn tác động trùng |
-| Sai actor, subject hoặc tenant | Không dùng được session tham chiếu |
-| Scope chỉ đọc gửi lệnh ghi | Bị từ chối dù session còn hạn |
-| Sửa giá hoặc bỏ bước checkout | Các business invariants vẫn được giữ |
-| Dừng phiên hỗ trợ | Không đăng xuất U |
-| Session hết hạn và actor có role ADMIN | Không fallback rồi thực hiện lệnh cũ |
-| Hai tab thao tác hai subject | Không đổi nhầm ngữ cảnh giữa tab |
-| WebSocket đi qua deadline | Không tiếp tục tác động bằng quyền đã kết thúc |
-| Job chạy sau deadline | Theo quy tắc thực thi, không dùng snapshot vô hạn |
-| Link tải hoặc artifact phát sinh | Không tạo cửa truy cập dài hơn quyền đã được cấp |
-| Cache trả dữ liệu sau chuyển mode | Không rò dữ liệu sang actor hoặc subject khác |
+| Just before deadline | Succeeds if all other conditions are met |
+| Exactly at deadline | Rejected |
+| Just after deadline | Rejected, independent of worker |
+| State still ACTIVE but past time | Cannot read or write using that session |
+| Request starts before deadline, acquires lock after | Uses fresh decision time and rejects |
+| Decision before deadline, commit after | Follows chosen contract, not confused with HTTP response time |
+| Parent actor session expires earlier | Impersonation session does not outlive parent |
+| Parent session revoked before deadline | Blocks new operations |
+| Actor logs in again | Old session does not auto-bind to new parent |
+| Actor loses support permission | Cannot continue using old token |
+| Case loses access permission | Current parent condition is enforced |
+| Subject no longer meets policy | Impersonation cannot bypass restriction |
+| Client alters `expiresAt` or `now` | Does not alter deadline or authoritative clock |
+| Repeated refreshes | Does not alter absolute `expires_at` |
+| Pings or status polling | Does not refresh idle timeout per example |
+| Idle-expired request arrives and writes activity | Does not revive session |
+| Token re-issuance | Token does not exceed effective deadline |
+| Session creation retry with same key after old session expired | Does not auto-open a new session |
+| Retry after commit, before expiration | Can return old result if still authorized |
+| Retry after commit, after expiration | Blocks mode access, causes no new side effect |
+| Duplicate key with different payload or context | Does not retrieve wrong response |
+| New key for same old effect | Revision or business constraint prevents duplicate effect |
+| Wrong actor, subject, or tenant | Cannot use the session reference |
+| Read-only scope sends write command | Rejected even while session is valid |
+| Price tampering or skipping checkout steps | Business invariants still hold |
+| Ending support session | Does not log out U |
+| Session expired and actor has ADMIN role | Does not fall back and execute old command |
+| Two tabs acting on two subjects | No cross-tab context confusion |
+| WebSocket crosses deadline | Cannot continue effects under ended permission |
+| Job runs after deadline | Follows execution rules, no indefinite snapshot |
+| Generated download links or artifacts | Do not create access longer than granted permission |
+| Cache returns data after mode switch | No data leak to another actor or subject |
 
-### 15.2. Kiểm thử đồng thời
+### 15.2. Concurrency Testing
 
-Dùng nhiều connection thật trên hệ quản trị mục tiêu để kiểm tra:
+Use multiple real connections against the target database engine to test:
 
-- Thu hồi parent session đua với cập nhật giỏ.
-- Dừng impersonation đua với một lệnh ghi.
-- Request chờ khóa đối tượng qua deadline.
-- Hai request cạnh tranh cập nhật hoạt động và kiểm tra idle timeout.
-- Refresh đua với thu hồi.
-- Retry sau lỗi deadlock hoặc rollback.
+- Parent session revocation racing with cart update.
+- Ending impersonation racing with a write command.
+- Request waiting on object lock past the deadline.
+- Two requests racing to update activity and check idle timeout.
+- Refresh racing with revocation.
+- Retries after deadlock or rollback errors.
 
-Một cách điều phối:
+One coordination pattern:
 
-1. Transaction A giữ khóa đối tượng.
-2. B bắt đầu trước deadline và bị chặn.
-3. Cho thời điểm quyết định vượt deadline bằng cơ chế kiểm thử phù hợp.
-4. Nhả khóa A.
-5. Khẳng định B không dùng timestamp cũ để cập nhật dữ liệu.
+1. Transaction A holds the object lock.
+2. B starts before the deadline and gets blocked.
+3. Advance decision time past the deadline using an appropriate test mechanism.
+4. Release A's lock.
+5. Verify B does not use a stale timestamp to update data.
 
-Cần kiểm thử cả implementation lấy giờ thật của DB. Mock timeSource không phát hiện được một hàm đang trả giờ bắt đầu transaction.
+The implementation that retrieves the real DB time must also be tested. Mocking `timeSource` will not catch a function returning transaction start time.
 
-Dùng barrier, latch hoặc cơ chế điều phối để chạm đúng điểm cạnh tranh, thay vì chỉ gửi request tuần tự hoặc sleep ngẫu nhiên.
+Use barriers, latches, or coordination primitives to hit exact contention points, rather than just sending sequential requests or sleeping randomly.
 
-### 15.3. Dữ liệu cần kiểm tra sau commit
+### 15.3. Data to Verify After Commit
 
-Không chỉ dựa vào HTTP 200 hoặc 403. Sau mỗi kịch bản cần kiểm tra:
+Do not rely solely on HTTP 200 or 403. After each scenario, verify:
 
-- Thay đổi nghiệp vụ chỉ tồn tại nếu quyết định hợp lệ.
-- Không có thay đổi riêng lẻ sau rollback.
-- Revision và số tiền khớp dữ liệu máy chủ.
-- Deadline tuyệt đối không tăng do refresh, replay hoặc activity.
-- Audit ghi đúng actor, subject, tenant và session.
-- Không có kết quả idempotency mới trỏ đến một tác động chưa commit.
-- Retry không trừ quota hoặc gây tác động thêm lần nữa.
-- Phiên U thật và các phiên hỗ trợ không liên quan không bị kết thúc nhầm.
+- Business changes exist only if the decision was valid.
+- No partial changes remain after rollback.
+- Revisions and monetary amounts match server data.
+- Absolute deadline did not increase due to refresh, replay, or activity.
+- Audit records accurate actor, subject, tenant, and session.
+- No new idempotency result points to an uncommitted side effect.
+- Retries do not deduct quota or cause effects a second time.
+- U's real session and unrelated support sessions are not mistakenly terminated.
 
-Đối soát nhiều bảng cần một ảnh chụp nhất quán hoặc cơ chế đồng bộ phù hợp. Không đọc hai phần dữ liệu ở hai phía của một commit rồi kết luận có sai lệch.
+Reconciling multiple tables requires a consistent snapshot or appropriate synchronization. Do not read two parts of data on opposite sides of a commit and conclude there is a discrepancy.
 
-## 16. Audit và phản hồi khi hết hạn
+## 16. Audit and Responses Upon Expiration
 
-Audit một phiên nên giữ:
+Session audit logs should retain:
 
-- Ai yêu cầu và ai được cấp quyền.
-- Subject, tenant và vụ việc.
+- Who requested and who was granted access.
+- Subject, tenant, and case.
 - Parent actor session.
-- Scope, căn cứ và phiên bản chính sách.
-- started_at, expires_at và các deadline đã giới hạn việc cấp.
-- Thời điểm và lý do kết thúc.
-- Actor nào đã dừng hoặc thu hồi.
-- Các quyết định có tác động cùng decision_time.
-- Những lần thử dùng phiên sau khi kết thúc.
+- Scope, basis, and policy version.
+- `started_at`, `expires_at`, and deadlines that constrained issuance.
+- Time and reason for termination.
+- Which actor stopped or revoked it.
+- Impactful decisions along with `decision_time`.
+- Attempts to use the session after termination.
 
-Không ghi log như thể U trực tiếp thao tác. Một thay đổi cần nhận diện được A là actor và U là subject, cùng session_id dùng để cấp quyền.
+Do not log as if U directly acted. A change must identify A as actor and U as subject, along with the authorizing `session_id`.
 
-Không ghi token, cookie, bí mật ký hoặc toàn bộ dữ liệu nhạy cảm của subject. Quyền xem audit là một quyền riêng.
+Do not log tokens, cookies, signing secrets, or full sensitive subject data. Permission to view audit logs is a separate permission.
 
-Metric hữu ích gồm:
+Useful metrics include:
 
-- Số phiên đang hiệu lực theo nhóm phạm vi.
-- Tỷ lệ hết hạn, chủ động dừng và bị thu hồi.
-- Lần thử dùng phiên quá hạn.
-- Request chờ khóa qua deadline.
-- Refresh hoặc activity có dấu hiệu kéo dài quyền bất thường.
-- Sai actor, sai subject và sai parent session.
-- Kết nối dài hoặc job chưa kết thúc đúng hợp đồng.
-- Độ trễ cập nhật trạng thái và vô hiệu hóa cache.
+- Number of active sessions by scope group.
+- Rates of expiration, manual stop, and revocation.
+- Attempts to use expired sessions.
+- Requests waiting on locks past the deadline.
+- Refreshes or activity showing signs of abnormal access extension.
+- Wrong actor, wrong subject, and wrong parent session attempts.
+- Long-lived connections or jobs not terminated per contract.
+- Latency of status updates and cache invalidation.
 
-Không dùng mọi session_id hoặc subject_id làm nhãn metric có số lượng giá trị không giới hạn. Dùng metric tổng hợp và log được kiểm soát cho điều tra cụ thể.
+Do not use every `session_id` or `subject_id` as an unbounded metric label. Use aggregate metrics and controlled logs for specific investigations.
 
-Phản hồi hết hạn nên rõ để client dừng mode, chẳng hạn mã nghiệp vụ IMPERSONATION_EXPIRED. Không tiết lộ thông tin của session thuộc actor khác cho người chỉ đoán được ID.
+Expiration responses should be clear so the client exits the mode, such as business code `IMPERSONATION_EXPIRED`. Do not leak information about another actor's session to someone merely guessing IDs.
 
-Nếu một thay đổi đã commit trước khi hết hạn nhưng client chưa nhận kết quả, thông báo không nên khẳng định thay đổi chắc chắn chưa xảy ra. Hệ thống cần cách đối soát qua một tuyến có quyền phù hợp thay vì hướng dẫn client gửi lại mù quáng.
+If a change committed before expiration yet the client did not receive the result, the message must not claim the change definitely did not occur. The system needs a reconciliation path with appropriate permissions rather than instructing the client to retry blindly.
 
-## 17. Tự phân tích một phiên hỗ trợ
+## 17. Self-Analyzing a Support Session
 
-Phiên S thuộc actor A, subject U, parent P, expires_at = 10:08:00.000.
+Session S belongs to actor A, subject U, parent P, `expires_at = 10:08:00.000`.
 
-| Tình huống | Cách xử lý đúng trong ví dụ |
+| Scenario | Correct Handling in Example |
 | --- | --- |
-| A refresh token lúc 10:07:59 | Không được cấp quyền vượt 10:08 |
-| API nhận request lúc 10:07:59.900, quyết định lúc 10:08:00.010 | Hết hạn; thời điểm gửi không cứu được quyền |
-| Bản ghi S còn ACTIVE lúc 10:09 vì worker dừng | Vẫn từ chối |
-| Giỏ đã cập nhật trước hạn, retry sau hạn | Không ghi lại; endpoint impersonation từ chối truy cập theo S |
-| A đăng nhập lại thành P2 | S vẫn gắn P, không tự hồi sinh |
-| UI ẩn banner nhưng giữ WebSocket cũ | Server vẫn phải chặn quyền đã kết thúc |
-| A chọn dừng S | Không đăng xuất tài khoản U |
-| Request S lỗi nhưng A có quyền quản trị riêng | Không tự thực hiện lại dưới quyền quản trị |
-| Một thông báo về thay đổi đã commit được gửi sau hạn | Xử lý theo quyết định đã ghi, không cấp thao tác thay mới |
-| Một job muốn sửa dữ liệu U sau hạn | Cần điều kiện thực thi hợp lệ, không dùng S đã hết hạn |
+| A refreshes token at 10:07:59 | Must not grant access past 10:08 |
+| API receives request at 10:07:59.900, decides at 10:08:00.010 | Expired; arrival time does not save permission |
+| Record S is still ACTIVE at 10:09 because worker stopped | Still reject |
+| Cart updated before deadline, retried after deadline | Do not write again; impersonation endpoint denies access via S |
+| A logs in again as P2 | S remains bound to P, does not auto-revive |
+| UI hides banner but keeps old WebSocket | Server must still block ended access |
+| A chooses to stop S | Do not log out U's account |
+| S request fails yet A has separate admin role | Do not auto-re-execute under admin privileges |
+| Notification of a committed change is sent after deadline | Process per recorded decision, do not grant new impersonation action |
+| Job wants to modify U's data after deadline | Requires valid execution condition, cannot use expired S |
 
-Nếu các thành phần đưa ra kết luận khác nhau cho những trường hợp này, hệ thống có thể đang dùng nhiều định nghĩa “phiên còn hiệu lực” cùng lúc.
+If different components reach different conclusions for these cases, the system may be using multiple definitions of "valid session" simultaneously.
 
-## 18. Checklist áp dụng
+## 18. Implementation Checklist
 
-- Actor, subject, tenant đích và parent actor session có tách biệt rõ không?
-- Có tạo quyền impersonation riêng thay vì sao chép credential của subject không?
-- Deadline có do máy chủ cấp và bị chặn bởi các giới hạn cha không?
-- Refresh, activity hoặc đăng nhập lại có vô tình kéo dài phiên cũ không?
-- Quy tắc idle timeout có định nghĩa hoạt động được tính không?
-- Đúng tại deadline có bị coi là hết hạn ở mọi đường xử lý không?
-- Có kiểm tra cả state và thời gian, không phụ thuộc worker không?
-- Thời gian quyết định có lấy sau khi chờ khóa bằng nguồn chuẩn không?
-- Điều kiện actor, parent, vụ việc và subject hiện hành có được tái xác minh không?
-- Scope impersonation có hẹp hơn hoặc bằng quyền được phép, không hợp thêm role quản trị không?
-- Object ownership, trạng thái, giá và các bước phê duyệt có vẫn được bảo vệ không?
-- Idempotency replay có phải qua kiểm tra phiên và quyền hiện hành không?
-- Kết thúc mode có tránh logout khách hàng và tránh fallback đặc quyền không?
-- Nhiều tab, cache và context async có giữ đúng actor và subject không?
-- WebSocket, stream, job và link tải có cùng hợp đồng thời hạn không?
-- Audit có chứng minh được ai thao tác thay ai, theo phiên nào và tại instant nào không?
+- Are actor, subject, target tenant, and parent actor session clearly separated?
+- Is dedicated impersonation access created instead of copying the subject's credentials?
+- Is the deadline issued by the server and capped by parent constraints?
+- Can refresh, activity, or re-login accidentally extend an old session?
+- Does the idle timeout rule define qualifying activities?
+- Is the exact deadline treated as expired across all processing paths?
+- Are both state and time checked without depending on a worker?
+- Is decision time obtained after waiting on locks using an authoritative source?
+- Are current actor, parent, case, and subject conditions re-verified?
+- Is impersonation scope less than or equal to permitted rights without merging admin roles?
+- Are object ownership, state, pricing, and approval steps still protected?
+- Must idempotency replays pass active session and current permission checks?
+- Does ending the mode avoid logging out the customer and avoid privilege fallback?
+- Do multiple tabs, caches, and async contexts preserve the right actor and subject?
+- Do WebSockets, streams, jobs, and download links share the same expiration contract?
+- Can audit logs prove who acted on behalf of whom, under which session, and at what instant?
 
-Một phiên impersonation an toàn chỉ cho phép thao tác thay trong cửa sổ và phạm vi đã cấp. Khi quyền đó kết thúc, mọi tuyến sử dụng phải ngừng dựa vào nó, trong khi các quyết định đã commit và danh tính actor thật vẫn được bảo toàn để đối soát.
+A safe impersonation session only permits acting within the granted window and scope. When that access ends, all usage paths must stop relying on it, while committed decisions and the real actor's identity remain preserved for reconciliation.

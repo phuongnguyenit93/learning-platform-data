@@ -1,271 +1,271 @@
 # Support request velocity
 
-## 1. Vì sao luồng hỗ trợ cần giới hạn nghiệp vụ?
+## 1. Why do support workflows need business-logic limits?
 
-**Support request velocity** là tốc độ phát sinh các hành động trong luồng yêu cầu hỗ trợ: tạo ticket, gửi phản hồi, mở lại yêu cầu, tải tệp và kích hoạt thông báo. Bảo vệ luồng này đòi hỏi nhìn vào lượng công việc và hiệu ứng được tạo ra, thay vì chỉ đếm số lần gọi một URL.
+**Support request velocity** is the rate at which actions occur within a support request workflow: creating tickets, sending replies, reopening requests, uploading files, and triggering notifications. Protecting this workflow requires looking at the actual workload and side effects generated, rather than merely counting calls to a URL.
 
-Một request tạo ticket có thể đồng thời:
+A single ticket creation request can simultaneously:
 
-- Ghi dữ liệu và lưu tệp đính kèm.
-- Tạo việc trong hàng đợi phân loại, quét tệp hoặc tìm kiếm.
-- Gửi thư xác nhận và thông báo cho người theo dõi.
-- Phân công nhân viên, khởi động thời hạn phản hồi và chiếm thời gian xử lý.
+- Write data and store attachments.
+- Enqueue work for triage, file scanning, or search indexing.
+- Send confirmation emails and notify followers.
+- Assign agents, start response-time SLAs, and consume handling time.
 
-Giả sử mỗi ticket cần trung bình sáu phút phân loại ban đầu. Một trăm ticket không cần thiết có thể tạo ra khoảng mười giờ công phân loại, dù API chỉ mất vài giây để nhận chúng. Đây là ví dụ giả định để thấy tài nguyên nghiệp vụ có thể cạn trước tài nguyên máy chủ.
+Suppose each ticket requires an average of six minutes of initial triage. One hundred unnecessary tickets can generate roughly ten hours of triage work, even though the API only takes a few seconds to accept them. This hypothetical example illustrates how business resources can be exhausted long before server resources.
 
-Trong chương **Rate Limit Abuse**, chủ đề này gắn trực tiếp với bảo vệ quy tắc nghiệp vụ: ai được yêu cầu hỗ trợ cho đối tượng nào, hành động nào tạo công việc mới, trạng thái nào được chuyển, và một retry được phép tạo bao nhiêu hiệu ứng. Mục tiêu là duy trì khả năng tiếp nhận và xử lý yêu cầu hợp lệ, kể cả khi có lạm dụng tự động.
+In the **Rate Limit Abuse** chapter, this topic connects directly to protecting business rules: who may request support for which object, which actions create new work, which state transitions are permitted, and how many side effects a single retry may produce. The goal is to preserve the ability to receive and process legitimate requests, even under automated abuse.
 
-OWASP API4 đề cập cả tài nguyên hạ tầng lẫn dịch vụ trả phí theo lần gọi như email, SMS và cuộc gọi. Luồng hỗ trợ có thể tiêu thụ đồng thời các tài nguyên đó; xem [OWASP API4:2023 — Unrestricted Resource Consumption](https://api-security.owasp.org/editions/2023/en/0xa4-unrestricted-resource-consumption/).
+OWASP API4 covers both infrastructure resources and pay-per-call services such as email, SMS, and external calls. Support workflows can consume all of those simultaneously; see [OWASP API4:2023 — Unrestricted Resource Consumption](https://api-security.owasp.org/editions/2023/en/0xa4-unrestricted-resource-consumption/).
 
-Sau bài học, người học cần có khả năng xây dựng bất biến cho tốc độ yêu cầu hỗ trợ, chọn khóa giới hạn đáng tin, xử lý retry và cạnh tranh, rồi kiểm thử cả ticket, hàng đợi và thông báo phát sinh.
+After this lesson, learners should be able to formulate invariants for support request velocity, select trustworthy rate-limit keys, handle retries and concurrency, and test tickets, queues, and resulting notifications together.
 
-## 2. Xác định đơn vị cần đếm
+## 2. Identifying the units to count
 
-Không phải mọi request có cùng chi phí. Cũng không phải mọi request đều tạo một ticket mới.
+Not every request has the same cost, and not every request creates a new ticket.
 
-| Đơn vị | Ví dụ | Kiểm soát phù hợp |
+| Unit | Examples | Appropriate controls |
 |---|---|---|
-| Request tiếp nhận | Gọi API, phát lại webhook, polling trạng thái | Ngân sách request, kích thước đầu vào, timeout |
-| Ticket mới | Tạo một yêu cầu xử lý độc lập | Giới hạn tạo mới theo chủ thể và tenant |
-| Phản hồi | Thêm nội dung vào ticket đang có | Giới hạn theo người gửi và ticket |
-| Mở lại ticket | Chuyển yêu cầu đã giải quyết về trạng thái cần xử lý | Kiểm tra trạng thái, quyền và ngân sách tạo lại công việc |
-| Yêu cầu đang hoạt động | Ticket thuộc các trạng thái được định nghĩa là chưa hoàn tất | Quota số lượng tồn tại, cập nhật theo transaction |
-| Tệp đính kèm | Tải ảnh, tài liệu, tệp ghi lỗi | Giới hạn số tệp, byte, thời gian và công việc xử lý |
-| Thông báo ra ngoài | Thư xác nhận, nhắc việc, SMS | Ngân sách theo sự kiện, người nhận, tenant và nhà cung cấp |
+| Incoming request | API calls, webhook replays, status polling | Request budgets, input size caps, timeouts |
+| New ticket | Creating an independent support case | Creation limits per principal and tenant |
+| Reply | Adding content to an existing ticket | Limits per sender and per ticket |
+| Ticket reopen | Moving a resolved request back to active handling | State checks, authorization, and work-recreation budgets |
+| Active requests | Tickets in states defined as unresolved | Active-count quotas, updated transactionally |
+| Attachments | Uploading images, documents, error logs | Limits on file count, bytes, duration, and processing jobs |
+| Outbound notifications | Confirmation emails, reminders, SMS | Budgets per event, recipient, tenant, and provider |
 
-Cần phân biệt ba đại lượng:
-
-```text
-Tốc độ đầu vào: số hành động mới trong một khoảng thời gian.
-Số công việc đang tồn tại: lượng yêu cầu chưa hoàn tất tại một thời điểm.
-Tốc độ xử lý: số công việc worker hoặc nhân viên hoàn thành theo thời gian.
-```
-
-Một tài khoản tạo một ticket mỗi giờ vẫn có thể tích lũy quá nhiều yêu cầu chưa xử lý. Ngược lại, một khách hàng có nhiều vấn đề độc lập thật sự không nên bị xem là lạm dụng chỉ vì có nhiều ticket đang mở. Quota và quy trình ngoại lệ cần phản ánh loại dịch vụ, hợp đồng và năng lực vận hành.
-
-## 3. Mô hình lạm dụng và ranh giới tin cậy
-
-Một kịch bản thường gặp là phía gọi tạo nhiều yêu cầu có nội dung gần giống nhau, đổi tiêu đề hoặc dùng nhiều kênh để tránh bộ đếm. Họ có thể dùng tài khoản hợp lệ; xác thực thành công chưa chứng minh số công việc được tạo là hợp lý.
-
-Các tình huống cần xem xét gồm:
-
-1. **Tràn hàng đợi:** tạo ticket nhanh hơn khả năng phân loại, làm yêu cầu thật phải chờ.
-2. **Khuếch đại thông báo:** mỗi phản hồi gửi thư đến nhiều người theo dõi hoặc tạo cuộc gọi dịch vụ trả phí.
-3. **Lạm dụng danh tính người khác:** điền email của nạn nhân để gửi thư hàng loạt hoặc làm đầy quota của họ.
-4. **Né giới hạn qua đối tượng:** liên tục tạo ticket mới khi ticket cũ đã chạm giới hạn phản hồi.
-5. **Né giới hạn qua kênh:** chia lưu lượng giữa web, di động, email và API đối tác.
-6. **Lạm dụng chuyển trạng thái:** đóng rồi mở lại để tạo thông báo, làm mới SLA hoặc đưa ticket lên đầu hàng đợi.
-7. **Retry có hiệu ứng lặp:** một lần gửi từ khách hàng bị biến thành nhiều ticket vì timeout, webhook phát lại hoặc worker chạy lại.
-
-Ranh giới tin cậy cần được xác định rõ:
-
-- `customerId`, `tenantId`, `priority`, `assignee` hoặc `status` do client gửi không tự trở thành dữ liệu được phép dùng.
-- Ticket ID không phải bằng chứng về quyền xem hoặc quyền phản hồi ticket.
-- Một dịch vụ email đã xác thực webhook chỉ chứng minh nguồn webhook theo hợp đồng tích hợp. Điều đó không tự chứng minh người gửi thư được quyền thao tác mọi ticket được nhắc trong thư.
-- Địa chỉ email ở trường `From`, nội dung trích dẫn và header nhận diện luồng không tự là quyền truy cập vào nội dung riêng tư.
-- Mã thông báo chống bot là một tín hiệu; nó không cấp thêm quyền với ticket hoặc loại bỏ quota nghiệp vụ.
-
-## 4. Viết các bất biến cụ thể
-
-Một chính sách có thể bắt đầu từ các bất biến sau:
+Three distinct quantities must be separated:
 
 ```text
-Chỉ chủ thể được phép mới được tạo hoặc phản hồi yêu cầu cho đối tượng liên quan.
-Mọi kênh tạo cùng loại công việc phải đi qua chính sách nghiệp vụ chung.
-Số hành động mới được chấp nhận không vượt ngân sách đã định nghĩa.
-Số ticket đang hoạt động không vượt quota nếu nghiệp vụ có áp dụng quota đó.
-Một thao tác idempotent chỉ tạo tối đa một kết quả nghiệp vụ tương ứng.
-Retry của sự kiện không tự nhân số thông báo hoặc thay đổi trạng thái.
-Client không thể tự tăng ưu tiên, thêm người nhận hoặc chọn nhân viên trái quyền.
+Input rate: number of new actions within a time window.
+Active backlog: volume of unresolved requests at a given moment.
+Processing rate: number of items completed by workers or staff over time.
 ```
 
-Ví dụ chính sách minh họa cho một loại tài khoản đã xác thực:
+An account creating one ticket per hour can still accumulate too many unresolved requests. Conversely, a customer experiencing multiple genuinely independent issues should not be treated as abusive merely for having several open tickets. Quotas and exception workflows should reflect service tiers, contracts, and operational capacity.
 
-| Phạm vi | Chính sách giả định | Lưu ý |
+## 3. Abuse models and trust boundaries
+
+A common scenario is a caller submitting many nearly identical requests, altering titles, or switching channels to evade counters. They may use a valid account; successful authentication does not prove the volume of work created is legitimate.
+
+Scenarios to consider include:
+
+1. **Queue flooding:** creating tickets faster than triage capacity, forcing real requests to wait.
+2. **Notification amplification:** each reply sends emails to many followers or triggers paid service calls.
+3. **Abusing someone else's identity:** entering a victim's email address to spam them or exhaust their quota.
+4. **Object-hopping evasion:** repeatedly creating new tickets once an existing ticket hits its reply limit.
+5. **Channel-splitting evasion:** distributing traffic across web, mobile, email, and partner APIs.
+6. **State-transition abuse:** closing and reopening tickets to trigger notifications, reset SLAs, or push tickets to the top of the queue.
+7. **Retries with duplicate side effects:** a single customer submission turns into multiple tickets due to timeouts, webhook replays, or worker retries.
+
+Trust boundaries must be explicitly defined:
+
+- Client-supplied `customerId`, `tenantId`, `priority`, `assignee`, or `status` do not automatically become authorized data.
+- A ticket ID is not proof of permission to view or reply to a ticket.
+- An email service verifying a webhook proves only the webhook source under the integration contract. It does not prove the email sender is authorized to act on every ticket referenced in the message.
+- The email address in the `From` field, quoted body text, and thread headers do not grant access to private content.
+- An anti-bot token is a signal; it does not grant additional ticket permissions or bypass business quotas.
+
+## 4. Writing concrete invariants
+
+A policy can start from the following invariants:
+
+```text
+Only authorized principals may create or reply to requests for the relevant object.
+Every channel creating the same type of work must pass through the shared business policy.
+Accepted new actions must not exceed defined budgets.
+Active tickets must not exceed quota if the business applies such a quota.
+An idempotent operation produces at most one corresponding business outcome.
+Event retries do not multiply notifications or state changes.
+Clients cannot self-escalate priority, add unauthorized recipients, or assign staff arbitrarily.
+```
+
+Illustrative policy example for one type of authenticated account:
+
+| Scope | Hypothetical policy | Notes |
 |---|---|---|
-| Tạo ticket mới của một tài khoản | Tối đa 3 ticket trong mọi khoảng 10 phút | Chặn đợt tạo nhanh |
-| Tạo ticket mới của một tài khoản | Tối đa 12 ticket trong mọi khoảng 24 giờ | Hạn chế lạm dụng kéo dài |
-| Phản hồi của một tài khoản | Tối đa 8 phản hồi trong mọi khoảng 1 phút | Cộng gộp qua các ticket và kênh |
-| Phản hồi trên một ticket | Ngưỡng riêng cho lưu lượng đến cùng đối tượng | Không thay thế kiểm tra quyền người gửi |
-| Ticket đang hoạt động | Quota theo gói dịch vụ và nhu cầu đã xác định | Không phải một cửa sổ thời gian |
-| Request, upload và thông báo | Ngân sách riêng theo tài nguyên | Một ticket không cho phép số hiệu ứng vô hạn |
+| New ticket creation per account | Max 3 tickets in any 10-minute window | Blocks rapid bursts |
+| New ticket creation per account | Max 12 tickets in any 24-hour window | Curbs sustained abuse |
+| Replies per account | Max 8 replies in any 1-minute window | Aggregated across tickets and channels |
+| Replies on a single ticket | Separate threshold for traffic targeting one object | Does not replace sender authorization checks |
+| Active tickets | Quota based on service tier and defined needs | Not a time window |
+| Requests, uploads, notifications | Separate per-resource budgets | One ticket does not permit unlimited side effects |
 
-Các ngưỡng trên chỉ dùng để giải thích, không phải cấu hình mặc định. Cần xác định từ phân bố lưu lượng hợp lệ, các đợt sự cố sản phẩm, nhu cầu khách hàng và năng lực đội hỗ trợ. Tài khoản doanh nghiệp dùng chung một tổ chức có thể cần mô hình theo thành viên kết hợp quota tổ chức.
+The thresholds above are solely for illustration, not default settings. They must be derived from legitimate traffic distributions, product incident spikes, customer needs, and support team capacity. Enterprise accounts sharing an organization may need per-member models combined with organizational quotas.
 
-Với cửa sổ trượt chính xác, giới hạn tạo mới có thể viết:
+With an exact sliding window, a creation limit can be written as:
 
 ```text
-Với mọi chủ thể s và mọi thời điểm t:
-newTicketsAdmitted(s, khoảng (t - 10 phút, t]) <= 3
+For every principal s and every point in time t:
+newTicketsAdmitted(s, interval (t - 10 minutes, t]) <= 3
 ```
 
-`newTicketsAdmitted` là số thao tác mới được cấp quyền đi tiếp vào bước tạo ticket. Nếu việc ghi ticket thất bại sau khi đã tiêu thụ một lượt, limiter có thể đếm thận trọng nhiều hơn số ticket thực sự tồn tại. Không mặc định hoàn lại lượt khi chưa biết request đã tạo hiệu ứng hay chưa.
+`newTicketsAdmitted` is the number of new operations granted permission to proceed to ticket creation. If ticket persistence fails after consuming a slot, the limiter may conservatively count more than the actual number of persisted tickets. Do not refund a slot by default when it is unknown whether the request produced side effects.
 
-Quota ticket đang hoạt động cần một định nghĩa độc lập, chẳng hạn:
+An active-ticket quota requires an independent definition, such as:
 
 ```text
-activeTickets(s) = số ticket của s có trạng thái OPEN hoặc WAITING_SUPPORT
+activeTickets(s) = count of tickets for s in state OPEN or WAITING_SUPPORT
 activeTickets(s) <= activeTicketLimit(s)
 ```
 
-Đây chỉ là một lựa chọn trạng thái minh họa. Nếu `WAITING_CUSTOMER` cũng phải chiếm quota thì phải đưa nó vào tập trạng thái được đếm. Một thay đổi trạng thái làm thay đổi quota cần được xử lý nhất quán với bản ghi ticket.
+This is merely an illustrative set of states. If `WAITING_CUSTOMER` also consumes quota, it must be included in the counted state set. Any state transition affecting quota must be handled consistently with the ticket record.
 
-## 5. Tính chi phí theo hành động và giới hạn khuếch đại
+## 5. Action-weighted costing and amplification limits
 
-Chỉ đếm một request là một đơn vị có thể bỏ sót công việc thực tế. Một API nhận mười yêu cầu trong một batch không được tạo mười ticket bằng ngân sách của một ticket.
+Counting one request as one unit can miss the real workload. An API accepting ten requests in a batch must not create ten tickets on the budget of one ticket.
 
-Có thể sử dụng thêm ngân sách có trọng số cho khối lượng công việc. Ví dụ minh họa:
+Weighted workload budgets can also be used. Illustrative example:
 
 ```text
-Tạo ticket mới: 4 đơn vị công việc.
-Thêm phản hồi: 1 đơn vị công việc.
-Mở lại ticket: 2 đơn vị công việc.
+Create new ticket: 4 work units.
+Add reply: 1 work unit.
+Reopen ticket: 2 work units.
 ```
 
-Với ngân sách 20 đơn vị trong một khoảng đã chọn, ba ticket mới và bốn phản hồi dùng `3 × 4 + 4 × 1 = 16` đơn vị. Máy chủ phải xác định loại hành động và trọng số từ chính sách; client không được tự khai một ticket là phản hồi để trả chi phí thấp hơn.
+With a budget of 20 units over a chosen interval, three new tickets and four replies consume `3 × 4 + 4 × 1 = 16` units. The server must determine the action type and weight from policy; clients must not declare a ticket as a reply to pay a lower cost.
 
-Trọng số là mô hình quản lý, không đo chính xác số phút con người sẽ xử lý. Nó cần được hiệu chỉnh và không thay thế các giới hạn khác:
+Weights are a management model and do not measure exact human handling minutes. They require calibration and do not replace other limits:
 
-- Số người nhận tối đa của mỗi thông báo.
-- Tổng số byte upload theo request, chủ thể và khoảng thời gian.
-- Kích thước sau giải nén và chi phí quét hoặc chuyển đổi nếu có xử lý tệp nén.
-- Số tác vụ nền phát sinh từ một hành động.
-- Số lần retry và số tác vụ đang xử lý đồng thời.
-- Ngân sách gửi email, SMS hoặc gọi dịch vụ bên ngoài.
+- Maximum recipients per notification.
+- Total upload bytes per request, principal, and time window.
+- Decompressed size and scanning or conversion cost when handling archives.
+- Number of background jobs spawned by a single action.
+- Retry counts and concurrently executing jobs.
+- Budgets for sending email, SMS, or calling external services.
 
-Người nhận thông báo phải được suy ra từ thành viên có quyền theo dõi ticket và chính sách phía máy chủ. Không dùng trực tiếp một danh sách `cc` bất kỳ từ client để gửi nội dung hỗ trợ. Quyền thêm người theo dõi cũng cần được kiểm tra, vì ticket có thể chứa dữ liệu nhạy cảm.
+Notification recipients must be derived from authorized ticket followers and server-side policy. Never use an arbitrary `cc` list from the client directly to send support content. Permission to add followers must also be checked, because tickets can contain sensitive data.
 
-Giới hạn gửi đến một địa chỉ giúp bảo vệ người nhận khỏi thư dồn dập. Tuy nhiên, không được vì địa chỉ bị nhập trong các request vô danh mà trừ hết quota tạo ticket của tài khoản sở hữu địa chỉ đó. **Danh tính người tạo công việc** và **đích nhận thông báo** là hai phạm vi kiểm soát khác nhau.
+Rate limiting deliveries to a single address helps protect recipients from message floods. However, an address entered in anonymous requests must never exhaust the ticket-creation quota of the account owning that address. **The identity creating work** and **the notification destination** are two separate control scopes.
 
-## 6. Chọn khóa giới hạn từ dữ liệu đáng tin
+## 6. Choosing rate-limit keys from trusted data
 
-Đối với người dùng đã đăng nhập, khóa nghiệp vụ có thể là:
+For logged-in users, business keys can be:
 
 ```text
 tenantId + authenticatedSubjectId + SUPPORT_CREATE
 tenantId + authenticatedSubjectId + SUPPORT_REPLY
 ```
 
-Hai ngân sách trên độc lập theo hành động, nhưng cùng bao trùm các kênh đã liên kết được với một chủ thể. Có thể thêm ngân sách tổng công việc để tránh chuyển qua lại giữa loại hành động nhằm tạo tải quá mức.
+These two budgets are independent per action, yet each covers all channels linked to the same principal. A combined total-work budget can be added to prevent switching back and forth between action types to generate excessive load.
 
-| Phạm vi hoặc tín hiệu | Vai trò | Giới hạn của tín hiệu |
+| Scope or signal | Role | Limitation of signal |
 |---|---|---|
-| Chủ thể đã xác thực | Liên kết hành động qua nhiều phiên, thiết bị và IP | Có thể có nhiều tài khoản hoặc tài khoản dùng chung |
-| Tenant hoặc tổ chức | Bảo vệ năng lực và tính công bằng giữa khách hàng | Một thành viên lạm dụng có thể ảnh hưởng đồng nghiệp nếu chỉ có khóa tenant |
-| Ticket | Hạn chế phản hồi và chuyển trạng thái trên một yêu cầu | Tạo ticket mới có thể né nếu thiếu khóa chủ thể |
-| IP qua proxy tin cậy | Chặn nguồn gửi quá mức trước khi có danh tính | NAT có nhiều người thật, địa chỉ nguồn có thể đổi |
-| Session khách vãng lai | Gom một phần hoạt động chưa đăng nhập | Tạo lại session có thể làm mất liên kết |
-| Tích hợp hoặc ứng dụng đối tác | Quản lý lưu lượng webhook và API máy với máy | Cần phân biệt retry hợp lệ và công việc mới |
-| Người nhận thông báo | Chống gửi dồn vào một đích | Không dùng làm bằng chứng ai đã gửi yêu cầu |
+| Authenticated principal | Links actions across sessions, devices, and IPs | One person may hold multiple accounts, or accounts may be shared |
+| Tenant or organization | Protects capacity and fairness across customers | One abusive member can impact colleagues if only tenant keys exist |
+| Ticket | Caps replies and state transitions on one request | Creating new tickets can evade this without a principal key |
+| IP via trusted proxy | Blocks excessive sources before identity is established | NAT mixes multiple real users; source addresses can change |
+| Guest session | Groups a portion of unauthenticated activity | Recreating sessions breaks linkage |
+| Integration or partner app | Manages webhook and machine-to-machine API traffic | Must distinguish valid retries from new work |
+| Notification recipient | Prevents flooding a single destination | Cannot be used as proof of who submitted the request |
 
-Không chỉ dùng khóa ghép `IP + subjectId` cho mọi kiểm soát. Nếu mỗi cặp có ngân sách mới, đổi IP sẽ làm mới giới hạn của cùng tài khoản. Cần các ngân sách độc lập theo tài khoản và theo nguồn mạng khi chính sách yêu cầu cả hai.
+Do not use only a composite `IP + subjectId` key for all controls. If every pair gets a fresh budget, changing IPs resets the limit for the same account. Separate budgets per account and per network source are needed when policy requires both.
 
-Chỉ tin header địa chỉ chuyển tiếp từ chuỗi proxy đã cấu hình tin cậy. `X-Forwarded-For` do phía gọi tùy ý đặt không phải cơ sở để quyết định nguồn gửi.
+Trust forwarding address headers only from a configured trusted proxy chain. An arbitrary `X-Forwarded-For` header set by the caller is not a valid basis for determining request origin.
 
-Với khách vãng lai, có thể yêu cầu xác minh địa chỉ hoặc tăng bước xác minh khi rủi ro cao. Trước xác minh, nên hạn chế khả năng gửi thông báo đến người khác và không gán quyền thao tác tài khoản chỉ từ email được nhập. Không tự động gộp ticket riêng tư của người có cùng chuỗi email được khai báo nếu chưa có bằng chứng phù hợp.
+For guest users, require address verification or step-up verification when risk is high. Prior to verification, restrict the ability to send notifications to third parties and do not grant account permissions solely from an entered email address. Never automatically merge private tickets from callers who supplied the same email string without adequate proof.
 
-Nếu cho phép trả lời ticket qua email bằng token, token là một khả năng truy cập cần được thiết kế và bảo vệ: khó đoán, giới hạn đúng ticket, đúng hành động, có thời hạn hoặc cách thu hồi theo mô hình đe dọa. Nó không phải khóa chung để xem mọi yêu cầu của khách hàng.
+If replying to tickets via email using tokens is supported, the token is a capability that must be designed and protected: unguessable, scoped to the exact ticket and action, with expiration or revocation aligned with the threat model. It is not a master key to view all of a customer's requests.
 
-## 7. Thực thi chung qua nhiều kênh và nhiều instance
+## 7. Unified enforcement across channels and instances
 
-Một dịch vụ hỗ trợ thường có nhiều cửa vào:
+A support service often has multiple entry points:
 
 ```text
-Form web → API hỗ trợ
-Ứng dụng di động → API hỗ trợ
-Email đến → bộ tiếp nhận thư → lệnh hỗ trợ
-Đối tác → webhook hoặc API → lệnh hỗ trợ
+Web form -> support API
+Mobile app -> support API
+Inbound email -> mail intake -> support command
+Partner -> webhook or API -> support command
 ```
 
-Các adapter nên chuyển đầu vào thành lệnh nghiệp vụ được máy chủ xác định như `CreateSupportTicket`, `AppendSupportReply` hoặc `ReopenSupportTicket`. Chính sách chung phải được áp dụng trước khi ghi công việc mới hoặc tạo hiệu ứng bên ngoài.
+Adapters should translate inputs into server-defined business commands such as `CreateSupportTicket`, `AppendSupportReply`, or `ReopenSupportTicket`. The shared policy must be enforced before writing new work or triggering external side effects.
 
-Không nên yêu cầu email qua quota của form rồi bỏ qua quota của chính kênh email. Khi chưa liên kết an toàn người gửi email với tài khoản, phải áp dụng chính sách cho nguồn chưa xác minh và ngân sách tích hợp tương ứng; không khẳng định đã có quota hợp nhất theo người dùng.
+Never subject web forms to quotas while leaving the email channel unthrottled. When an email sender has not been securely linked to an account, apply policies for unverified sources and the corresponding integration budgets; do not claim unified per-user quotas are enforced.
 
-Lựa chọn thuật toán phải khớp cách mô tả chính sách:
+Algorithm choice must match how the policy is specified:
 
-- **Cửa sổ cố định:** đơn giản nhưng có thể cho hai đợt sát biên cửa sổ.
-- **Cửa sổ trượt chính xác:** phù hợp yêu cầu “tối đa ba lần trong mọi mười phút”, đổi lại cần lưu và cập nhật trạng thái phù hợp.
-- **Cửa sổ trượt xấp xỉ:** cần công bố và kiểm thử sai số được chấp nhận.
-- **Token bucket:** cho phép burst theo dung lượng bucket và nạp lại theo tốc độ; không đồng nghĩa với một giới hạn cửa sổ trượt tuyệt đối.
+- **Fixed window:** simple, but allows two bursts right around window boundaries.
+- **Exact sliding window:** fits requirements like "at most three times in any ten minutes," at the cost of storing and updating appropriate state.
+- **Approximate sliding window:** requires documenting and testing acceptable error margins.
+- **Token bucket:** permits bursts up to bucket capacity and refills at a steady rate; not equivalent to a strict sliding-window limit.
 
-Một bucket dung lượng ba có thể cho ba ticket ngay lập tức rồi tiếp tục cấp thêm token theo thời gian. Không được mô tả nó là “không bao giờ quá ba ticket trong mọi mười phút” nếu tốc độ nạp cho phép có lượt tiếp theo trong khoảng ấy.
+A bucket of capacity three can admit three tickets immediately and continue issuing tokens over time. Do not describe it as "never more than three tickets in any ten minutes" if the refill rate allows another token within that period.
 
-Trong nhiều instance, thao tác cấp lượt cần nguyên tử ở phạm vi chia sẻ:
+Across multiple instances, slot consumption must be atomic in a shared scope:
 
 ```text
 tryConsume(trustedScope, action, serverCalculatedCost)
-  → ALLOWED
-  → DENIED(retryAfter)
-  → UNAVAILABLE
+  -> ALLOWED
+  -> DENIED(retryAfter)
+  -> UNAVAILABLE
 ```
 
-Không tách thành `read count → if below limit → increment`, vì các request đồng thời có thể cùng được nhận. Một bộ đếm riêng cho từng tiến trình cũng làm tăng tổng ngân sách khi mở rộng số instance.
+Never split this into `read count -> if below limit -> increment`, as concurrent requests can all be admitted simultaneously. Per-process counters also multiply total budget when scaling out instances.
 
-Kho trạng thái phải có TTL thích hợp, cách xử lý đồng hồ đáng tin và chính sách khi timeout, failover hoặc eviction. Không lấy thời gian từ client để quyết định cửa sổ. Không đổi định dạng khóa theo mỗi lần triển khai đến mức vô tình cấp lại toàn bộ ngân sách.
+The state store must have appropriate TTLs, reliable clock handling, and policies for timeouts, failovers, and evictions. Never take client timestamps to determine windows. Never rotate key formats on every deployment in a way that accidentally resets everyone's budgets.
 
-Nếu kiểm tra nhiều khóa tuần tự, ngân sách ở khóa đầu có thể đã tiêu thụ trước khi khóa sau từ chối. Có thể chấp nhận cách đếm thận trọng này nếu được xác định rõ. Không cộng bù thiếu phối hợp. Nếu cần tất cả hoặc không gì cả, ranh giới nguyên tử phải thực sự bao phủ các khóa theo kiến trúc lưu trữ, kể cả ràng buộc shard hoặc vùng triển khai.
+If multiple keys are checked sequentially, budget on earlier keys may be consumed before a later key rejects the request. This conservative counting can be acceptable if explicitly defined. Do not perform uncoordinated compensating refunds. If all-or-nothing semantics are required, the atomic boundary must genuinely cover all keys within the storage architecture, including sharding or deployment region constraints.
 
-Quota chính xác cho ticket đang hoạt động nên dựa vào dữ liệu nghiệp vụ bền vững và transaction. Bộ đếm rate limit có thể mất dữ liệu không phải nguồn duy nhất đủ tin cậy để quyết định số ticket đang tồn tại.
+Exact active-ticket quotas should rely on durable business data and transactions. Volatile rate-limit counters are not a reliable single source of truth for the count of existing tickets.
 
-## 8. Kiểm soát state machine và quyền theo đối tượng
+## 8. State machine controls and object-level authorization
 
-Một state machine minh họa:
+An illustrative state machine:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> OPEN: Tạo ticket hợp lệ
-    OPEN --> WAITING_SUPPORT: Tiếp nhận hoặc phân loại
-    WAITING_SUPPORT --> WAITING_CUSTOMER: Cần khách bổ sung
-    WAITING_CUSTOMER --> WAITING_SUPPORT: Khách phản hồi hợp lệ
-    WAITING_SUPPORT --> RESOLVED: Nhân viên giải quyết
-    RESOLVED --> WAITING_SUPPORT: Mở lại theo chính sách
-    RESOLVED --> CLOSED: Đóng theo chính sách
+    [*] --> OPEN: Valid ticket creation
+    OPEN --> WAITING_SUPPORT: Intake or triage
+    WAITING_SUPPORT --> WAITING_CUSTOMER: Customer input needed
+    WAITING_CUSTOMER --> WAITING_SUPPORT: Valid customer reply
+    WAITING_SUPPORT --> RESOLVED: Agent resolves
+    RESOLVED --> WAITING_SUPPORT: Reopen per policy
+    RESOLVED --> CLOSED: Close per policy
 ```
 
-Sơ đồ không có nghĩa mọi người đều được thực hiện mọi mũi tên. Mỗi chuyển trạng thái cần có chủ thể được phép, trạng thái trước hợp lệ, điều kiện và hiệu ứng tương ứng.
+The diagram does not mean everyone may trigger every transition. Each state transition requires an authorized principal, a valid prior state, preconditions, and corresponding side effects.
 
-Ví dụ:
+For example:
 
-- Khách hàng có thể phản hồi ticket của mình hoặc ticket được chia sẻ hợp lệ, nhưng không được tạo ghi chú nội bộ của nhân viên.
-- Chỉ vai trò được cấp quyền mới được thay đổi người xử lý, độ ưu tiên chính thức hoặc quyết định hoàn tất.
-- Đóng ticket không tự xóa lịch sử bộ đếm tạo mới.
-- Mở lại ticket cần ngân sách và kiểm tra trạng thái; không phải một cách miễn phí để liên tục đưa yêu cầu lên đầu hàng đợi.
-- Không làm mới thời hạn xử lý chỉ vì client yêu cầu đổi trạng thái. Cách tính SLA phải theo quy tắc phía máy chủ và có lịch sử kiểm toán.
+- Customers can reply to their own or validly shared tickets, but must not create internal staff notes.
+- Only authorized roles may change assignees, official priority, or resolution status.
+- Closing a ticket does not clear the history of creation-rate counters.
+- Reopening a ticket requires budget and state checks; it is not a free way to repeatedly bump a request to the front of the queue.
+- Never reset SLA deadlines merely because a client requests a state change. SLA calculations must follow server-side rules with an audit trail.
 
-Nếu một ticket đang ở trạng thái được loại khỏi quota hoạt động rồi được mở lại, hành động đó phải chiếm lại một suất trong cùng transaction chuyển trạng thái. Nếu không còn suất, hệ thống xử lý theo chính sách rõ ràng, chẳng hạn từ chối tạm thời hoặc chuyển sang luồng kiểm tra có kiểm soát.
+If a ticket in a state excluded from the active quota is reopened, that action must reclaim an active slot in the same transition transaction. If no slot remains, the system follows an explicit policy, such as temporary rejection or routing to a controlled review flow.
 
-Với ticket đã đóng không được mở lại, một yêu cầu tiếp nối có thể được tạo và liên kết với ticket cũ. Yêu cầu tiếp nối vẫn chịu chính sách tạo công việc tương ứng; liên kết với ticket cũ không tạo ra ngân sách vô hạn.
+For closed tickets that cannot be reopened, a follow-up request can be created and linked to the old ticket. The follow-up remains subject to standard work-creation policies; linking to an old ticket does not grant an unlimited budget.
 
-Độ ưu tiên do khách khai báo chỉ nên là thông tin đầu vào. Máy chủ cần phân loại và xác minh trước khi cấp quyền vào hàng đợi ưu tiên. Nếu mọi người tự đặt `priority=CRITICAL` để bỏ limiter, giới hạn thông thường sẽ mất tác dụng.
+Customer-reported priority should only be treated as input metadata. The server must triage and verify before granting access to priority queues. If anyone can set `priority=CRITICAL` to bypass rate limits, standard limits become ineffective.
 
-## 9. Idempotency, deduplication và transaction
+## 9. Idempotency, deduplication, and transactions
 
-### 9.1. Tách retry khỏi công việc mới
+### 9.1. Separating retries from new work
 
-Khi khách gửi yêu cầu mà không nhận được phản hồi, họ có thể gửi lại. Khi một nhà cung cấp không nhận được xác nhận webhook, họ cũng có thể phát lại. Không nên buộc khách đoán lần trước đã tạo ticket hay chưa.
+When customers submit a request and receive no response, they may retry. When a provider receives no webhook acknowledgment, it may also redeliver. Customers should never be forced to guess whether their previous attempt created a ticket.
 
-| Tình huống | Xử lý mong đợi |
+| Scenario | Expected handling |
 |---|---|
-| Cùng idempotency key, cùng chủ thể, cùng nội dung | Chỉ một thao tác được quyền thực hiện; phát lại kết quả đã có nếu phù hợp |
-| Cùng key nhưng khác nội dung hoặc đối tượng | Từ chối xung đột, không âm thầm bỏ nội dung mới |
-| Cùng key còn đang xử lý | Trả trạng thái đang xử lý hoặc yêu cầu kiểm tra lại theo hợp đồng |
-| Key mới, nội dung giống | Vẫn chịu ngân sách công việc mới; có thể đề nghị dùng ticket hiện có |
-| Cùng sự kiện nhà cung cấp được phát lại | Nhận diện theo định danh sự kiện trong phạm vi tích hợp tin cậy |
-| Worker nhận lại cùng sự kiện | Không tạo lại hiệu ứng nghiệp vụ đã xử lý |
+| Same idempotency key, same principal, same payload | At most one operation executed; replay existing result where appropriate |
+| Same key but different payload or target object | Reject with conflict; do not silently discard the new payload |
+| Same key still processing | Return processing status or ask client to check back per contract |
+| New key, similar content | Still subject to new-work budget; may suggest using the existing ticket |
+| Same provider event redelivered | Deduplicate by event ID within the trusted integration scope |
+| Worker receives the same event again | Do not re-apply already processed business side effects |
 
-Phạm vi idempotency nên gồm tenant, chủ thể hoặc tích hợp, loại hành động và key. Fingerprint nội dung cần bao phủ những trường có ý nghĩa như ticket đích, nội dung, đối tượng liên quan và tham chiếu tệp. Các trường được phép và cách chuẩn hóa phải được định nghĩa rõ.
+The idempotency scope should include tenant, principal or integration, action type, and key. The payload fingerprint must cover meaningful fields such as target ticket, content, related objects, and file references. Allowed fields and canonicalization rules must be explicitly defined.
 
-Không dùng một key chung cho toàn hệ thống rồi trả ticket của người khác khi key trùng. Cũng không dùng idempotency key làm khóa quota chính, vì phía gọi có thể tạo key mới liên tục.
+Never use a global key across the entire system and return someone else's ticket on collision. Also never use the idempotency key as the primary quota key, as callers can generate new keys continuously.
 
-Với webhook, xác minh chữ ký hoặc thông tin xác thực và cơ chế chống phát lại theo hợp đồng nhà cung cấp trước khi dùng định danh sự kiện. Với thư điện tử, không mặc định header `Message-ID` do người gửi đặt là một định danh đáng tin toàn cục. Deduplication cần được giới hạn theo connector và nguồn đã xác minh, kết hợp quy tắc của hệ thống tiếp nhận.
+For webhooks, verify signatures or credentials and replay protection per the provider contract before trusting event IDs. For emails, do not assume sender-supplied `Message-ID` headers are globally trustworthy identifiers. Deduplication must be scoped to verified connectors and sources, combined with intake system rules.
 
-So sánh độ giống nhau của nội dung có thể giúp phát hiện spam hoặc đề nghị gộp yêu cầu, nhưng không thay thế idempotency chính xác. Hai khách hàng khác nhau có thể báo cùng một lỗi sản phẩm bằng cùng một câu. Không tự gộp dữ liệu riêng tư của họ chỉ vì nội dung giống nhau.
+Content similarity comparison can help detect spam or suggest merging requests, but it does not replace exact idempotency. Two different customers can report the same product bug using the exact same phrasing. Never automatically merge their private data solely because the text matches.
 
-### 9.2. Transaction tạo ticket và giữ quota
+### 9.2. Transaction for ticket creation and quota reservation
 
-Đối với quota ticket đang hoạt động, mẫu “đếm hiện có rồi insert” không được bảo vệ có thể vượt ngưỡng khi chạy đồng thời.
+For active-ticket quotas, an unprotected "count existing then insert" pattern can exceed the threshold under concurrency.
 
-Một lựa chọn là cập nhật có điều kiện trên hàng quota đã được khởi tạo từ chính sách tin cậy:
+One option is a conditional update on a quota row initialized from trusted policy:
 
 ```sql
 UPDATE support_active_quota
@@ -275,11 +275,11 @@ WHERE tenant_id = :tenantId
   AND active_count < active_limit;
 ```
 
-Chỉ tiếp tục nếu cập nhật đúng một hàng. Cập nhật quota, insert ticket, insert sự kiện outbox và hoàn tất bản ghi idempotency phải nằm trong cùng transaction cơ sở dữ liệu. Nếu insert ticket thất bại, phần tăng quota cũng rollback.
+Proceed only if exactly one row is updated. The quota update, ticket insert, outbox event insert, and idempotency record completion must occur within the same database transaction. If the ticket insert fails, the quota increment rolls back as well.
 
-Đây là mô hình minh họa cho cơ sở dữ liệu có ngữ nghĩa transaction và khóa phù hợp. Cần xử lý hàng quota chưa tồn tại, mức isolation, deadlock, retry và thay đổi gói dịch vụ. Không coi một cột đếm là đúng mãi nếu các đường ghi khác bỏ qua nó; cần kiểm soát mọi đường chuyển trạng thái và có đối soát.
+This is an illustrative pattern for databases with appropriate transactional and locking semantics. Handle missing quota rows, isolation levels, deadlocks, retries, and service-plan changes. Do not assume a counter column stays accurate forever if other write paths bypass it; control every state-transition path and run reconciliation.
 
-Mã giả Java sau mô tả thứ tự chính. Các API là hợp đồng thiết kế, không phải thư viện có thể sao chép để chạy ngay:
+The following Java pseudocode illustrates the core sequence. The APIs represent a design contract, not a copy-paste runnable library:
 
 ```java
 SupportReceipt createTicket(Principal principal, CreateSupportCommand input) {
@@ -288,7 +288,7 @@ SupportReceipt createTicket(Principal principal, CreateSupportCommand input) {
     var command = commands.allowlistedAndNormalized(input);
     authorization.requireCanCreate(scope, command.relatedObject());
 
-    // Request phát lại vẫn chịu ngân sách tiếp nhận.
+    // Replayed requests are still subject to intake budgets.
     enforce(requestBudget.tryConsume(scope, "SUPPORT_REQUEST", 1));
 
     var claim = idempotency.claim(scope, "SUPPORT_CREATE",
@@ -300,8 +300,8 @@ SupportReceipt createTicket(Principal principal, CreateSupportCommand input) {
         throw operationInProgress();
     }
 
-    // Chỉ bên đã nhận quyền xử lý mới tiếp tục công việc mới.
-    // Crash và timeout được phục hồi theo hợp đồng claim/lease.
+    // Only the holder of the processing claim proceeds to new work.
+    // Crashes and timeouts are recovered under the claim/lease contract.
     enforce(createBudget.tryConsume(scope, "SUPPORT_CREATE", 1));
 
     return transactions.required(() -> {
@@ -321,55 +321,55 @@ SupportReceipt createTicket(Principal principal, CreateSupportCommand input) {
 }
 ```
 
-`enforce` phải phân biệt vượt ngưỡng và không xác định được ngân sách. Ngoài đoạn mã chính, cần có xử lý thất bại để claim không bị treo vĩnh viễn. Cơ chế phục hồi phải phân biệt transaction đã commit, chưa commit và chưa biết kết quả; không xóa key rồi chạy lại mù quáng.
+`enforce` must distinguish between exceeding the threshold and being unable to determine budget state. Beyond this core snippet, failure handling is needed so claims do not remain stuck forever. Recovery logic must distinguish committed, uncommitted, and unknown-outcome transactions; never delete keys and blindly re-run.
 
-Claim bền vững, lease, kiểm tra quyền sở hữu hiện tại và ràng buộc duy nhất trên định danh lệnh giúp xử lý việc hai worker cùng nghĩ mình được thực hiện sau timeout. Nếu hợp đồng cho phép thực hiện lại bước admission sau crash, ngân sách tốc độ có thể bị tính thận trọng thêm một lần; ticket và quota tồn tại vẫn không được nhân đôi.
+Durable claims, leases, current ownership checks, and unique constraints on command IDs handle cases where two workers both believe they hold execution rights after a timeout. If the contract permits re-running the admission step after a crash, the rate budget may conservatively be charged an extra time; tickets and active quotas must still never be duplicated.
 
-Không gửi email bên trong transaction cơ sở dữ liệu rồi cho rằng rollback sẽ thu hồi được thư. Outbox ghi ý định gửi cùng transaction với ticket, sau đó worker xử lý hiệu ứng bên ngoài. Việc phát outbox và nhận sự kiện có thể lặp, nên consumer cần deduplication và trạng thái gửi tương ứng.
+Never send emails inside a database transaction assuming a rollback will recall the message. The outbox records the intent to send in the same transaction as the ticket, and workers handle external side effects afterward. Because outbox publishing and event consumption can repeat, consumers require deduplication and delivery-state tracking.
 
-### 9.3. Giảm quota đúng một lần
+### 9.3. Decrementing quota at most once
 
-Khi chuyển từ trạng thái đang được tính quota sang trạng thái không được tính, phần giảm quota phải đi cùng chuyển trạng thái. Hai lệnh đóng ticket đồng thời không được cùng giảm hai lần. Có thể dùng khóa hàng, version hoặc cập nhật có điều kiện dựa trên trạng thái trước.
+When transitioning from a quota-counted state to an excluded state, the quota decrement must accompany the state transition. Two concurrent close commands for the same ticket must not decrement twice. Use row locking, versioning, or conditional updates keyed on the prior state.
 
-Nếu mở lại, thực hiện chiều ngược lại: lấy suất, chuyển trạng thái và ghi sự kiện trong cùng transaction. Không hoàn lại ngân sách tốc độ tạo mới chỉ vì ticket đã đóng; nếu làm vậy, vòng lặp tạo rồi đóng có thể cấp quyền tạo không giới hạn.
+On reopen, perform the reverse: claim a slot, transition state, and record the event in the same transaction. Never refund the creation-rate budget simply because a ticket was closed; doing so would allow a create–close loop to grant unlimited creation capacity.
 
-## 10. Bảo vệ hàng đợi và hiệu ứng bất đồng bộ
+## 10. Protecting queues and asynchronous side effects
 
-Chuyển việc sang hàng đợi làm phản hồi nhanh hơn, nhưng không làm công việc biến mất. Nếu tốc độ nhận công việc lớn hơn tốc độ xử lý trong thời gian dài, backlog sẽ tăng cho đến khi chạm giới hạn lưu trữ hoặc thời hạn phục vụ.
+Offloading work to a queue makes responses faster, but it does not make the work disappear. If intake rate exceeds processing rate for a sustained period, the backlog will grow until hitting storage limits or service-level deadlines.
 
 ```mermaid
 flowchart TD
-    A[Kênh tiếp nhận] --> B[Giới hạn request và kiểm tra quyền]
-    B --> C[Idempotency và ngân sách công việc mới]
-    C --> D[Transaction: quota, ticket, outbox, kết quả lệnh]
-    D --> E[Hàng đợi có giới hạn và điều phối công bằng]
-    E --> F[Worker có giới hạn đồng thời và retry]
-    F --> G[Ngân sách thông báo và nhà cung cấp]
-    G --> H[Email hoặc thông báo được phép]
+    A[Intake channel] --> B[Request rate limit and authorization]
+    B --> C[Idempotency and new-work budget]
+    C --> D[Transaction: quota, ticket, outbox, command result]
+    D --> E[Bounded queue and fair scheduling]
+    E --> F[Worker with concurrency and retry limits]
+    F --> G[Notification and provider budgets]
+    G --> H[Authorized email or notification]
 ```
 
-Các kiểm soát cần bao phủ:
+Controls should cover:
 
-- Giới hạn số công việc chờ và số công việc đang chạy theo tenant hoặc nhóm dịch vụ.
-- Điều phối để một nguồn gửi nhiều không chiếm toàn bộ worker.
-- Timeout, giới hạn số lần retry và backoff có jitter cho lỗi phù hợp.
-- Phân biệt lỗi tạm thời với lỗi dữ liệu không thể khắc phục bằng retry.
-- Hàng đợi lỗi hoặc cơ chế kiểm tra thủ công có dung lượng, thời hạn và cách vận hành rõ ràng.
-- Ngân sách quét tệp, chuyển đổi, phân loại tự động hoặc gọi dịch vụ bên ngoài.
+- Limits on queued and running jobs per tenant or service tier.
+- Scheduling so one heavy sender cannot occupy all workers.
+- Timeouts, retry caps, and backoff with jitter for appropriate errors.
+- Distinguishing transient errors from data errors unrecoverable via retries.
+- Dead-letter queues or manual review paths with explicit capacity, retention, and operational handling.
+- Budgets for file scanning, conversion, automated triage, or external service calls.
 
-Chỉ giới hạn đầu vào không đủ nếu một sự kiện sinh ra một số lượng lớn tác vụ con. Chỉ giới hạn worker cũng không đủ nếu hệ thống vẫn nhận vô hạn ticket mới vào kho bền vững.
+Input rate limiting alone is insufficient if a single event fans out into many subtasks. Worker limits alone are insufficient if the system still admits unbounded new tickets into durable storage.
 
-Đối với email tự động, cần ngăn vòng lặp giữa thư xác nhận, thư trả lời tự động và thông báo phát lại. Hệ thống nên phân biệt thông điệp do chính nó tạo, theo dõi sự kiện đã xử lý và giới hạn số thông báo phát sinh từ một chuỗi. Header tự khai báo có thể giúp phân loại theo chính sách nhưng không phải chứng cứ cấp quyền.
+For automated emails, prevent loops between confirmation emails, auto-responders, and replayed notifications. The system should recognize messages it generated itself, track processed events, and cap notifications spawned from a single thread. Self-declared headers can assist policy classification but are not authorization proof.
 
-Worker gửi thông báo cần định danh ổn định, chẳng hạn `(eventId, recipientId, notificationType)`, cùng trạng thái và cơ chế xử lý đồng thời. Nếu nhà cung cấp hỗ trợ idempotency, dùng theo đúng hợp đồng của họ. Nếu không hỗ trợ, timeout sau khi gửi có thể để lại kết quả chưa rõ: thư có thể đã được nhận dù worker chưa ghi thành công. Không tuyên bố gửi “đúng một lần” tuyệt đối chỉ nhờ outbox.
+Notification workers need stable identifiers, such as `(eventId, recipientId, notificationType)`, along with state and concurrency handling. If the external provider supports idempotency, use it per their contract. If not, a timeout after sending leaves an uncertain outcome: the message may have been delivered even though the worker did not record success. Never claim absolute "exactly-once" delivery solely due to an outbox.
 
-Ngân sách theo người nhận giúp hạn chế khuếch đại. Khi dồn hoặc trì hoãn thông báo ít quan trọng, phải giữ ticket và khả năng xem trạng thái theo hợp đồng; không xóa yêu cầu hợp lệ chỉ để giảm số thư.
+Per-recipient budgets help contain amplification. When batching or deferring low-priority notifications, preserve the ticket and status visibility per contract; never drop valid requests just to reduce email volume.
 
-OWASP khuyến nghị kiểm tra đầu vào ít tốn tài nguyên trước, giới hạn tài nguyên và thiết kế khả năng hoạt động suy giảm khi một phần hệ thống gặp sự cố. Các biện pháp hàng đợi trên là cách áp dụng những nguyên tắc đó vào luồng hỗ trợ; xem [OWASP Denial of Service Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Denial_of_Service_Cheat_Sheet.html).
+OWASP recommends performing cheaper input checks first, bounding resources, and designing for graceful degradation when part of the system fails. The queuing controls above apply those principles to support workflows; see [OWASP Denial of Service Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Denial_of_Service_Cheat_Sheet.html).
 
-## 11. Phản hồi khi vượt ngưỡng và khi hệ thống lỗi
+## 11. Responses on threshold breach and system errors
 
-Khi xác định chắc chắn một ngân sách tốc độ đã hết, API có thể trả:
+When a rate budget is definitively exhausted, the API may return:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -379,161 +379,161 @@ Content-Type: application/json
 
 {
   "code": "SUPPORT_CREATE_RATE_LIMITED",
-  "message": "Bạn đã gửi nhiều yêu cầu trong thời gian ngắn. Vui lòng thử lại sau.",
+  "message": "You have sent too many requests in a short time. Please try again later.",
   "retryAfterSeconds": 120
 }
 ```
 
-Giá trị `120` chỉ minh họa. Thời gian chờ phải được tính theo chính sách thực sự chặn. Nếu nhiều giới hạn áp dụng, cần phản ánh thời điểm sớm nhất thỏa các điều kiện đã biết. Không dùng một thời gian chờ giả cho quota ticket đang hoạt động, vì hệ thống có thể chưa biết khi nào một ticket sẽ được giải quyết.
+The value `120` is illustrative. Wait time must be computed from the policy actually blocking the request. If multiple limits apply, reflect the earliest time satisfying all known conditions. Do not fabricate a wait time for an active-ticket quota, as the system cannot know when an existing ticket will be resolved.
 
-Giao diện nên giữ bản nháp và các tham chiếu tệp còn hợp lệ để người dùng không phải nhập lại. Có thể đề nghị bổ sung vào một ticket hiện có nếu họ có quyền truy cập, nhưng thao tác bổ sung vẫn chịu chính sách riêng.
+The UI should preserve drafts and valid file references so users do not have to re-enter data. It may suggest appending to an existing ticket if they have access, though appending remains subject to its own policy.
 
-Các tình huống khác cần phản hồi khác nhau:
+Other scenarios require distinct responses:
 
-| Tình huống | Hành vi phù hợp |
+| Scenario | Appropriate behavior |
 |---|---|
-| Vượt ngân sách tốc độ đã xác định | Trả 429 theo hợp đồng, không tạo ticket mới |
-| Đạt quota ticket đang hoạt động | Thông báo trạng thái quota và cách xử lý; mã HTTP theo hợp đồng API |
-| Kho limiter không khả dụng | Lỗi tạm thời như 503 hoặc cơ chế dự phòng có giới hạn đã thiết kế |
-| Cùng key nhưng khác nội dung | Báo xung đột, không bỏ qua nội dung một cách im lặng |
-| Đã tiếp nhận bền vững để xử lý sau | Có thể trả 202 cùng mã theo dõi và trạng thái phản ánh đúng việc đã nhận |
-| Không có quyền với ticket | Từ chối theo chính sách bảo vệ tài nguyên, không tiết lộ nội dung riêng tư |
+| Defined rate budget exceeded | Return 429 per contract, do not create a new ticket |
+| Active-ticket quota reached | Inform user of quota status and next steps; HTTP status per API contract |
+| Limiter store unavailable | Return transient error such as 503 or engage designed bounded fallback |
+| Same key with different payload | Report conflict; do not silently discard new payload |
+| Durably accepted for async processing | May return 202 with tracking ID and state accurately reflecting acceptance |
+| Unauthorized for ticket | Reject per resource protection policy without leaking private contents |
 
-Không trả “đã gửi thành công” rồi bỏ yêu cầu mà không có trạng thái hoặc dấu vết. Nếu đưa yêu cầu rủi ro vào khu vực kiểm tra, phải lưu bền vững, giới hạn dung lượng, có vòng đời và cách vận hành tương ứng với điều hệ thống đã thông báo.
+Never return "submitted successfully" and drop the request without state or trace. If risky requests are routed to a review queue, persist them durably with bounded capacity, lifecycle rules, and operations matching what the system reported.
 
-Khi kho limiter lỗi, tự động cho qua mọi request có thể làm gián đoạn toàn bộ đội hỗ trợ. Một chính sách có thể tạm dừng tạo mới ở kênh thông thường, đồng thời duy trì đọc trạng thái và một đường tiếp nhận giới hạn. Nếu dùng limiter cục bộ dự phòng, phải hiểu rằng tổng ngân sách có thể tăng theo số instance và sự kiện khởi động lại.
+When the limiter store fails, failing open for every request can overwhelm the entire support team. A policy might pause new creation on standard channels while maintaining status reads and a constrained intake path. If using a local fallback limiter, recognize that total budget scales with instance count and restarts.
 
-Luồng hỗ trợ liên quan đến tài khoản bị mất quyền truy cập cần được thiết kế riêng theo rủi ro. Không yêu cầu đăng nhập như điều kiện duy nhất để báo việc không thể đăng nhập. Đường tiếp nhận này vẫn cần kiểm tra bằng chứng, ngân sách, chống giả mạo và vận hành; gắn nhãn “khẩn cấp” không tự động được bỏ mọi giới hạn.
+Support flows for locked-out accounts must be designed specifically around that risk. Do not require login as the sole condition for reporting login issues. This path still requires evidence checks, budgets, anti-spoofing, and operational handling; tagging a request "urgent" must not automatically waive all limits.
 
-Nếu hướng người dùng sang một kênh khác khi bị giới hạn, kênh đó cần cùng chính sách hoặc một chính sách thay thế có chủ đích. Đổi từ form sang email không nên vô tình tạo một đường tạo công việc không giới hạn.
+If users are directed to an alternate channel when rate-limited, that channel must enforce the same policy or an intentionally designed alternative. Switching from a form to email must not accidentally create an unlimited work-creation path.
 
-## 12. Phân biệt lạm dụng với một sự cố thật
+## 12. Distinguishing abuse from a real incident
 
-Khi sản phẩm gặp lỗi diện rộng, nhiều khách hàng có thể gửi yêu cầu trong thời gian ngắn. Đó có thể là lưu lượng hợp lệ cần tiếp nhận, dù hình dạng lưu lượng giống một đợt spam.
+During a widespread product outage, many customers may submit requests within a short span. That can be legitimate traffic requiring intake, even though its shape resembles a spam burst.
 
-Một thiết kế có thể phối hợp:
+A design can coordinate:
 
-- Thông báo sự cố đã biết để giảm nhu cầu gửi lặp.
-- Liên kết các báo cáo với một sự cố chung khi đã xác minh phù hợp.
-- Phân bổ hàng đợi công bằng giữa tenant, thay vì để một nguồn chiếm toàn bộ.
-- Giữ nội dung riêng tư và thông tin xác minh riêng cho từng khách hàng.
-- Điều chỉnh ngưỡng có kiểm soát, có thời hạn và ghi nhận phiên bản chính sách.
-- Cung cấp ngoại lệ có xác minh cho nhu cầu hỗ trợ thực tế vượt ngưỡng thông thường.
+- Announcing known incidents to reduce duplicate submissions.
+- Linking reports to a shared incident once appropriately verified.
+- Fair-share queue scheduling across tenants instead of letting one source monopolize capacity.
+- Keeping private contents and verification details isolated per customer.
+- Controlled, time-bounded threshold adjustments with policy versioning.
+- Verified exceptions for genuine support needs exceeding standard thresholds.
 
-Không tự đóng mọi ticket có cùng từ khóa vì chúng có thể phản ánh các tác động khác nhau. Không công khai số ticket, sự tồn tại của tài khoản hoặc nội dung người khác để giải thích quyết định limiter.
+Never automatically close all tickets sharing keywords, as they may reflect distinct impacts. Never expose ticket counts, account existence, or other people's content to explain limiter decisions.
 
-Nếu có cơ chế ưu tiên theo gói dịch vụ hoặc sự cố nghiêm trọng, dữ liệu quyết định phải từ hệ thống tin cậy. Client không tự chọn một header để đi vào hàng đợi không bị kiểm soát.
+If priority mechanisms exist by service tier or major incident, the deciding attributes must come from trusted systems. Clients must not pick a header to enter an unthrottled queue.
 
-## 13. Quan sát hệ thống và bảo vệ dữ liệu hỗ trợ
+## 13. Observability and protecting support data
 
-| Chỉ số | Câu hỏi cần trả lời |
+| Metric | Question to answer |
 |---|---|
-| Request theo kênh và loại hành động | Lưu lượng đến từ đâu, có chuyển kênh để né kiểm soát không? |
-| Ticket mới, phản hồi mới và mở lại được chấp nhận | Hệ thống thực sự tạo bao nhiêu công việc? |
-| Replay idempotent, xung đột key, sự kiện trùng | Lượng tăng do retry hay do thao tác mới? |
-| Từ chối theo chính sách và lỗi limiter | Đang hết ngân sách hay không quyết định được ngân sách? |
-| Tuổi công việc cũ nhất, tốc độ xử lý, số tác vụ đang chạy | Hàng đợi có theo kịp lượng tiếp nhận không? |
-| Số thông báo trên mỗi sự kiện và mỗi đích | Có khuếch đại hoặc vòng lặp thông báo không? |
-| Quota hoạt động so với trạng thái ticket thực tế | Bộ đếm nghiệp vụ có lệch sau lỗi hoặc chuyển trạng thái không? |
-| Tỷ lệ người dùng hợp lệ bị chặn, bỏ dở hoặc gửi qua kênh khác | Chính sách có làm mất khả năng tiếp cận hỗ trợ không? |
+| Requests by channel and action type | Where is traffic coming from; are callers shifting channels to evade controls? |
+| Accepted new tickets, replies, and reopens | How much actual work is the system creating? |
+| Idempotent replays, key conflicts, duplicate events | Is volume driven by retries or new operations? |
+| Policy rejections and limiter errors | Are budgets exhausted or is the system unable to evaluate budgets? |
+| Oldest item age, processing rate, active tasks | Is the queue keeping up with intake? |
+| Notifications per event and per destination | Is there notification amplification or a loop? |
+| Active quota vs. actual ticket states | Have business counters drifted after errors or transitions? |
+| Rate of legitimate users blocked, dropping off, or switching channels | Is the policy blocking access to support? |
 
-Ngưỡng cảnh báo nên gắn với năng lực và chất lượng phục vụ, không chỉ CPU. Một hàng đợi có tuổi công việc tăng liên tục là dấu hiệu đáng chú ý dù lưu lượng mạng thấp.
+Alert thresholds should tie to capacity and service quality, not just CPU. A queue with steadily rising oldest-item age is a critical signal even when network traffic is low.
 
-Nội dung hỗ trợ thường chứa thông tin tài khoản, ảnh màn hình hoặc dữ liệu khách hàng. Không ghi toàn bộ body, tệp, cookie, bearer token hoặc địa chỉ liên hệ vào log limiter theo mặc định. Nếu cần liên kết chủ thể trong điều tra, dùng định danh nội bộ hoặc giả danh hóa với quyền truy cập và thời hạn lưu phù hợp.
+Support content often includes account details, screenshots, or customer data. Do not log full bodies, files, cookies, bearer tokens, or contact addresses in limiter logs by default. When principal correlation is needed for investigation, use internal identifiers or pseudonymization with proper access control and retention.
 
-Không dùng ticket ID, email, IP hoặc định danh mỗi người làm label metric có số giá trị không giới hạn. Metric nên có chiều được kiểm soát; nhật ký phục vụ điều tra cần phân quyền và giới hạn dung lượng riêng. Các cơ chế deduplication, idempotency và phát hiện nội dung giống nhau cũng cần TTL và quota lưu trữ.
+Never use ticket IDs, emails, IPs, or per-user identifiers as unbounded metric labels. Metrics must have bounded cardinality; investigative logs need separate access controls and storage caps. Deduplication, idempotency, and similarity-detection stores also require TTLs and storage quotas.
 
-## 14. Kiểm thử hành vi lạm dụng và các bất biến
+## 14. Testing abuse behavior and invariants
 
-Chỉ kiểm thử trong môi trường được phép, dùng đích gửi email hoặc SMS kiểm thử. Cần quan sát cả dữ liệu, quota, sự kiện và hiệu ứng bên ngoài; nhận được 429 không chứng minh rằng ticket chưa được tạo.
+Test only in authorized environments, using test targets for email or SMS delivery. Observe data, quotas, events, and external side effects together; receiving HTTP 429 does not prove a ticket was not created.
 
-### 14.1. Bài kiểm thử đồng thời theo tốc độ
+### 14.1. Concurrent rate-limit test
 
-Giả sử chính sách thử nghiệm là ba lần tạo mới trong mọi mười phút, cửa sổ trượt chính xác; quota hoạt động và các ngân sách khác còn đủ. Dùng đồng hồ có thể điều khiển để các request nằm trong cùng cửa sổ.
+Suppose the test policy allows three new creations in any ten minutes under an exact sliding window, with sufficient active quota and other budgets. Use a controllable clock so requests fall within the same window.
 
 ```text
-Chuẩn bị:
-  Một tài khoản đã xác thực, chưa có lượt tạo trong cửa sổ.
-  Mười lệnh tạo ticket, mỗi lệnh có key khác nhau.
-  Phân phối request qua các instance phục vụ cùng chính sách.
+Setup:
+  One authenticated account with zero creations in the window.
+  Ten ticket-creation commands, each with a distinct key.
+  Distribute requests across instances enforcing the same policy.
 
-Thực hiện:
-  Gửi đồng thời mười lệnh tại thời điểm kiểm thử t0.
+Execution:
+  Send all ten commands concurrently at test time t0.
 
-Kỳ vọng khi không có lỗi hạ tầng:
-  Ba lệnh được cấp lượt tạo mới và commit ba ticket.
-  Bảy lệnh bị từ chối bởi ngân sách tốc độ.
-  Có đúng ba ý định TicketCreated trong outbox.
-  Quota hoạt động tăng đúng ba nếu trạng thái mới thuộc tập đang đếm.
-  Các lệnh bị từ chối không tạo ticket hoặc ý định thông báo.
+Expectations with no infrastructure failures:
+  Three commands are admitted and commit three tickets.
+  Seven commands are rejected by the rate budget.
+  Exactly three TicketCreated intents exist in the outbox.
+  Active quota increases by exactly three if the initial state is counted.
+  Rejected commands create neither tickets nor notification intents.
 ```
 
-Trước khi ba lượt cũ rời cửa sổ, một lệnh mới phải tiếp tục bị chặn. Kiểm tra riêng điểm đúng bằng mười phút theo quy ước khoảng `(t - 10 phút, t]`. Với token bucket, kỳ vọng phải dựa vào dung lượng và tốc độ nạp, không sao chép kỳ vọng cửa sổ trượt.
+Before the three existing entries leave the window, a new command must continue to be blocked. Separately test the exact ten-minute boundary according to the `(t - 10 minutes, t]` convention. For token buckets, base expectations on capacity and refill rate rather than copying sliding-window expectations.
 
-### 14.2. Ma trận kiểm thử các đường vòng
+### 14.2. Bypass test matrix
 
-| Tình huống | Kết quả cần kiểm chứng |
+| Scenario | Behavior to verify |
 |---|---|
-| Đổi IP hoặc session, giữ tài khoản | Không làm mới ngân sách tài khoản |
-| Đổi web sang di động hoặc email đã liên kết an toàn | Hành động cùng loại vẫn chịu ngân sách chung |
-| Gửi email chưa xác minh nhưng khai địa chỉ nạn nhân | Không tiêu thụ quota tài khoản nạn nhân hoặc nhận quyền với ticket của họ |
-| Đưa `tenantId`, `customerId` khác vào body | Không thay được phạm vi tin cậy của lệnh |
-| Dùng ticket ID của người khác để phản hồi | Bị từ chối quyền, không tạo phản hồi hoặc thông báo |
-| Dùng một batch chứa nhiều yêu cầu | Tính ngân sách theo số công việc; kích thước batch bị giới hạn |
-| Gửi nhiều phản hồi qua nhiều ticket | Ngân sách chủ thể vẫn giới hạn tổng hoạt động |
-| Đóng rồi mở lại nhiều lần | Tuân thủ state machine, quota và ngân sách mở lại |
-| Tự đặt ưu tiên cao hoặc người xử lý | Không được tự nâng quyền hoặc bỏ qua kiểm soát |
-| Thêm nhiều người nhận hoặc người theo dõi | Kiểm tra quyền và giới hạn khuếch đại |
-| Gửi nhiều tệp hoặc tệp có chi phí xử lý cao | Bị giới hạn trước khi tạo công việc quá mức |
-| Cùng key, cùng nội dung gửi đồng thời | Chỉ một kết quả nghiệp vụ, không nhân ticket hoặc outbox |
-| Cùng key, khác nội dung | Báo xung đột thay vì bỏ hoặc ghi đè nội dung |
-| Cùng webhook hoặc sự kiện được phát lại | Không tạo lại phản hồi và hiệu ứng đã ghi nhận |
-| Worker nhận trùng hoặc timeout sau khi gửi thư | Xử lý theo hợp đồng deduplication và nhà cung cấp; ghi nhận kết quả chưa chắc chắn |
-| Kho limiter lỗi, reset hoặc failover | Không tự chuyển thành cho phép không giới hạn |
-| Tăng số instance hoặc triển khai phiên bản mới | Không nhân ngân sách của một chủ thể |
-| Nhiều khách hàng hợp lệ cùng NAT | Đánh giá chặn nhầm và khả năng xác minh, phục hồi |
-| Nhiều khách hàng báo cùng một sự cố thật | Tiếp nhận theo năng lực và chính sách; không gộp lộ dữ liệu riêng tư |
+| Rotate IP or session while keeping account | Does not reset account budget |
+| Switch from web to mobile or securely linked email | Same action type remains under shared budget |
+| Send unverified email naming a victim's address | Does not consume victim's quota or grant access to their tickets |
+| Supply another `tenantId` or `customerId` in body | Cannot alter the command's trusted scope |
+| Use someone else's ticket ID to reply | Rejected by authorization; creates no reply or notification |
+| Send one batch containing multiple requests | Budget charged per work item; batch size is bounded |
+| Send many replies across multiple tickets | Principal budget still caps total activity |
+| Close and reopen repeatedly | Enforces state machine, active quota, and reopen budget |
+| Self-assign high priority or specific agent | Cannot escalate privileges or bypass controls |
+| Add many recipients or followers | Checks permissions and amplification limits |
+| Upload many files or high-processing-cost files | Bounded before generating excessive background work |
+| Same key, same payload sent concurrently | Single business outcome; no duplicate tickets or outbox entries |
+| Same key, different payload | Reports conflict instead of discarding or overwriting payload |
+| Same webhook or event redelivered | Does not recreate replies or recorded side effects |
+| Worker redelivery or timeout after sending email | Handled per deduplication and provider contract; uncertain outcomes recorded |
+| Limiter store error, reset, or failover | Does not default to unlimited admission |
+| Scale out instances or deploy new version | Does not multiply a principal's budget |
+| Many legitimate customers behind shared NAT | Evaluates false positives and verification/recovery paths |
+| Many customers reporting the same real incident | Admitted per capacity and policy; does not merge and leak private data |
 
-### 14.3. Bài kiểm thử quota và lỗi giữa các bước
+### 14.3. Quota and mid-step failure tests
 
-1. Đặt quota hoạt động còn một suất, gửi đồng thời hai lệnh mới có key khác nhau. Tối đa một ticket chiếm suất; số đếm và ticket phải khớp.
-2. Làm insert ticket thất bại sau bước lấy suất trong transaction. Quota không được tăng vĩnh viễn và không có outbox cho ticket không tồn tại.
-3. Ngắt tiến trình sau commit nhưng trước phản hồi HTTP. Retry cùng key phải tìm được ticket đã tạo, không sinh ticket mới.
-4. Phát lại outbox và sự kiện consumer. Không được tạo thêm phản hồi, chuyển trạng thái hoặc nhân ý định gửi ngoài hợp đồng.
-5. Gửi hai lệnh đóng cùng ticket. Quota giảm tối đa một lần, không âm và không giải phóng thêm suất.
-6. Mở lại ticket khi quota đã đầy. Không được chuyển vào trạng thái tính quota mà bỏ qua việc lấy suất.
-7. Giả lập kho limiter timeout với kết quả cấp lượt chưa rõ. Hệ thống xử lý thận trọng theo chính sách, không hoàn rồi cấp thêm nhiều lượt do retry.
-8. Để claim xử lý hết lease rồi cho tiến trình cũ tiếp tục. Kiểm tra quyền sở hữu và ràng buộc dữ liệu phải ngăn hai kết quả nghiệp vụ cho cùng lệnh.
-9. Cho nhà cung cấp email ngừng hoạt động. Retry có giới hạn, backlog được theo dõi và một tenant không chiếm hết worker.
+1. Set active quota to one remaining slot and send two concurrent creation commands with different keys. At most one ticket takes the slot; counts and tickets must match.
+2. Force the ticket insert to fail after reserving the slot inside the transaction. Quota must not remain incremented, and no outbox entry may exist for a nonexistent ticket.
+3. Kill the process after commit but before sending the HTTP response. Retrying with the same key must locate the created ticket without spawning a new one.
+4. Replay outbox and consumer events. No duplicate replies, state transitions, or unauthorized delivery intents may be created.
+5. Send two concurrent close commands for the same ticket. Quota decrements at most once, never goes negative, and never frees extra slots.
+6. Reopen a ticket when active quota is full. Must not enter a counted state while bypassing slot acquisition.
+7. Simulate a limiter store timeout with an uncertain admission result. System handles conservatively per policy, without refunding and granting extra slots on retry.
+8. Let a processing claim expire and allow the stale process to continue. Ownership checks and data constraints must prevent two business outcomes for the same command.
+9. Take the email provider offline. Retries are bounded, backlog is observable, and one tenant does not starve all workers.
 
-## 15. Những thiết kế thường bỏ sót logic nghiệp vụ
+## 15. Designs that commonly miss business logic
 
-| Thiết kế | Vấn đề | Hướng sửa |
+| Design | Issue | Remediation |
 |---|---|---|
-| Chỉ vô hiệu hóa nút gửi vài giây | Có thể gọi API trực tiếp | Thực thi kiểm soát phía máy chủ |
-| Chỉ giới hạn IP ở gateway | Không theo chủ thể qua IP khác và có thể chặn NAT | Kết hợp danh tính, tenant và đối tượng |
-| Chỉ giới hạn endpoint tạo ticket | Spam phản hồi, mở lại hoặc kênh email vẫn tạo tải | Kiểm kê mọi hành động tạo công việc |
-| Dựa vào email client khai để trừ quota | Người ngoài có thể làm cạn quota của nạn nhân | Tách danh tính đã xác minh và đích nhận |
-| Chỉ tính lượt sau khi gửi thông báo xong | Các request song song đã tạo hiệu ứng trước khi bị chặn | Cấp lượt trước và ghi nhận bền vững phù hợp |
-| Mỗi instance có quota độc lập | Mở rộng hạ tầng làm tăng quyền tạo công việc | Phối hợp theo phạm vi chính sách |
-| Dùng hàng đợi không giới hạn | Dời điểm cạn tài nguyên sang lưu trữ và vận hành | Giới hạn nhận, backlog, đồng thời và retry |
-| Hoàn quota khi đóng mà không kiểm tra trạng thái trước | Đóng lặp có thể cấp dư suất | Cập nhật nguyên tử với chuyển trạng thái |
-| Tin CAPTCHA hoặc nhãn khẩn cấp để bỏ mọi quota | Bằng chứng yếu trở thành đường tạo công việc vô hạn | Giữ quyền, ngân sách và xác minh phù hợp |
-| Trả thành công rồi bỏ yêu cầu rủi ro | Làm mất yêu cầu hợp lệ và sai hợp đồng tiếp nhận | Ghi nhận và phản hồi đúng trạng thái thực tế |
+| Only disabling the submit button for a few seconds | API can be called directly | Enforce controls server-side |
+| Rate limiting only by IP at the gateway | Fails to track principals across IPs and blocks NAT users | Combine identity, tenant, and object keys |
+| Limiting only the ticket-creation endpoint | Reply, reopen, or email spam still generates load | Inventory every work-creating action |
+| Charging quota using client-supplied email | Outsiders can exhaust a victim's quota | Separate verified identity from notification destination |
+| Counting slots only after notification finishes | Parallel requests already triggered side effects before blocking | Reserve slots upfront and persist state appropriately |
+| Per-instance independent quotas | Scaling infrastructure multiplies work-creation allowance | Coordinate at policy scope |
+| Unbounded queues | Shifts resource exhaustion to storage and operations | Bound intake, backlog, concurrency, and retries |
+| Refunding quota on close without checking prior state | Duplicate closes can grant extra slots | Update atomically with state transition |
+| Trusting CAPTCHA or urgent tags to skip all quotas | Weak signals become an unlimited work-creation path | Keep authorization, budgets, and appropriate verification |
+| Returning success and dropping risky requests | Loses legitimate requests and breaks intake contract | Record and respond accurately with actual state |
 
-## 16. Bài tập thiết kế
+## 16. Design exercise
 
-Một nền tảng có form web, ứng dụng di động và email hỗ trợ. Mỗi tổ chức có nhiều thành viên. Một lần tạo ticket gửi xác nhận cho khách, tạo tác vụ phân loại và có thể quét tệp. Ticket đã giải quyết có thể được mở lại trong một khoảng thời gian do chính sách quy định.
+A platform has a web form, a mobile app, and support email. Each organization has multiple members. Creating a ticket sends a customer confirmation, creates a triage task, and may scan attachments. Resolved tickets can be reopened within a policy-defined timeframe.
 
-Hãy thiết kế và giải thích:
+Design and explain:
 
-1. Những hành động nào dùng chung ngân sách, những hành động nào có ngân sách riêng và vì sao.
-2. Cách chọn khóa theo thành viên, tổ chức, ticket, tích hợp và người nhận mà không cho người ngoài khóa quota của nạn nhân.
-3. Thuật toán giới hạn và ý nghĩa chính xác của cửa sổ hoặc burst.
-4. State machine, vai trò được phép chuyển trạng thái và ảnh hưởng đến quota hoạt động.
-5. Ranh giới transaction cho ticket, quota, outbox và kết quả idempotent.
-6. Cách xử lý worker retry, sự kiện trùng và kết quả gửi email chưa chắc chắn.
-7. Chính sách khi limiter hoặc nhà cung cấp thông báo lỗi, cùng đường tiếp nhận cho người đang mất quyền truy cập tài khoản.
-8. Các phép đo và bài kiểm thử chứng minh không nhân công việc khi đổi kênh, chạy đồng thời hoặc retry sau crash.
+1. Which actions share a budget, which have separate budgets, and why.
+2. How keys are selected by member, organization, ticket, integration, and recipient without letting outsiders lock a victim's quota.
+3. The rate-limiting algorithm and exact meaning of windows or bursts.
+4. The state machine, roles authorized for each transition, and impact on active quotas.
+5. Transaction boundaries for tickets, quotas, outbox, and idempotent results.
+6. How worker retries, duplicate events, and uncertain email delivery outcomes are handled.
+7. Policies when the limiter or notification provider fails, plus an intake path for users locked out of their accounts.
+8. Metrics and tests proving work is not multiplied across channel switches, concurrency, or crash retries.
 
-Thiết kế cần chỉ ra được một hành động tạo ra bao nhiêu công việc, ai sở hữu ngân sách và hiệu ứng nào chỉ được ghi nhận một lần. Khả năng hỗ trợ khách hàng được bảo vệ khi giới hạn tốc độ đi cùng quyền theo đối tượng, chuyển trạng thái hợp lệ, dữ liệu nhất quán và khả năng phục hồi sau lỗi.
+A design must make clear how much work an action generates, who owns each budget, and which side effects are recorded at most once. Customer support availability is protected when rate limiting works alongside object-level authorization, valid state transitions, consistent data, and fault recovery.

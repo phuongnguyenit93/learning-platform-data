@@ -1,73 +1,73 @@
-# Kiểm tra quyền khi thực hiện giao dịch trong Spring Security (Transaction authorization checks)
+# Transaction authorization checks in Spring Security
 
-Một người có authority `order:confirm` chưa chắc được xác nhận mọi đơn hàng. Đơn có thể thuộc tenant khác, chưa được duyệt, đã bị sửa giá sau khi duyệt hoặc đang có một operation thanh toán. Nếu chỉ kiểm tra role ở controller rồi ghi dữ liệu trong một transaction khác, hệ thống vẫn có thể thực hiện thao tác sai quyền hoặc sai quy tắc nghiệp vụ.
+Someone holding the `order:confirm` authority is not necessarily permitted to confirm every order. An order may belong to another tenant, not yet be approved, have had its price modified after approval, or already have an ongoing payment operation. If the system only checks roles at the controller and then writes data in a different transaction, it can still execute an operation with improper authorization or violate business rules.
 
-Trong chương **Spring Security Integration** của module Business Logic Security, transaction authorization checks là các kiểm tra cho phép một **ý định nghiệp vụ cụ thể** được chấp nhận thực thi, dựa trên actor, đối tượng, phiên bản dữ liệu, approval, trạng thái và nghĩa vụ đã tồn tại. Spring Security cung cấp authentication và các điểm kiểm soát lời gọi; ứng dụng phải gắn chúng với ranh giới dữ liệu nhất quán và business invariants.
+In the **Spring Security Integration** chapter of the Business Logic Security module, transaction authorization checks are checks that allow a **specific business intent** to be accepted for execution, based on the actor, target object, data revision, approval, state, and existing obligations. Spring Security provides authentication and invocation control points; the application must bind them to consistent data boundaries and business invariants.
 
-Ví dụ trong bài dùng **Servlet stack, Spring AOP ở proxy mode và Jakarta Persistence/JPA**. Các đoạn Java là mã khung minh họa cách tổ chức; constructor, entity mapping, repository phụ, exception mapping và các helper nghiệp vụ được lược bỏ hoặc mô tả bằng hợp đồng. Chúng chưa phải ứng dụng có thể copy rồi chạy độc lập, và không mô tả transaction reactive của WebFlux.
+The examples in this lesson use the **Servlet stack, Spring AOP in proxy mode, and Jakarta Persistence/JPA**. The Java snippets are skeleton code illustrating structural organization; constructors, entity mappings, auxiliary repositories, exception mappings, and domain helpers are omitted or described by contract. They are not standalone copy-and-run applications, and they do not describe WebFlux reactive transactions.
 
-## 1. Phân biệt quyền chức năng và quyền thực hiện ý định
+## 1. Distinguishing functional permissions from intent execution permissions
 
-### 1.1. Ba lớp kiểm tra có nhiệm vụ khác nhau
+### 1.1. Three checking layers with distinct responsibilities
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 |---|---|---|
-| Request/endpoint authorization | Caller có được gọi loại chức năng này không? | API xác nhận đơn yêu cầu authentication phù hợp |
-| Method authorization | Lời gọi service có đáp ứng điều kiện quyền được công bố không? | `@PreAuthorize("hasAuthority('order:confirm')")` |
-| Kiểm tra trong transaction nghiệp vụ | Với dữ liệu authoritative hiện tại, ý định này có được thực hiện không? | Đúng owner/tenant, approval đúng revision, order còn APPROVED, chưa có operation cạnh tranh |
+| Request/endpoint authorization | Is the caller allowed to invoke this kind of function? | The order confirmation API requires appropriate authentication |
+| Method authorization | Does the service invocation satisfy the declared authorization condition? | `@PreAuthorize("hasAuthority('order:confirm')")` |
+| Checks within the business transaction | Given the current authoritative data, is this intent allowed to execute? | Correct owner/tenant, approval matches the revision, order is still APPROVED, no competing operation exists |
 
-Không lớp nào tự thay cho toàn bộ các lớp còn lại. Kiểm tra trong filter không bao phủ mọi lời gọi từ job hoặc service khác; kiểm tra authority không tự biết giá đã được duyệt hay reservation đang tồn tại.
+No single layer replaces all the others. Filter-level checks do not cover every call coming from jobs or other services; authority checks do not inherently know whether the price has been approved or whether a reservation already exists.
 
-### 1.2. “Transaction” có hai nghĩa cần tách
+### 1.2. Two meanings of “transaction” that must be separated
 
-- **Business transaction:** xác nhận đơn, hoàn tiền hoặc giải ngân; có thể gồm nhiều bước và hệ thống.
-- **Database transaction:** đơn vị commit/rollback của những thay đổi dữ liệu thực sự tham gia transaction đó.
+- **Business transaction:** confirming an order, issuing a refund, or disbursing funds; this may span multiple steps and systems.
+- **Database transaction:** the commit/rollback unit of the data changes that actually participate in that transaction.
 
-`@Transactional` quản lý ranh giới transaction theo hạ tầng Spring đã cấu hình. Nó không tự xác định ai có quyền, không tự biến cuộc gọi thanh toán thành thay đổi rollback được và không tự bảo đảm invariant khi nhiều request chạy song song.
+`@Transactional` manages the transaction boundary according to the configured Spring infrastructure. It does not determine who is authorized, does not turn a payment call into a rollbackable change, and does not guarantee invariants when multiple requests run concurrently.
 
-### 1.3. Quyết định phải gắn với dữ liệu sẽ được ghi
-
-```text
-Không đủ:
-    đọc order -> kiểm tra owner/approval -> dữ liệu thay đổi -> ghi theo snapshot cũ
-
-Cần chứng minh:
-    đọc dữ liệu authoritative theo cơ chế nhất quán
-    kiểm tra quyền + approval + state + nghĩa vụ đã có
-    chấp nhận đúng chuyển trạng thái/ý định với cơ chế concurrency phù hợp
-    commit các thay đổi cục bộ cần đi cùng nhau
-```
-
-Đặt code trong transaction mới giải quyết một phần. Isolation, khóa, conditional update và cách các luồng khác cập nhật dữ liệu quyết định kiểm tra có còn đúng tại ranh giới chấp nhận hay không.
-
-## 2. Mô hình xuyên suốt: xác nhận đơn đã được duyệt
-
-Fixture dùng các định danh chuỗi như ORD-A và T1:
-
-- Đơn ORD-A thuộc tenant T1, owner là A.
-- A có authority `order:confirm` trong authentication được hệ thống tin cậy thiết lập.
-- Order có `contentRevision=7`, trạng thái APPROVED và approval hợp lệ cho revision 7.
-- Approver khác maker/owner theo policy của fixture; approval có thời hạn được server kiểm tra.
-- Tổng tiền authoritative đã được chấp nhận là 195.000 VND; client không được truyền giá để ghi đè.
-- Mỗi order trong luồng mẫu chỉ có một operation xác nhận; thanh toán và retry gắn với operation đó.
-- Hệ thống giữ kho và phát PaymentRequested qua outbox sau khi chấp nhận ý định.
-
-Các invariant chính:
+### 1.3. Decisions must be bound to the data that will be written
 
 ```text
-TA-01: Chỉ actor có quyền chức năng và quyền trên đúng order/tenant được chấp nhận.
-TA-02: Ý định mới phải dùng nội dung đã được duyệt, đúng revision và còn hiệu lực.
-TA-03: Không bỏ qua state machine bằng sửa request hoặc dùng đường gọi khác.
-TA-04: Operation, reservation, trạng thái order, idempotency và outbox nhất quán cục bộ.
-TA-05: Replay không tạo operation hoặc hiệu lực thanh toán thứ hai.
-TA-06: Timeout không được diễn giải thành chắc chắn không có hiệu lực ngoài.
+Insufficient:
+    read order -> check owner/approval -> data changes -> write based on stale snapshot
+
+Must prove:
+    read authoritative data under a consistent mechanism
+    check permissions + approval + state + existing obligations
+    accept the valid state/intent transition with an appropriate concurrency mechanism
+    commit local changes that must move together
 ```
 
-Nếu hệ thống cho phép nhiều lần xác nhận sau các vòng hủy/tạo lại, cần định nghĩa thêm business cycle/obligation ID và ràng buộc tương ứng. Không dùng uniqueness của fixture để áp vào nghiệp vụ có vòng đời khác.
+Wrapping code in a transaction solves only part of the problem. Isolation, locking, conditional updates, and how other threads update data determine whether the checks remain valid at the acceptance boundary.
 
-## 3. Bật method security và giữ nguồn actor đáng tin cậy
+## 2. Running fixture: confirming an approved order
 
-### 3.1. Cấu hình tối thiểu của ví dụ
+The fixture uses string identifiers such as ORD-A and T1:
+
+- Order ORD-A belongs to tenant T1, with owner A.
+- A holds the `order:confirm` authority in an authentication established and trusted by the system.
+- The order has `contentRevision=7`, status APPROVED, and a valid approval for revision 7.
+- The approver is distinct from the maker/owner per the fixture's policy; the approval has a server-checked expiration time.
+- The accepted authoritative total is 195,000 VND; the client cannot pass a price to override it.
+- Each order in the sample flow has at most one confirmation operation; payment and retries are tied to that operation.
+- The system reserves inventory and emits PaymentRequested via an outbox after accepting the intent.
+
+Key invariants:
+
+```text
+TA-01: Only an actor with both functional permission and permission on the exact order/tenant is accepted.
+TA-02: A new intent must use approved content, at the exact revision, and while still valid.
+TA-03: The state machine cannot be bypassed by modifying requests or taking an alternate call path.
+TA-04: Operation, reservation, order state, idempotency, and outbox are locally consistent.
+TA-05: Replay must not create a second operation or a second payment effect.
+TA-06: Timeout must not be interpreted as a guaranteed absence of external effect.
+```
+
+If the system allows multiple confirmations across cancel/recreate cycles, an additional business cycle/obligation ID and corresponding constraints must be defined. Do not apply the fixture's uniqueness directly to business flows with a different lifecycle.
+
+## 3. Enabling method security and keeping a trusted actor source
+
+### 3.1. Minimal example configuration
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -81,11 +81,11 @@ class ApplicationMethodConfiguration {
 }
 ```
 
-Ứng dụng còn cần cấu hình authentication/request security, JPA/DataSource và transaction manager phù hợp. Trong ứng dụng Spring Boot, một phần hạ tầng transaction có thể đã được auto-configuration cung cấp; cần xác minh cấu hình thực tế thay vì tạo nhiều transaction manager không rõ bean nào được dùng.
+The application also needs appropriate authentication/request security, JPA/DataSource, and transaction manager configuration. In a Spring Boot application, part of the transaction infrastructure may already be provided by auto-configuration; verify the actual configuration rather than creating multiple transaction managers where it is unclear which bean is used.
 
-[Spring Security Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html) mô tả việc bật `@EnableMethodSecurity` và lưu ý starter security của Spring Boot không tự bật method authorization. Annotation có trong source không chứng minh advice đã chạy.
+[Spring Security Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html) describes enabling `@EnableMethodSecurity` and notes that Spring Boot's security starter does not enable method authorization automatically. Having annotations in source code does not prove the advice ran.
 
-### 3.2. Actor lấy từ authentication, không từ request body
+### 3.2. Resolving the actor from authentication, not from the request body
 
 ```java
 record AppPrincipal(String subjectId, String activeTenantId) {}
@@ -108,17 +108,17 @@ class ActorResolver {
 }
 ```
 
-Các kiểu `Component`, `SecurityContextHolder` và `AccessDeniedException` là API Spring tương ứng; import của các ví dụ sau được lược bỏ khi rõ ngữ cảnh. `AppPrincipal` là principal riêng của ứng dụng, do authentication flow đã xác minh danh tính và tenant context tạo ra; constructor record không tự thực hiện việc xác minh đó.
+`Component`, `SecurityContextHolder`, and `AccessDeniedException` are the corresponding Spring API types; imports in subsequent examples are omitted where clear from context. `AppPrincipal` is an application-specific principal created by an authentication flow that has verified identity and tenant context; the record constructor does not perform that verification itself.
 
-Không đọc `actorId`, `role=ADMIN` hoặc `tenantId` từ JSON rồi coi chúng là quyền của caller. Header chọn tenant cũng phải được kiểm chứng membership/scope trước khi trở thành active tenant đáng tin cậy.
+Do not read `actorId`, `role=ADMIN`, or `tenantId` from JSON and treat them as caller permissions. A tenant-selection header must also be verified for membership/scope before becoming a trusted active tenant.
 
-Authority trong JWT/session có thể là snapshot tại thời điểm cấp. Nếu nghiệp vụ yêu cầu quyền còn hiệu lực ngay tại execution gate, cần nguồn quyền/version hoặc giao thức thu hồi đáp ứng yêu cầu ấy; kiểm tra token còn hạn không tự chứng minh role chưa bị thu hồi.
+Authorities in a JWT/session may be a snapshot from issuance time. If the business requires permissions to still be valid right at the execution gate, a permission source/version or revocation protocol meeting that requirement is needed; checking that a token has not expired does not prove a role has not been revoked.
 
-## 4. Đọc đúng đối tượng trong transaction và kiểm soát concurrency
+## 4. Reading the right object inside the transaction and controlling concurrency
 
-### 4.1. Repository giới hạn tenant và khóa bản ghi
+### 4.1. Tenant-scoped repository and record locking
 
-Ví dụ repository dùng khóa bi quan cho order:
+Example repository using pessimistic locking for the order:
 
 ```java
 interface PurchaseOrderRepository
@@ -136,27 +136,27 @@ interface PurchaseOrderRepository
 }
 ```
 
-`LockModeType` thuộc `jakarta.persistence`; `@Lock`, `@Query`, `@Param` và `JpaRepository` thuộc các package Spring Data thích hợp. `PurchaseOrder` ở đây là tên JPA entity của ví dụ. [Spring Data JPA Locking](https://docs.spring.io/spring-data/jpa/reference/jpa/locking.html) mô tả việc gắn lock mode vào query method bằng `@Lock`.
+`LockModeType` belongs to `jakarta.persistence`; `@Lock`, `@Query`, `@Param`, and `JpaRepository` belong to the appropriate Spring Data packages. `PurchaseOrder` here is the example's JPA entity name. [Spring Data JPA Locking](https://docs.spring.io/spring-data/jpa/reference/jpa/locking.html) describes attaching a lock mode to a query method using `@Lock`.
 
-Method này phải được gọi trong transaction phù hợp. Việc khóa và timeout thực tế còn phụ thuộc provider/database. Không nhận entity do controller deserialize rồi dùng luôn để quyết định owner, tenant hoặc approval.
+This method must be invoked within an appropriate transaction. Actual locking and timeout behavior also depend on the provider/database. Do not accept an entity deserialized by a controller and immediately use it to decide owner, tenant, or approval.
 
-Tenant filter giúp tránh đọc nhầm tenant; owner/object authorization vẫn phải kiểm tra sau khi đọc. Đối tượng không tồn tại hoặc ngoài scope có thể được ánh xạ thành phản hồi không tiết lộ sự tồn tại theo chính sách API.
+The tenant filter prevents cross-tenant reads; owner/object authorization must still be checked after reading. A non-existent or out-of-scope object can be mapped to a response that does not disclose existence according to API policy.
 
-### 4.2. Khóa order có phạm vi giới hạn
+### 4.2. Locking an order has limited scope
 
-Nếu mọi đường sửa owner/content/state của order cùng tuân thủ giao thức khóa này, request đồng thời không thể thay những trường đó tùy tiện trong khi transaction đang quyết định. Một đường bulk update hoặc script không tuân thủ vẫn có thể phá giả định.
+If every path that modifies an order's owner/content/state follows this locking protocol, concurrent requests cannot arbitrarily change those fields while the transaction is deciding. A non-compliant bulk update path or script can still break that assumption.
 
-Khóa order không tự khóa các hàng approval/ACL độc lập hoặc tồn kho của SKU dùng chung. Cần các hàng cùng tham gia giao thức, policy revision hoặc cơ chế tương đương. Giữ kho phải có bảo vệ riêng để hai order khác nhau không cùng lấy đơn vị hàng cuối.
+Locking the order does not automatically lock separate approval/ACL rows or shared SKU inventory. All participating rows, a policy revision, or an equivalent mechanism are needed. Inventory reservation must have its own protection so two different orders cannot both claim the last unit of stock.
 
-### 4.3. Có thể dùng optimistic concurrency, nhưng phải kiểm tra đủ
+### 4.3. Optimistic concurrency can be used, but checks must be sufficient
 
-Một lựa chọn khác là `@Version` hoặc conditional update với điều kiện tenant, state và revision; phải xác minh số hàng cập nhật và xử lý conflict. Chỉ thêm `@Version` không tự bảo vệ tổng nhiều hàng, ACL bên ngoài hoặc invariant không ghi lên hàng được kiểm soát version.
+Another option is `@Version` or a conditional update keyed on tenant, state, and revision; the updated row count must be verified and conflicts handled. Simply adding `@Version` does not protect multi-row totals, external ACLs, or invariants not written to the versioned row.
 
-Nếu transaction bị hủy do conflict/deadlock đã xác định, retry phải đọc lại dữ liệu và đánh giá quyền/invariant lại. Nếu kết quả commit chưa rõ, xử lý bằng định danh operation/idempotency, không tự khởi tạo một ý định mới.
+If a transaction aborts due to an identified conflict/deadlock, a retry must re-read data and re-evaluate permissions/invariants. If the commit outcome is unknown, resolve it using the operation/idempotency identifier rather than initiating a new intent.
 
-## 5. Ví dụ service: guard trong transaction, replay trước kiểm tra trạng thái mới
+## 5. Service example: in-transaction guards, replay before new-state checks
 
-### 5.1. Command chỉ biểu diễn ý định client được phép gửi
+### 5.1. Command represents only the intent the client is allowed to send
 
 ```java
 record ConfirmOrderCommand(
@@ -167,15 +167,15 @@ record ConfirmOrderCommand(
 record ConfirmOrderResult(UUID operationId, String status) {}
 ```
 
-API kiểm tra định dạng, giới hạn độ dài key và revision theo hợp đồng. Amount, currency, owner, approval status và role không lấy từ command. Các giá trị đó được đọc từ nguồn authoritative đã được ràng buộc với nội dung duyệt.
+The API validates format, key length limits, and revision according to contract. Amount, currency, owner, approval status, and role are not taken from the command. Those values are read from authoritative sources bound to the approved content.
 
-### 5.2. Service đi qua Spring proxy
+### 5.2. Service invoked through the Spring proxy
 
 ```java
 @Service
 public class OrderConfirmationService {
-    // Constructor injection được lược bỏ.
-    // Các dependency/helper domain được định nghĩa bằng hợp đồng ở mục 5.3.
+    // Constructor injection omitted.
+    // Domain dependencies/helpers are defined by contract in Section 5.3.
 
     @PreAuthorize("hasAuthority('order:confirm')")
     @Transactional
@@ -216,76 +216,76 @@ public class OrderConfirmationService {
 }
 ```
 
-Đây là mã khung: các field dependency được cung cấp qua constructor trong triển khai thực; không có gọi provider trong method. Method cần được gọi qua bean Spring được inject, với transaction manager/JPA context đúng cho các repository dùng chung.
+This is skeleton code: dependency fields are supplied via constructor in a real implementation; there are no provider calls inside the method. The method must be invoked through an injected Spring bean, with the proper transaction manager/JPA context for the shared repositories.
 
-`@PreAuthorize` chặn quyền chức năng trước lời gọi. Các guard theo object và invariant chạy trong thân method khi transaction advice đã mở/join transaction. Thiết kế không dựa vào việc expression bên trong `@PreAuthorize` tự nằm trong cùng database transaction.
+`@PreAuthorize` blocks functional permission before the call. Object-level and invariant guards run in the method body once the transaction advice has opened/joined a transaction. The design does not rely on expressions inside `@PreAuthorize` running inside the same database transaction.
 
-### 5.3. Hợp đồng của các helper không được để mơ hồ
+### 5.3. Helper contracts must not be ambiguous
 
-| Helper | Hợp đồng bắt buộc trong fixture |
+| Helper | Required contract in the fixture |
 |---|---|
-| `assertMayAccessConfirmation` | Kiểm tra tenant/owner và quyền xem/thao tác liên quan trước khi trả bất kỳ replay result nào; không bắt buộc state APPROVED |
-| `ConfirmIntent.from` | Chuẩn hóa action, order ID, expected content revision; fingerprint ổn định, không chứa key như một phần của nội dung ý định |
-| `assertSameIntent` | Khác fingerprint thì ném conflict, không sửa operation hoặc dùng dữ liệu retry ghi đè |
-| `assertMayStartConfirmation` | Kiểm tra state APPROVED, revision mong đợi, approval còn hiệu lực cho nội dung đó, người duyệt hợp lệ và các guard nghiệp vụ khác |
-| `createPendingPayment` | Lưu một operation với amount/currency/snapshot server; có ràng buộc tránh operation cạnh tranh cho cùng nghĩa vụ |
-| `reserveFromServerOrder` | Giữ số lượng từ order authoritative trong cùng transaction, bảo vệ invariant tồn kho ở đúng các hàng dùng chung |
-| `bind` | Lưu ánh xạ scope/key/fingerprint → operation, có uniqueness ở database và cùng transaction với operation |
-| `appendPaymentRequested` | Lưu outbox theo operation và snapshot trong transaction hiện tại; chỉ relay dữ liệu đã commit |
-| `recordConfirmationAccepted` | Ghi audit chấp nhận trong cùng ranh giới dữ liệu; không công bố thành công của transaction chưa commit |
-| `forExistingOperation` | Chỉ trả kết quả thuộc operation đã được ràng buộc đúng ý định/scope, không gọi thanh toán mới |
+| `assertMayAccessConfirmation` | Checks tenant/owner and relevant view/action permissions before returning any replay result; does not require state APPROVED |
+| `ConfirmIntent.from` | Canonicalizes action, order ID, and expected content revision; produces a stable fingerprint that does not include the key as part of the intent content |
+| `assertSameIntent` | Throws a conflict on fingerprint mismatch; does not mutate the operation or overwrite it with retry data |
+| `assertMayStartConfirmation` | Checks state APPROVED, expected revision, valid approval for that content, valid approver, and other business guards |
+| `createPendingPayment` | Persists one operation with server amount/currency/snapshot; enforces constraints preventing competing operations for the same obligation |
+| `reserveFromServerOrder` | Reserves quantities from the authoritative order in the same transaction, protecting inventory invariants on the appropriate shared rows |
+| `bind` | Persists the scope/key/fingerprint → operation mapping with database uniqueness in the same transaction as the operation |
+| `appendPaymentRequested` | Persists the outbox record from the operation and snapshot in the current transaction; relays only committed data |
+| `recordConfirmationAccepted` | Records the acceptance audit in the same data boundary; does not announce success for an uncommitted transaction |
+| `forExistingOperation` | Returns only the result belonging to the operation bound to the matching intent/scope, without triggering a new payment |
 
-Nếu approval nằm ở bảng riêng, guard phải đọc/kiểm chứng nó dưới cơ chế concurrency phù hợp. Một helper mở transaction `REQUIRES_NEW` để commit operation rồi quay về transaction ngoài sẽ làm thay đổi bảo đảm nguyên tử của ví dụ.
+If approval lives in a separate table, the guard must read/verify it under an appropriate concurrency mechanism. A helper opening a `REQUIRES_NEW` transaction to commit an operation and then returning to the outer transaction alters the atomicity guarantees of the example.
 
-### 5.4. Vì sao replay được xét trước guard cho ý định mới?
+### 5.4. Why replay is evaluated before the guard for a new intent
 
-Sau lần xác nhận đã commit, order thường ở PAYMENT_PENDING hoặc PAID. Nếu mọi retry đều bị kiểm tra “phải APPROVED” trước khi tìm operation cũ, cùng key hợp lệ có thể bị từ chối dù lần đầu đã thành công.
+After a confirmation commits, the order is typically in PAYMENT_PENDING or PAID. If every retry were checked for “must be APPROVED” before looking up the existing operation, a valid retry with the same key could be rejected even though the first attempt succeeded.
 
-Thứ tự trong ví dụ là:
+The order in the example is:
 
 ```text
-authentication/quyền chức năng
-    -> tenant/object access hiện tại
-    -> lookup và kiểm tra replay cùng ý định
-    -> guard state/approval cho ý định mới
-    -> ghi nguyên tử
+authentication/functional permission
+    -> current tenant/object access
+    -> lookup and verify replay with the same intent
+    -> state/approval guard for a new intent
+    -> atomic write
 ```
 
-Replay không bỏ qua quyền đọc kết quả. Với key khác, request đi qua guard ý định mới và bị state machine/ràng buộc nghĩa vụ chặn nếu order đã có confirmation; key mới không tạo quyền thu lại.
+Replay does not bypass permission to read the result. With a different key, the request passes into the new-intent guard and is blocked by the state machine/obligation constraint if the order already has a confirmation; a new key does not grant a second collection right.
 
-## 6. Thứ tự AOP và các cách tích hợp dễ gây hiểu nhầm
+## 6. AOP ordering and integration patterns that cause confusion
 
-### 6.1. Không suy thứ tự chạy từ thứ tự annotation trong source
+### 6.1. Do not infer execution order from annotation order in source code
 
-Đặt `@Transactional` ở dòng trên `@PreAuthorize` không tự làm transaction chạy ngoài security advice. Advisor order mới quyết định cách advice lồng nhau. Với cấu hình mặc định thông dụng của proxy mode, pre-authorization có thể chạy trước khi transaction method được mở; sau khi method trả, transaction có thể commit trước một bước post-authorization bên ngoài.
+Placing `@Transactional` above `@PreAuthorize` does not make the transaction run outside the security advice. Advisor order determines how advices nest. Under common default proxy-mode configurations, pre-authorization may run before the method transaction is opened; after the method returns, the transaction may commit before an outer post-authorization step.
 
-[Spring Framework Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html) mô tả cấu hình transaction advice và order. Nếu tùy chỉnh advisor order, phải kiểm tra chuỗi advice thật và rollback behavior; đổi order không tự tạo khóa hoặc sửa TOCTOU.
+[Spring Framework Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html) describes transaction advice configuration and ordering. If advisor order is customized, verify the actual advice chain and rollback behavior; changing order does not create locking or fix TOCTOU.
 
-### 6.2. Expression đọc object có thể vẫn bị TOCTOU
+### 6.2. Expressions that read objects can still suffer from TOCTOU
 
 ```java
 @PreAuthorize("@orderAccess.canConfirm(authentication, #orderId)")
 @Transactional
 public void confirm(String orderId) {
-    // Nếu chỉ tin snapshot mà expression đã đọc, dữ liệu có thể đã đổi.
+    // If you only trust the snapshot read by the expression, the data may already have changed.
 }
 ```
 
-`orderAccess` là bean minh họa, không phải API tích hợp sẵn. Nếu dùng tên tham số `#orderId`, phải bảo đảm Spring khám phá đúng parameter name theo cấu hình build/annotation của phiên bản sử dụng. Test phải chứng minh expression nhận đúng giá trị.
+`orderAccess` is an illustrative bean, not a built-in API. When referencing parameter names like `#orderId`, ensure Spring discovers parameter names according to the build/annotation setup of the version in use. Tests must prove the expression receives the expected value.
 
-Object check ở annotation có thể hữu ích để từ chối sớm, nhưng nếu nó đọc trước transaction ghi hoặc không giữ được ràng buộc cần thiết, service vẫn phải tái kiểm tra theo dữ liệu nhất quán. Không để `PermissionEvaluator` hoặc custom authorization bean âm thầm tạo tác dụng phụ trong bước đánh giá quyền.
+Object checks in annotations can be useful for early rejection, but if they read before the write transaction or cannot hold required constraints, the service must still re-verify against consistent data. Do not allow `PermissionEvaluator` or custom authorization beans to silently produce side effects during permission evaluation.
 
-### 6.3. Không dùng post-authorization làm rào chắn chính cho thao tác ghi
+### 6.3. Do not use post-authorization as the primary barrier for write operations
 
-Một method đã ghi database/gọi provider rồi mới bị `@PostAuthorize` từ chối có thể đã tạo hiệu lực. Khả năng rollback cục bộ còn phụ thuộc transaction có bao bước từ chối đó hay đã commit trước; hiệu lực ngoài database lại là vấn đề riêng.
+A method that has already written to the database or called a provider before being rejected by `@PostAuthorize` may already have produced effects. Whether local rollback happens depends on whether the transaction encloses that rejection check or committed beforehand; effects outside the database are a separate matter.
 
-Vì vậy các guard cho thao tác ghi phải được đánh giá trước khi chấp nhận thay đổi/hiệu lực. `@PostAuthorize` có thể phục vụ kiểm tra dữ liệu trả về trong thiết kế phù hợp, nhưng phản hồi bị chặn không tự chứng minh toàn bộ công việc trước đó chưa xảy ra.
+Therefore, guards for write operations must be evaluated before accepting changes or effects. `@PostAuthorize` can be useful for checking returned data in an appropriate design, but a blocked response does not prove that prior work did not happen.
 
-## 7. Ranh giới transaction phải tồn tại trên đường gọi thực tế
+## 7. Transaction boundaries must exist on the actual call path
 
-### 7.1. Self-invocation có thể bỏ qua advice
+### 7.1. Self-invocation can bypass advice
 
-Trong proxy mode, lời gọi nội bộ `this.confirm(...)` không đi qua proxy của method đó. Annotation trên method được gọi vì thế không tự tạo thêm kiểm tra quyền hoặc ranh giới transaction. Nếu method ngoài đã có transaction, code bên trong có thể vẫn chạy trong transaction ấy, nhưng điều đó không chứng minh security advice của `confirm` đã chạy. Giới hạn về transaction được mô tả trong [Spring Framework: Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
+In proxy mode, an internal call `this.confirm(...)` does not go through the proxy for that method. Annotations on the called method therefore do not add extra authorization checks or transaction boundaries. If the outer method already has a transaction, the inner code may still run within that transaction, but that does not prove `confirm`'s security advice ran. Transaction proxy limitations are described in [Spring Framework: Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
 
 ```java
 @Service
@@ -303,15 +303,15 @@ class OrderBatchService {
 }
 ```
 
-Ví dụ tách bean giúp lời gọi đi qua service được inject. Authentication thích hợp vẫn phải được thiết lập; tách bean không cấp quyền cho batch job. Không tạo service bằng `new OrderConfirmationService(...)` trong code ứng dụng rồi trông chờ annotation tự có hiệu lực.
+Separating into another bean routes the call through the injected service. Proper authentication must still be established; extracting a bean does not grant permissions to a batch job. Do not instantiate services with `new OrderConfirmationService(...)` in application code and expect annotations to take effect.
 
-Một entry point mới như API quản trị, consumer hoặc tác vụ định kỳ phải được xem là một đường gọi cần thiết kế quyền. Tránh đường tắt gọi thẳng repository để đưa order sang PAYMENT_PENDING mà không qua các guard tương đương.
+Any new entry point such as an admin API, consumer, or scheduled task must be treated as a call path requiring authorization design. Avoid shortcuts that call repositories directly to move an order to PAYMENT_PENDING without passing through equivalent guards.
 
-### 7.2. Từ chối phải làm transaction thất bại đúng cách
+### 7.2. Denials must fail the transaction properly
 
-Theo cấu hình mặc định thông thường, exception kiểu `RuntimeException` và `Error` làm rollback; checked exception cần quy tắc phù hợp. `AccessDeniedException` là unchecked exception. Nếu nó phát sinh trong ranh giới transaction và được truyền ra ngoài, quy tắc rollback mặc định áp dụng; nếu pre-authorization từ chối trước khi transaction mở thì chưa có transaction của lời gọi đó để rollback. Xem [Spring Framework: Rolling Back a Declarative Transaction](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html).
+Under typical default configuration, exceptions of type `RuntimeException` and `Error` trigger rollback; checked exceptions require explicit rules. `AccessDeniedException` is an unchecked exception. If it is thrown within a transaction boundary and propagates out, default rollback rules apply; if pre-authorization denies before a transaction starts, there is no transaction from that call to roll back. See [Spring Framework: Rolling Back a Declarative Transaction](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html).
 
-Đây là mẫu dễ tạo lỗi nghiệp vụ:
+Here is a pattern prone to business-logic bugs:
 
 ```java
 @Transactional
@@ -326,135 +326,135 @@ public ConfirmOrderResult unsafeConfirm(...) {
 }
 ```
 
-Đoạn trên chỉ minh họa anti-pattern, không phải Java hoàn chỉnh. Entity đã bị sửa trước guard; việc nuốt exception rồi trả kết quả bình thường có thể cho phép commit thay đổi đó. Dirty checking của JPA khiến việc không gọi `save()` không phải bằng chứng rằng chưa ghi dữ liệu.
+The snippet above only illustrates an anti-pattern, not complete Java. The entity was mutated before the guard; swallowing the exception and returning a normal result can allow that change to commit. JPA dirty checking means the absence of a `save()` call is not proof that nothing was written.
 
-Thiết kế của mục 5 đặt guard trước mutation, truyền lỗi ra ngoài transaction và ánh xạ lỗi thành phản hồi ở lớp ngoài. Nếu domain dùng checked exception cho lỗi bắt buộc hủy giao dịch, cấu hình rõ, chẳng hạn `@Transactional(rollbackFor = ApprovalInvalidException.class)`, rồi kiểm tra cấu hình rollback thực tế của ứng dụng. Không để `noRollbackFor` hoặc cơ chế xử lý lỗi chung vô tình cho phép commit một ý định bị từ chối.
+The design in Section 5 places guards before mutation, lets errors propagate out of the transaction, and maps errors to responses in an outer layer. If the domain uses checked exceptions for failures that must abort the transaction, configure them explicitly, such as `@Transactional(rollbackFor = ApprovalInvalidException.class)`, and verify the application's actual rollback configuration. Do not let `noRollbackFor` or generic error handlers accidentally commit a rejected intent.
 
-### 7.3. Service trả kết quả chưa luôn là transaction cuối cùng đã commit
+### 7.3. A service returning a result does not always mean the final transaction committed
 
-Khi service tham gia transaction do caller mở, kết quả từ `confirm` có thể được trả về cho caller trong lúc transaction ngoài vẫn chưa kết thúc. Caller có thể tiếp tục gặp lỗi và rollback toàn bộ. Vì vậy không phát thông báo chắc chắn đã chấp nhận, hoặc gọi provider, chỉ vì một method nội bộ đã trả `PENDING_PAYMENT`.
+When a service joins a transaction opened by its caller, the result from `confirm` may be returned to the caller while the outer transaction is still open. The caller may subsequently fail and roll back everything. Therefore, do not emit definitive acceptance notifications or call providers merely because an internal method returned `PENDING_PAYMENT`.
 
-Trong fixture, trạng thái operation và outbox chỉ có giá trị sau khi transaction chứa chúng commit thành công. Một lỗi khi flush/commit cũng phải được xử lý như lỗi chấp nhận giao dịch, kể cả khi thân method không ném lỗi. Mọi repository lưu order, operation, reservation, idempotency và outbox phải thật sự tham gia cùng ranh giới dữ liệu; dùng nhiều DataSource độc lập không tự có bảo đảm này.
+In the fixture, operation state and outbox records are valid only after the transaction containing them commits successfully. A failure during flush/commit must also be handled as a transaction acceptance failure, even when the method body threw no exception. All repositories storing orders, operations, reservations, idempotency, and outbox must genuinely participate in the same data boundary; using multiple independent DataSources does not automatically provide this guarantee.
 
-## 8. Kết hợp guard với ràng buộc database và thời điểm quyết định
+## 8. Combining guards with database constraints and decision timing
 
-### 8.1. Ràng buộc bảo vệ nghĩa vụ, không chỉ bảo vệ request key
+### 8.1. Constraints protect obligations, not just request keys
 
-Trong fixture một lần xác nhận cho mỗi order, có thể biểu diễn các ràng buộc ở mức thiết kế như sau:
+In the one-confirmation-per-order fixture, design-level constraints can be expressed as follows:
 
-| Dữ liệu | Ràng buộc cần thiết | Lạm dụng bị chặn |
+| Data | Required constraint | Prevented abuse |
 |---|---|---|
-| Confirmation operation | Unique `(tenant_id, order_id)` | Đổi key để tạo operation xác nhận thứ hai |
-| Idempotency binding | Unique `(tenant_id, subject_id, action, key)` | Hai request cùng scope/key cùng được bind |
-| Reservation của operation | Một reservation logic cho mỗi operation và dòng hàng | Retry giữ kho lặp |
-| PaymentRequested của fixture | Unique `(operation_id, event_type)` | Tạo hai sự kiện yêu cầu thanh toán logic cho một operation |
-| Provider payment reference | Liên kết duy nhất theo phạm vi provider/account và operation | Gắn cùng hiệu lực thanh toán vào nhiều nghĩa vụ |
+| Confirmation operation | Unique `(tenant_id, order_id)` | Changing keys to create a second confirmation operation |
+| Idempotency binding | Unique `(tenant_id, subject_id, action, key)` | Two requests with the same scope/key both binding |
+| Operation reservation | One logical reservation per operation and line item | Repeated stock reservations on retry |
+| Fixture PaymentRequested | Unique `(operation_id, event_type)` | Creating two logical payment-request events for one operation |
+| Provider payment reference | Unique association scoped by provider/account and operation | Attaching the same payment effect to multiple obligations |
 
-Đây là hợp đồng schema, chưa phải DDL dùng chung cho mọi database. Các thành phần của unique key cần có chính sách `NOT NULL`, chuẩn hóa và so sánh rõ ràng. Ví dụ không được để một giá trị key được coi là hai giá trị ở application nhưng lại bằng nhau dưới collation của database, hoặc ngược lại. Unique outbox ở đây không ngăn relay gửi lại cùng một event nhiều lần.
+This is a schema contract, not universal DDL for every database. Components of unique keys need explicit `NOT NULL`, normalization, and collation/comparison policies. For example, a key value must not be treated as two distinct values by the application while comparing equal under database collation, or vice versa. Outbox uniqueness here does not prevent a relay from redelivering the same event multiple times.
 
-Trạng thái chỉ bảo vệ được invariant khi mọi đường ghi đều tôn trọng nó. Database constraint là lớp bảo vệ cuối cho một số điều kiện có thể biểu diễn bằng schema; nó không tự xác minh actor hay approval.
+State protects invariants only when every write path respects it. Database constraints are the last line of defense for conditions expressible in the schema; they do not verify actors or approvals themselves.
 
-### 8.2. Cùng key nhưng khác order vẫn có thể đua nhau
+### 8.2. Same key across different orders can still race
 
-Khóa ORD-A không tuần tự hóa request đang khóa ORD-B. Hai request của A dùng cùng scope/key nhưng trỏ vào hai order khác nhau có thể đều không tìm thấy binding lúc đầu. Unique constraint trên binding phải khiến tối đa một transaction commit được việc bind key đó; transaction thua phải rollback cả operation, reservation và outbox của mình.
+Locking ORD-A does not serialize a request locking ORD-B. Two requests from A using the same scope/key but targeting two different orders may both initially find no existing binding. The unique constraint on the binding must ensure at most one transaction commits the binding for that key; the losing transaction must roll back its operation, reservation, and outbox.
 
-Không bắt lỗi uniqueness trong transaction đã hỏng rồi tiếp tục ghi hoặc trả một kết quả giả định. Lớp ngoài transaction có thể phân loại lỗi, sau đó đọc binding đã commit trong transaction mới, kiểm tra lại quyền trên đối tượng và so fingerprint:
+Do not catch uniqueness errors inside a broken transaction and continue writing or return a guessed result. A layer outside the transaction can classify the error, then read the committed binding in a new transaction, re-check object permissions, and compare fingerprints:
 
-- Cùng ý định và còn quyền đọc kết quả: trả operation đã tồn tại.
-- Khác ý định: trả conflict theo hợp đồng API, không trả nội dung order của request thắng.
-- Binding chưa đọc được hoặc trạng thái commit chưa rõ: xử lý theo giao thức retry có giới hạn, không suy đoán đã có operation mới hợp lệ.
+- Same intent and still authorized to read the result: return the existing operation.
+- Different intent: return conflict per API contract, without returning the winning request's order contents.
+- Binding unreadable or commit state unclear: handle under a bounded retry protocol, without assuming a valid new operation exists.
 
-Các bước đọc lại này vẫn phải dùng service/repository có scope phù hợp. Không biến nhánh xử lý lỗi constraint thành API tra cứu kết quả của actor hoặc tenant khác.
+These re-read steps must still use properly scoped services/repositories. Do not turn constraint-error handling into an API for looking up results belonging to another actor or tenant.
 
-### 8.3. Approval hết hạn hoặc bị thu hồi được xét ở thời điểm nào?
+### 8.3. When is an expired or revoked approval evaluated?
 
-Phải định nghĩa thời điểm policy có hiệu lực. Trong fixture, server đánh giá approval tại execution gate sau khi lấy được dữ liệu/khóa cần thiết, trước khi chấp nhận operation. `clock.instant()` là thời gian server tại bước kiểm tra, không phải thời gian client gửi request hay thời gian request vào hàng đợi.
+The point in time at which policy takes effect must be defined. In the fixture, the server evaluates approval at the execution gate after acquiring the necessary data/locks and before accepting the operation. `clock.instant()` is server time at the check step, not when the client sent the request or when the request entered a queue.
 
-Nếu request đợi khóa lâu đến lúc approval hết hạn thì phải đánh giá bằng thời điểm mới sau khi đợi. Không tái sử dụng một kết quả `approvalValid=true` đọc từ trước transaction. Approval cần ràng buộc vào nội dung thực sự được thực hiện: order, revision và các giá trị nhạy cảm được revision bao phủ như tổng tiền, currency, người nhận hoặc phạm vi hạn mức.
+If a request waits for a lock long enough for the approval to expire, it must be evaluated using the post-wait timestamp. Do not reuse an `approvalValid=true` result read before the transaction. Approval must be bound to the content actually being executed: order, revision, and sensitive values covered by the revision such as total amount, currency, payee, or limit scope.
 
-Nếu transaction thu hồi approval chạy đồng thời, giao thức phải xác định bên nào được chấp nhận trước bằng khóa/version hoặc cơ chế tương đương. Chỉ đọc cột `revoked=false` dưới isolation mặc định không đủ chứng minh invariant khi hàng approval có thể thay đổi độc lập.
+If an approval-revocation transaction runs concurrently, the protocol must determine which side is accepted first via locks/versions or an equivalent mechanism. Merely reading a `revoked=false` column under default isolation is insufficient to prove the invariant when the approval row can change independently.
 
-Một policy yêu cầu approval còn hiệu lực tại lúc provider thực sự thu tiền chặt hơn policy tại lúc chấp nhận order. Khi đó phải có gate riêng ở worker hoặc một quyền thực thi đã được ràng buộc rõ vào operation, thời hạn và điều kiện hủy. Kiểm tra lại một lần ở service không bảo đảm thời gian và quyền ở một hệ thống khác trong tương lai.
+A policy requiring approval to still be valid at the exact moment the provider collects payment is stricter than a policy checked at order acceptance. In that case, there must be a separate gate in the worker or an execution authorization explicitly bound to the operation, expiration, and cancellation conditions. Checking once in the service does not guarantee timing and authorization in another system later on.
 
-## 9. Transaction cục bộ và hiệu lực thanh toán ngoài hệ thống
+## 9. Local transactions and external payment effects
 
-### 9.1. Outbox lưu ý định đã được chấp nhận
+### 9.1. The outbox stores the accepted intent
 
-Luồng của fixture là:
+The fixture flow is:
 
 ```text
-Request của A
-  -> service: kiểm tra quyền và dữ liệu nhất quán
-  -> một transaction database:
+Request from A
+  -> service: check permissions and consistent data
+  -> single database transaction:
        operation + reservation + PAYMENT_PENDING
-       + idempotency binding + outbox + audit chấp nhận
+       + idempotency binding + outbox + acceptance audit
   -> COMMIT
-  -> relay/worker đọc PaymentRequested đã commit
-  -> gọi provider bằng định danh ổn định của operation
-  -> ghi nhận kết quả qua chuyển trạng thái có kiểm soát
+  -> relay/worker reads committed PaymentRequested
+  -> calls provider using the operation's stable identifier
+  -> records outcome via controlled state transitions
 ```
 
-Thông điệp outbox dùng snapshot server của operation. Không đọc lại giá từ payload client khi relay chạy; cũng không tự thay giá thanh toán theo giá sản phẩm mới nhất nếu operation đã được duyệt cho một nội dung khác.
+The outbox message uses the operation's server snapshot. Do not re-read prices from client payloads when the relay runs; nor should payment amounts be silently updated to the latest product price if the operation was approved for different content.
 
-Relay có thể gặp crash sau khi provider xử lý nhưng trước khi đánh dấu event đã gửi. Do đó cần thiết kế cho việc gửi lại. Nếu provider có hỗ trợ idempotency, dùng key ổn định từ operation theo phạm vi và thời hạn provider cam kết. Khả năng chống trùng ngoài hệ thống phụ thuộc hợp đồng provider; outbox tự nó không cung cấp “exactly once” cho hiệu lực thu tiền.
+The relay may crash after the provider processes the request but before marking the event sent. Therefore, design for redelivery. If the provider supports idempotency, use a stable key derived from the operation within the scope and retention window guaranteed by the provider. External deduplication depends on the provider's contract; an outbox alone does not provide “exactly once” for charge effects.
 
-### 9.2. Không coi timeout là thanh toán thất bại chắc chắn
+### 9.2. Do not treat a timeout as a guaranteed payment failure
 
-| Quan sát | Kết luận được phép | Cách xử lý |
+| Observation | Permitted conclusion | Handling |
 |---|---|---|
-| Transaction cục bộ rollback chắc chắn trước khi nhận operation | Chưa chấp nhận ý định trong database này | Retry phải đi lại guard và protocol idempotency |
-| Transaction commit nhưng response tới client bị mất | Operation có thể đã được chấp nhận | Client retry cùng key, tra operation cũ |
-| Provider timeout sau khi gửi request | Chưa biết provider đã thu tiền hay chưa | Đối soát theo operation/provider reference; retry có kiểm soát cùng định danh |
-| Callback báo thành công cho operation đã biết | Có bằng chứng cần kiểm chứng từ provider | Xác thực nguồn, đối chiếu nội dung và chuyển trạng thái idempotent |
-| Callback lặp hoặc tới sai thứ tự | Không phải một nghĩa vụ thanh toán mới | Dedupe và kiểm tra state machine trước khi ghi |
+| Local transaction definitely rolled back before accepting the operation | Intent was not accepted in this database | Retries must pass through guards and the idempotency protocol again |
+| Transaction committed, but response to client was lost | Operation may already have been accepted | Client retries with the same key and retrieves the existing operation |
+| Provider timeout after sending request | Unknown whether provider collected payment | Reconcile by operation/provider reference; controlled retry with the same identifier |
+| Callback reports success for a known operation | Verifiable evidence from provider exists | Authenticate source, reconcile content, and perform idempotent state transition |
+| Duplicate or out-of-order callback | Not a new payment obligation | Deduplicate and check the state machine before writing |
 
-Không tạo operation mới hoặc giải phóng kho một cách chắc chắn chỉ vì request thanh toán bị timeout. Nếu đã giải phóng kho nhưng provider sau đó báo thu tiền thành công, hệ thống có thể vừa bán quá số lượng vừa nợ hoàn tiền. Thiết kế cần trạng thái chưa xác định, tiến trình đối soát và chính sách bù trừ phù hợp.
+Do not create a new operation or definitively release inventory merely because a payment request timed out. If inventory is released and the provider later reports payment success, the system can both oversell stock and owe a refund. The design needs an indeterminate state, a reconciliation process, and an appropriate compensation policy.
 
-### 9.3. Callback và worker có policy riêng
+### 9.3. Callbacks and workers have their own policies
 
-Callback không mang identity người dùng A theo cách request ban đầu mang. Entry point này cần xác thực provider/service identity và đối chiếu operation, merchant/account, amount, currency và trạng thái trước khi ghi PAID. Một callback có chữ ký hợp lệ nhưng amount hoặc account không khớp vẫn không chứng minh nghĩa vụ của order đã được thanh toán đúng.
+Callbacks do not carry user A's identity the way the initial request did. This entry point must authenticate the provider/service identity and reconcile operation, merchant/account, amount, currency, and state before recording PAID. A callback with a valid signature whose amount or account does not match still does not prove the order's obligation was properly paid.
 
-Worker được cấp quyền xử lý operation đã được chấp nhận; quyền kỹ thuật ấy không có nghĩa được tạo order mới, đổi người nhận hoặc bỏ qua approval. Nếu hệ thống yêu cầu thu hồi quyền của A ngăn cả các operation đang chờ thực thi, phải có policy hủy/tái kiểm tra được đồng bộ với việc worker nhận thực thi. Nếu policy cho phép hoàn thành nghĩa vụ đã chấp nhận, cần ghi rõ quyết định đó và lưu bằng chứng đủ để đối soát.
+Workers are granted permission to process accepted operations; that technical permission does not allow creating new orders, changing payees, or bypassing approvals. If the system requires revoking A's permissions to also halt pending operations, a cancellation/re-verification policy synchronized with worker execution pickup is required. If policy permits completing already-accepted obligations, document that decision explicitly and retain sufficient evidence for reconciliation.
 
-Không chuyển toàn bộ `SecurityContext` của request thành thông điệp rồi mặc nhiên dùng lại mãi. Lưu actor ban đầu để truy vết và giới hạn quyền worker vào action/operation cần xử lý. Một retry kỹ thuật của worker không phải lần phê duyệt nghiệp vụ mới.
+Do not serialize a request's entire `SecurityContext` into a message and implicitly reuse it indefinitely. Store the originating actor for traceability and restrict worker permissions to the action/operation to be processed. A technical worker retry is not a new business approval.
 
-## 10. Lỗi, audit và quyền quản trị phải giữ đúng ý nghĩa nghiệp vụ
+## 10. Errors, audit, and admin privileges must preserve business semantics
 
-### 10.1. Phản hồi không thay thế bằng chứng dữ liệu
+### 10.1. Responses do not replace data-level proof
 
-Ứng dụng có thể ánh xạ lỗi theo hợp đồng API, chẳng hạn 403 khi từ chối quyền, 404 khi không muốn tiết lộ đối tượng ngoài scope, 409 khi revision/state/intent xung đột. Đây là lựa chọn thiết kế; không phải mọi exception tự động có đúng mã HTTP này.
+Applications may map errors according to API contracts, such as 403 for permission denial, 404 when avoiding disclosure of out-of-scope objects, and 409 for revision/state/intent conflicts. These are design choices; not every exception automatically yields these exact HTTP codes.
 
-Không trả stack trace, owner thật, tenant khác hoặc fingerprint nội bộ cho caller không có quyền. Replay cũng chỉ trả dữ liệu tối thiểu mà actor hiện tại được xem. Giới hạn độ dài key, scope dữ liệu và tốc độ request giúp tránh biến cơ chế idempotency thành nơi lưu dữ liệu vô hạn do client điều khiển.
+Do not return stack traces, actual owners, other tenants, or internal fingerprints to unauthorized callers. Replay should also return only the minimal data the current actor is permitted to see. Bounding key length, data scope, and request rate helps prevent turning the idempotency mechanism into unbounded client-controlled storage.
 
-Điều cần chứng minh sau lỗi là không có thay đổi bị cấm đã commit. Một response 403 đi kèm operation mới hoặc kho bị trừ vẫn là vi phạm TA-01/TA-04.
+What must be proven after an error is that no prohibited changes committed. A 403 response accompanied by a newly created operation or deducted inventory is still a violation of TA-01/TA-04.
 
-### 10.2. Tách audit chấp nhận khỏi audit từ chối
+### 10.2. Separating acceptance audits from denial audits
 
-Audit chấp nhận nên gắn `actor`, tenant, action, order ID, operation ID, content revision, approval reference/version, policy version và correlation ID. Lưu các bằng chứng cần thiết dưới chính sách dữ liệu phù hợp; không ghi token, credentials hoặc dữ liệu nhạy cảm không cần thiết. Khi ghi audit chấp nhận trong cùng transaction, rollback sẽ không để lại bản ghi khẳng định chấp nhận thành công.
+Acceptance audits should capture `actor`, tenant, action, order ID, operation ID, content revision, approval reference/version, policy version, and correlation ID. Store required evidence under appropriate data policies; do not log tokens, credentials, or unnecessary sensitive data. Recording the acceptance audit in the same transaction ensures rollback leaves no record claiming acceptance succeeded.
 
-Audit từ chối có mục đích khác. Nếu cần giữ lại sau rollback, dùng đường ghi/sink đã được thiết kế cho sự kiện từ chối và không phụ thuộc vào transaction nghiệp vụ bị hủy. Bản ghi này không được cập nhật order, tạo operation hoặc vô tình commit một phần công việc. Nó phải phân biệt “đã từ chối”, “đã chấp nhận” và “kết quả provider chưa rõ”.
+Denial audits serve a different purpose. If they must be retained after rollback, use a write path/sink designed for denial events that does not depend on the aborted business transaction. That record must not update the order, create an operation, or accidentally commit partial work. It must distinguish “denied”, “accepted”, and “provider outcome unknown”.
 
-Đừng coi log ghi trước commit là sổ cái operation. Ngay cả dòng log “confirmation accepted” cũng có thể xuất hiện trước một lỗi commit; nên ghi rõ giai đoạn hoặc đối chiếu với bản ghi authoritative.
+Do not treat logs written prior to commit as the operation ledger. Even a “confirmation accepted” log line can appear before a commit failure; log the phase explicitly or reconcile against authoritative records.
 
-### 10.3. ADMIN không mặc nhiên được phá invariant
+### 10.3. ADMIN is not implicitly exempt from invariants
 
-Nếu có chức năng quản trị xác nhận thay người dùng, thiết kế một action riêng với phạm vi đối tượng và lý do được ghi nhận. Quyền hỗ trợ có thể cho phép truy cập một order nhưng không mặc nhiên cho phép dùng approval đã hết hạn, thay amount hoặc tự duyệt giao dịch mình tạo.
+If an administrative feature exists to confirm on a user's behalf, design a distinct action with scoped objects and recorded justification. Support permissions may allow viewing an order without implicitly allowing use of an expired approval, changing amounts, or self-approving a transaction the admin created.
 
-Một cơ chế khẩn cấp được nghiệp vụ cho phép cần policy và audit riêng. Tránh nhánh `if (isAdmin) return true` dùng chung cho cả object access, separation of duties, state transition và bảo vệ chống thu tiền trùng.
+Any business-authorized emergency mechanism needs its own policy and audit. Avoid a blanket `if (isAdmin) return true` applied across object access, separation of duties, state transitions, and duplicate-charge protection.
 
-## 11. Kiểm thử transaction authorization theo hiệu lực quan sát được
+## 11. Testing transaction authorization by observable effects
 
-### 11.1. Chọn đúng lớp kiểm thử
+### 11.1. Choosing the right test layer
 
-Unit test policy giúp kiểm tra bảng quyết định actor/order/approval, nhưng không chứng minh AOP đã chạy hoặc transaction thật đã rollback. Integration test cần gọi bean Spring được inject và dùng database có semantics gần môi trường triển khai để kiểm tra khóa, constraint và commit.
+Policy unit tests verify actor/order/approval decision tables, but do not prove AOP ran or a real transaction rolled back. Integration tests must call the injected Spring bean and use a database with semantics close to deployment to verify locks, constraints, and commits.
 
-Với `ActorResolver` của bài, principal phải là `AppPrincipal`. `@WithMockUser` mặc định tạo principal kiểu `User` của Spring Security nên không mô phỏng được actor hợp lệ của fixture; chỉ thêm `authorities = "order:confirm"` vẫn chưa đủ. Có thể tạo annotation với `@WithSecurityContext` hoặc thiết lập context riêng trong test. Xem [Spring Security: Testing Method Security](https://docs.spring.io/spring-security/reference/servlet/test/method.html).
+With this lesson's `ActorResolver`, the principal must be `AppPrincipal`. `@WithMockUser` creates a Spring Security `User` principal by default and therefore does not simulate a valid fixture actor; merely adding `authorities = "order:confirm"` is not enough. You can define an annotation with `@WithSecurityContext` or set up a custom context in the test. See [Spring Security: Testing Method Security](https://docs.spring.io/spring-security/reference/servlet/test/method.html).
 
-Khi kiểm thử HTTP tới server chạy thật, authentication cần đi cùng request thật; context đặt ở test thread không tự truyền sang server thread. Test trực tiếp service và test qua HTTP trả lời hai câu hỏi khác nhau.
+When testing HTTP against a live server, authentication must accompany the actual request; a context set on the test thread does not automatically propagate to server threads. Direct service tests and HTTP tests answer two different questions.
 
-### 11.2. Ví dụ test object authorization không nhầm với thiếu authority
+### 11.2. Example test distinguishing object authorization from missing authority
 
-Đây là trích đoạn integration test với JUnit 5 và AssertJ. `service` là bean Spring được inject; `fixtures` và `probe` là helper domain do test suite cung cấp, không phải API Spring. Fixture tạo dữ liệu đã commit; `probe.businessSnapshot` đọc ở transaction mới và lấy trạng thái order, operation, reservation, idempotency và outbox liên quan, không lấy thời gian/log từ chối.
+This is an integration test excerpt using JUnit 5 and AssertJ. `service` is an injected Spring bean; `fixtures` and `probe` are domain helpers provided by the test suite, not Spring APIs. Fixtures create committed data; `probe.businessSnapshot` reads in a new transaction and captures relevant order, operation, reservation, idempotency, and outbox state, excluding timestamps/denial logs.
 
 ```java
 @Test
@@ -485,67 +485,67 @@ void sameAuthorityDoesNotPermitAnotherOwnerOrder() {
 }
 ```
 
-Test này giả định guard owner ném `AccessDeniedException`; nếu ứng dụng che sự tồn tại bằng exception khác, assertion phải theo hợp đồng thật. Chủ đích là B có quyền chức năng đúng nhưng vẫn không có quyền trên ORD-A. Đặt authentication giả lập chỉ là cách dựng fixture trong test, không phải cách xác thực request sản phẩm.
+This test assumes the owner guard throws `AccessDeniedException`; if the application hides existence with another exception, assertions must match the real contract. The point is that B holds the right functional permission yet still lacks permission on ORD-A. Setting mock authentication is only how the test constructs the fixture, not how production requests authenticate.
 
-Không bao bọc toàn bộ test commit/rollback trong một transaction test mà service vô tình join vào rồi chỉ rollback ở cuối test. Hãy để ranh giới transaction của service được thực thi và đọc dữ liệu đã commit từ ranh giới độc lập; nếu chủ động dùng transaction test, phải kết thúc nó đúng lúc để quan sát được điều cần chứng minh.
+Do not wrap an entire commit/rollback test in a test transaction that the service accidentally joins and only rolls back at the end of the test. Let the service's transaction boundary execute and read committed data from an independent boundary; if actively using a test transaction, end it at the right time so you can observe what must be proven.
 
-### 11.3. Ma trận tình huống tối thiểu cho fixture
+### 11.3. Minimum scenario matrix for the fixture
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Observable outcome |
 |---|---|
-| A đúng tenant/owner, đủ authority, approval revision 7 hợp lệ | Một operation, một reservation logic, order PAYMENT_PENDING và một PaymentRequested cùng commit |
-| A thiếu `order:confirm` | Bị từ chối qua method security; không có thay đổi nghiệp vụ |
-| B có cùng authority, cùng tenant nhưng khác owner | Bị từ chối bởi object policy; snapshot nghiệp vụ giữ nguyên |
-| Actor thuộc T2 gọi ORD-A của T1 | Không đọc/ghi hoặc tiết lộ dữ liệu ngoài tenant |
-| Client gửi actor/tenant/amount giả qua HTTP | Không thay nguồn actor hoặc amount authoritative; có thể bị reject ở validation theo hợp đồng |
-| Order chưa APPROVED, approval hết hạn hoặc revision không khớp | Không tạo operation, reservation hoặc outbox |
-| Nội dung được đổi sau khi approval cấp | Không thực hiện nội dung mới dưới approval cũ |
-| Approver vi phạm separation of duties | Guard từ chối ý định mới |
-| Retry cùng key và cùng intent sau commit | Cùng operation ID dù state đã chuyển PAYMENT_PENDING/PAID; không thêm reservation hoặc thu tiền mới |
-| Cùng key nhưng đổi order/revision trong intent | Conflict; không tiết lộ kết quả của intent khác và không tạo hiệu lực mới |
-| Hai key khác nhau cùng xác nhận một order | Tối đa một operation theo invariant của fixture |
-| Replay sau khi actor mất quyền trên order | Không được dùng replay để đọc kết quả ngoài quyền hiện tại |
-| Lỗi sau reservation nhưng trước khi lưu outbox | Toàn bộ thay đổi transaction rollback |
-| Relay nhận event lặp, provider timeout, callback lặp | Bám cùng operation; không suy ra nghĩa vụ thanh toán mới |
-| Batch/job hoặc API quản trị gọi cùng chức năng | Có identity/policy thích hợp và vẫn giữ invariant, không đi tắt qua repository |
+| A in right tenant/owner, has authority, valid approval at revision 7 | One operation, one logical reservation, order PAYMENT_PENDING, and one PaymentRequested commit together |
+| A lacks `order:confirm` | Denied via method security; no business changes |
+| B has same authority, same tenant, different owner | Denied by object policy; business snapshot unchanged |
+| Actor from T2 calls ORD-A in T1 | No cross-tenant read/write or data disclosure |
+| Client sends forged actor/tenant/amount over HTTP | Does not alter actor source or authoritative amount; may be rejected at validation per contract |
+| Order not APPROVED, approval expired, or revision mismatch | No operation, reservation, or outbox created |
+| Content modified after approval granted | New content is not executed under the old approval |
+| Approver violates separation of duties | Guard rejects the new intent |
+| Retry with same key and same intent after commit | Same operation ID even after state transitions to PAYMENT_PENDING/PAID; no extra reservation or charge |
+| Same key but changed order/revision in intent | Conflict; does not disclose the other intent's result and creates no new effect |
+| Two different keys confirming the same order | At most one operation per the fixture's invariant |
+| Replay after actor loses permission on the order | Replay cannot be used to read results outside current permissions |
+| Error after reservation but before saving outbox | Entire transaction changes roll back |
+| Relay receives duplicate event, provider timeout, duplicate callback | Sticks to the same operation; does not infer a new payment obligation |
+| Batch/job or admin API calls the same function | Carries appropriate identity/policy and preserves invariants, without bypassing through repositories |
 
-Đối với happy path, kiểm tra amount/currency và revision trong operation/outbox khớp nguồn server, không chỉ kiểm tra operation tồn tại. Đối với lỗi, kiểm tra các hàng liên quan ở trạng thái đã commit; không chỉ assert exception hoặc mã HTTP.
+For happy paths, verify that amount/currency and revision in the operation/outbox match server sources, not just that an operation exists. For error paths, inspect committed rows rather than only asserting exceptions or HTTP status codes.
 
-### 11.4. Kiểm thử race có lịch chạy kiểm soát được
+### 11.4. Testing races with controllable schedules
 
-Một kiểm thử concurrency cần hai connection/transaction độc lập, mỗi worker có authentication/context riêng. Dùng latch/barrier tại điểm hợp lý để điều khiển lịch chạy; không dựa vào `sleep` và không đặt barrier buộc hai request phải cùng giữ một khóa độc quyền không thể giữ đồng thời.
+A concurrency test requires two independent connections/transactions, each worker having its own authentication/context. Use latches/barriers at appropriate points to control execution schedules; do not rely on `sleep` and do not place a barrier that forces two requests to simultaneously hold an exclusive lock that cannot be shared.
 
-Có thể dựng ba lịch tấn công sau:
+Three attack schedules can be constructed:
 
-1. **Hai xác nhận trên cùng order:** request thứ nhất giữ khóa order; request thứ hai chờ. Sau khi request thứ nhất commit, request thứ hai phải đọc lại state mới. Cùng key trả operation cũ; key khác không được tạo operation thứ hai.
-2. **Sửa nội dung hoặc thu hồi approval đồng thời:** đường sửa/thu hồi và đường confirm dùng giao thức khóa/version đã chọn. Kiểm tra operation được chấp nhận theo đúng thứ tự policy đã định nghĩa, không dùng approval cũ cho nội dung mới.
-3. **Hai order cùng tranh đơn vị kho cuối:** mỗi request giữ một khóa order riêng nên khóa order không giải quyết tranh chấp kho. Chứng minh nhiều nhất một reservation thành công và stock không âm.
+1. **Two confirmations on the same order:** the first request holds the order lock; the second waits. After the first commits, the second must re-read the updated state. Same key returns the existing operation; a different key must not create a second operation.
+2. **Concurrent content edit or approval revocation:** the edit/revocation path and the confirm path use the chosen lock/version protocol. Verify the operation is accepted only according to the defined policy order, without using an old approval for new content.
+3. **Two orders competing for the last unit of inventory:** each request holds a separate order lock, so order locks do not resolve inventory contention. Prove at most one reservation succeeds and stock does not go negative.
 
-Bổ sung race cùng scope/key trên hai order để kiểm tra unique binding và rollback của transaction thua. Khi kết thúc, đọc dữ liệu từ transaction mới, đối chiếu số operation, nghĩa vụ, reservation, binding và outbox. Nếu test chỉ mock `lockByTenantAndId`, nó chưa kiểm chứng được hành vi lock hoặc isolation của database.
+Add a race with the same scope/key across two orders to verify the unique binding and the losing transaction's rollback. Upon completion, read data from a fresh transaction and reconcile the count of operations, obligations, reservations, bindings, and outbox entries. If a test merely mocks `lockByTenantAndId`, it has not verified database locking or isolation behavior.
 
-## 12. Bài tập áp dụng và các câu hỏi thiết kế cần trả lời
+## 12. Applied exercises and design questions to answer
 
-### 12.1. Bài tập: approval hết hạn trong lúc đợi khóa
+### 12.1. Exercise: approval expires while waiting for a lock
 
-Giả sử approval của ORD-A hết hạn lúc 10:00:05 theo clock server. Request vào hệ thống lúc 10:00:04 nhưng đợi khóa đến 10:00:07. Một triển khai đọc approval từ cache trước khi đợi, rồi sau khi lấy khóa dùng kết quả `valid=true` để chuyển sang PAYMENT_PENDING.
+Suppose ORD-A's approval expires at 10:00:05 on the server clock. A request enters the system at 10:00:04 but waits for a lock until 10:00:07. One implementation reads the approval from cache before waiting, and after acquiring the lock uses the cached `valid=true` result to transition to PAYMENT_PENDING.
 
-Hãy chỉ ra ranh giới quyết định sai, sửa thứ tự đọc/kiểm tra và mô tả test có clock điều khiển được. Với policy của fixture, request này không được tạo operation mới vì approval đã hết hạn khi gate thực thi đánh giá. Nếu đó là retry của operation đã được chấp nhận trước đó, cần phân biệt nhánh replay với nhánh tạo ý định mới theo mục 5.4.
+Identify the incorrect decision boundary, fix the read/check ordering, and describe a test using a controllable clock. Under the fixture's policy, this request must not create a new operation because the approval has expired when evaluated at the execution gate. If it is a retry of a previously accepted operation, distinguish the replay branch from the new-intent branch per Section 5.4.
 
-### 12.2. Bài tập: thấy 403 nhưng vẫn bị giữ kho
+### 12.2. Exercise: returning 403 while still reserving inventory
 
-Một service gọi `reserveFromServerOrder`, sau đó mới kiểm tra owner; exception bị lớp xử lý chung trong service bắt và đổi thành kết quả DENIED. Client nhận response từ chối, nhưng reservation vẫn xuất hiện sau commit.
+A service calls `reserveFromServerOrder` and only then checks the owner; the exception is caught by a generic handler in the service and turned into a DENIED result. The client receives a denial response, yet the reservation still appears after commit.
 
-Hãy sửa thứ tự guard/mutation, ranh giới truyền exception và cách quan sát rollback. Test đạt yêu cầu phải chứng minh B có authority hợp lệ, không sở hữu order và không làm thay đổi reservation, operation, order, binding hoặc outbox đã commit. Một assertion chỉ kiểm tra 403 không phát hiện đủ lỗi này.
+Fix the guard/mutation order, exception propagation boundary, and how rollback is observed. A passing test must prove that B has valid authority, does not own the order, and leaves committed reservations, operations, orders, bindings, and outbox unchanged. An assertion checking only 403 does not adequately detect this bug.
 
-### 12.3. Checklist trước khi áp dụng vào một luồng nghiệp vụ khác
+### 12.3. Checklist before applying to another business flow
 
-- Ai là actor, tenant context được xác minh ở đâu, quyền có thể bị thu hồi theo semantics nào?
-- Ý định gồm những dữ liệu nhạy cảm nào, dữ liệu nào do server quyết định, approval ràng buộc vào revision nào?
-- Chuyển trạng thái hợp lệ là gì, và các entry point khác có dùng cùng invariant không?
-- Quyền/object/state được đọc trong transaction nào, khóa/version bảo vệ những hàng nào, còn hàng dùng chung nào chưa được bảo vệ?
-- Một nghĩa vụ được định danh thế nào; scope/key, fingerprint và database constraint chống trùng ra sao?
-- Mọi lỗi bắt buộc hủy giao dịch có thật sự rollback; caller có thể mở transaction ngoài hay nuốt exception không?
-- Hiệu lực nào nằm ngoài database; timeout, redelivery và callback được đối soát theo operation nào?
-- Test có chứng minh đúng actor, proxy, transaction thật và dữ liệu đã commit, kể cả khi bị từ chối hoặc chạy song song không?
+- Who is the actor, where is tenant context verified, and under what semantics can permissions be revoked?
+- Which sensitive fields form the intent, which values are server-determined, and which revision is approval bound to?
+- What are the valid state transitions, and do all other entry points enforce the same invariants?
+- In which transaction are permissions/objects/states read, which rows are protected by locks/versions, and which shared rows remain unprotected?
+- How is an obligation identified; how do scope/key, fingerprint, and database constraints prevent duplicates?
+- Do all errors that must abort a transaction actually roll back; could a caller open an outer transaction or swallow exceptions?
+- Which effects lie outside the database; which operation are timeouts, redeliveries, and callbacks reconciled against?
+- Do tests prove the real actor, proxy execution, real transactions, and committed data, including under denial and concurrency?
 
-Mục tiêu của transaction authorization checks là để một ý định chỉ được chấp nhận khi actor, dữ liệu và trạng thái cùng thỏa policy tại ranh giới đã xác định. Trong Spring Security, annotation kiểm soát lời gọi là một phần của thiết kế; tính đúng của giao dịch còn phụ thuộc guard trong transaction, concurrency, state machine, ràng buộc nghĩa vụ và cách xử lý hiệu lực ngoài hệ thống.
+The goal of transaction authorization checks is to ensure an intent is accepted only when actor, data, and state simultaneously satisfy policy at the defined boundary. In Spring Security, invocation-control annotations are one part of the design; transaction correctness also depends on in-transaction guards, concurrency, the state machine, obligation constraints, and how external effects are handled.

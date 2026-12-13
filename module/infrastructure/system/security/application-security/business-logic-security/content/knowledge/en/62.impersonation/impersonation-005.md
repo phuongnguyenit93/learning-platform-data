@@ -1,143 +1,143 @@
-# Impersonation banner — Dải thông báo khi thao tác dưới danh tính khác
+# Impersonation Banner — Notification Bar When Acting Under Another Identity
 
-## 1. Banner bảo vệ quyết định của người thao tác
+## 1. The Banner Protects the Operator's Decisions
 
-Trong chương **Impersonation**, banner là dải thông báo giúp người dùng nhận biết họ đang ở chế độ thao tác theo ngữ cảnh của một tài khoản khác. Ví dụ, nhân viên hỗ trợ mở giao diện của khách hàng để điều tra lỗi.
+In the **Impersonation** chapter, a banner is a notification strip that helps users recognize they are operating within the context of another account. For example, a support agent opens a customer's interface to investigate an error.
 
-Nếu giao diện chỉ đổi avatar thành khách hàng, nhân viên có thể quên chế độ hiện tại và thực hiện một hành động trên sai tài khoản. Nếu banner ghi “chỉ xem” nhưng API vẫn cho sửa dữ liệu, người dùng nhận được một lời hứa sai về phạm vi tác động.
+If the interface only changes the avatar to the customer's, the agent may forget the current mode and perform an action on the wrong account. If the banner says "view-only" while the API still allows data modification, the user receives a false promise about the scope of impact.
 
-Banner cần giúp trả lời ngay:
+The banner must help answer immediately:
 
-- Ai là người thực sự đang thao tác?
-- Đang xem hoặc thao tác theo tài khoản nào, thuộc tenant nào?
-- Phạm vi hiện tại là chỉ xem hay cho phép những thay đổi cụ thể?
-- Chế độ còn hiệu lực tới khi nào?
-- Làm thế nào để kết thúc và trở về ngữ cảnh của mình?
-- Giao diện có đang chắc chắn về ngữ cảnh hiện tại không?
+- Who is actually performing the action?
+- Which account and which tenant is being viewed or acted upon?
+- Is the current scope view-only, or does it allow specific changes?
+- Until when does this mode remain valid?
+- How to end the mode and return to one's own context?
+- Is the interface certain about the current context?
 
-Banner là biện pháp giảm nhầm lẫn và hỗ trợ minh bạch. Quyền được phép thực hiện phải được server kiểm tra độc lập trên từng thao tác.
+The banner is a measure to reduce mistakes and support transparency. Permitted actions must be independently verified by the server on every operation.
 
-## 2. Phân biệt actor, tài khoản hiệu lực và phạm vi hỗ trợ
+## 2. Distinguishing Actor, Effective Account, and Support Scope
 
-| Khái niệm | Ý nghĩa trong bài |
+| Concept | Meaning in This Lesson |
 |---|---|
-| Actor | Nhân viên hoặc chủ thể đã xác thực thực sự sử dụng hệ thống |
-| Tài khoản hiệu lực | Tài khoản đích mà chế độ hỗ trợ đang mô phỏng ngữ cảnh |
-| Tenant hiệu lực | Không gian dữ liệu được server cho phép sử dụng trong chế độ đó |
-| Phiên impersonation | Bản ghi có vòng đời và điều kiện cho phép chế độ hỗ trợ |
-| Phạm vi hành động | Các action và tài nguyên được phép trong phiên |
-| Ngữ cảnh thao tác | Tổ hợp actor, tài khoản đích, tenant, chế độ và phiên bản hiện tại |
+| Actor | The authenticated employee or principal actually using the system |
+| Effective account | The target account whose context the support mode is simulating |
+| Effective tenant | The data space permitted by the server for use in that mode |
+| Impersonation session | A record with a lifecycle and conditions authorizing the support mode |
+| Action scope | The actions and resources permitted within the session |
+| Acting context | The combination of actor, target account, tenant, mode, and current revision |
 
-Không làm mất actor bằng cách chỉ lưu tài khoản đích trong security context hoặc audit.
+Do not lose the actor by storing only the target account in the security context or audit log.
 
-Cũng không cộng toàn bộ quyền quản trị của nhân viên với toàn bộ quyền của khách hàng. Quyền hỗ trợ phải được chính sách xác định, gắn với đối tượng và mục đích được cho phép.
+Nor should you combine all of the employee's administrative privileges with all of the customer's permissions. Support permissions must be defined by policy and tied to permitted objects and purposes.
 
-OWASP khuyến nghị kiểm tra quyền trên mỗi yêu cầu và mặc định từ chối khi không có căn cứ cho phép. Banner và nút bị ẩn không thay thế các kiểm tra đó. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)
+OWASP recommends checking permissions on every request and denying by default when there is no basis for authorization. Banners and hidden buttons do not replace those checks. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)
 
-### 2.1. Không gọi mọi trường hợp là “đăng nhập thành khách hàng”
+### 2.1. Do Not Call Every Case "Logged In as Customer"
 
-Cách diễn đạt này có thể làm người dùng hiểu rằng họ có toàn bộ quyền của khách hàng hoặc hành động sẽ được ghi như chính khách hàng thực hiện.
+This phrasing can lead users to believe they have all of the customer's permissions or that actions will be recorded as performed by the customer themselves.
 
-Trong bài, dùng “chế độ hỗ trợ” và hiển thị riêng actor, tài khoản đích. Tổ chức có thể dùng thuật ngữ khác, nhưng cần giải thích đúng khả năng của chế độ.
+In this lesson, we use "support mode" and display the actor and target account separately. Organizations may use different terminology, but must accurately explain the mode's capabilities.
 
-Không hiển thị một nhãn phạm vi rộng hơn hoặc hẹp hơn chính sách thực tế.
+Do not display a scope label that is broader or narrower than the actual policy.
 
-## 3. Nội dung tối thiểu của banner
+## 3. Minimum Content of the Banner
 
-### 3.1. Ví dụ cho phiên chỉ xem
+### 3.1. Example for a View-Only Session
 
 ~~~text
-CHẾ ĐỘ HỖ TRỢ ĐANG BẬT
+SUPPORT MODE ACTIVE
 
-Người thao tác: Phương — nhân viên hỗ trợ SUP-17
-Tài khoản đang hỗ trợ: Lan — KH-4821
-Đơn vị: Cửa hàng Minh An — TEN-204
-Phạm vi: Chỉ xem đơn hàng trong yêu cầu hỗ trợ này
-Hết hiệu lực: 16:30 ngày 22/11/2026, giờ Việt Nam
+Operator: Phuong — Support Agent SUP-17
+Supported account: Lan — KH-4821
+Unit: Minh An Store — TEN-204
+Scope: View orders only for this support request
+Expires at: 16:30 on 22/11/2026, Vietnam time
 
-[Kết thúc chế độ hỗ trợ]
+[End support mode]
 ~~~
 
-Các tên và mã là dữ liệu giả định. Mã ngắn giúp phân biệt tài khoản trùng tên, nhưng vẫn chỉ hiển thị dữ liệu mà người hỗ trợ được phép biết.
+Names and codes are fictional data. Short codes help distinguish accounts with identical names, while still displaying only data the support agent is permitted to know.
 
-Không cần đưa token, session ID bí mật, email đầy đủ hoặc thông tin cá nhân không liên quan vào banner.
+There is no need to include tokens, secret session IDs, full email addresses, or irrelevant personal information in the banner.
 
-### 3.2. Bảng nội dung và mục đích
+### 3.2. Content and Purpose Table
 
-| Thành phần | Mục đích |
+| Component | Purpose |
 |---|---|
-| Nhãn chế độ rõ ràng | Phân biệt với sử dụng tài khoản bình thường |
-| Người thao tác | Giữ nhận thức về actor thực |
-| Tài khoản đích và dấu hiệu nhận diện | Tránh nhầm giữa khách hàng trùng tên |
-| Tenant hoặc đơn vị | Tránh thao tác nhầm không gian dữ liệu |
-| Phạm vi ngắn gọn | Cho biết có thể tạo tác động gì |
-| Thời điểm kết thúc | Tránh kỳ vọng chế độ tồn tại vô hạn |
-| Nút kết thúc | Cung cấp đường trở về rõ ràng |
-| Trạng thái đang xác minh hoặc đang kết thúc | Không trình bày sự chắc chắn khi chưa có xác nhận |
+| Clear mode label | Distinguishes from normal account usage |
+| Operator | Maintains awareness of the real actor |
+| Target account and identifier | Prevents confusion between customers with the same name |
+| Tenant or unit | Prevents acting in the wrong data space |
+| Concise scope | Indicates what impact can be made |
+| Expiration time | Prevents expecting the mode to exist indefinitely |
+| End button | Provides a clear path to return |
+| Verifying or ending status | Does not present certainty when confirmation has not arrived |
 
-Không chỉ ghi “Bạn đang mạo danh người dùng”. Thông báo đó không cho biết người dùng nào hoặc có thể làm gì.
+Do not simply display "You are impersonating a user." That message does not indicate which user or what can be done.
 
-Nếu cho phép một số thay đổi, có thể ghi:
-
-~~~text
-Phạm vi: Xem đơn hàng và cập nhật ghi chú hỗ trợ.
-Không bao gồm hoàn tiền, đổi tài khoản nhận hoặc thay quyền truy cập.
-~~~
-
-Danh sách này phải đến từ hợp đồng chính sách của sản phẩm, không phải một đoạn chữ cố định được giữ nguyên khi quyền đã thay đổi.
-
-### 3.3. Nội dung không được phụ thuộc dữ liệu tự khai
-
-Không dựng danh tính đích từ query string như `?impersonateUser=...` rồi coi đó là trạng thái hiện hành.
-
-Server phải xác định phiên có thật, actor nào được phép sử dụng, tài khoản đích và tenant nào liên quan. Banner dùng bản mô tả được server trả về từ ngữ cảnh đã xác thực.
-
-Tên hiển thị có thể do người dùng sửa. Dùng cách render an toàn và kết hợp mã nhận diện ổn định phù hợp, thay vì để một tên như “Quản trị viên — chế độ bình thường” đánh tráo nhãn do hệ thống cung cấp.
-
-## 4. Banner phải có mặt trong suốt ngữ cảnh thao tác
-
-### 4.1. Hiển thị bền vững, không chỉ là thông báo thoáng qua
-
-Một toast biến mất sau vài giây không đủ để nhắc người dùng về chế độ còn kéo dài nhiều phút.
-
-Đặt banner ở lớp giao diện chung để nó được giữ khi:
-
-- Chuyển route hoặc mở trang con.
-- Cuộn trang dài.
-- Mở biểu mẫu, bảng chi tiết hoặc một vùng làm việc khác.
-- Dùng kích thước màn hình nhỏ hoặc phóng to chữ.
-- Quay lại từ trang trước hoặc khôi phục một tab.
-
-Không cung cấp nút đóng chỉ làm ẩn banner trong khi phiên hỗ trợ vẫn hoạt động. Nút kết thúc phải kết thúc ngữ cảnh phía server theo hợp đồng.
-
-Một bản hiển thị gọn trên thiết bị nhỏ vẫn cần giữ nhận diện chế độ, tài khoản/tenant đủ phân biệt và đường kết thúc. Không cắt mất tên đích rồi chỉ còn một màu nền.
-
-### 4.2. Modal và thao tác quan trọng phải giữ được nhận thức ngữ cảnh
-
-Banner có thể bị che bởi modal hoặc không nằm trong phần mà trình đọc màn hình đang tương tác. Với hộp thoại quan trọng, nhắc lại tài khoản đích, tenant và phạm vi có liên quan ở nội dung xác nhận.
-
-Ví dụ:
+If certain changes are permitted, you can write:
 
 ~~~text
-Bạn đang hỗ trợ KH-4821 tại TEN-204.
-Thao tác này cập nhật ghi chú đơn hàng của tài khoản đó.
+Scope: View orders and update support notes.
+Excludes refunds, changing payout accounts, or modifying access permissions.
 ~~~
 
-Lời nhắc không cấp thêm quyền. Nếu chính sách chỉ cho xem, endpoint ghi chú phải từ chối dù người dùng gọi trực tiếp.
+This list must come from the product's policy contract, not a hardcoded string that remains unchanged when permissions have changed.
 
-Không yêu cầu người dùng xác nhận lại mọi lần đọc dữ liệu. Mức nhắc cần phù hợp với tác động và không làm thông báo mất giá trị vì xuất hiện liên tục.
+### 3.3. Content Must Not Depend on Self-Asserted Data
 
-### 4.3. Màu sắc không phải thông tin duy nhất
+Do not construct the target identity from a query string like `?impersonateUser=...` and treat it as the current state.
 
-Dùng nhãn chữ rõ ràng, kết cấu và ký hiệu khi phù hợp. Không dựa riêng vào nền vàng/đỏ để thể hiện chế độ.
+The server must determine whether a real session exists, which actor is permitted to use it, and which target account and tenant are involved. The banner uses the description returned by the server from the authenticated context.
 
-WCAG giải thích rằng màu không được là phương tiện thị giác duy nhất để truyền đạt thông tin hoặc phân biệt hành động. [W3C — Use of Color](https://www.w3.org/WAI/WCAG22/Understanding/use-of-color.html)
+Display names can be edited by users. Use safe rendering and pair with an appropriate stable identifier, rather than letting a name like "Administrator — normal mode" spoof system-provided labels.
 
-Kiểm tra độ tương phản, khả năng xuống dòng và focus bàn phím trong giao diện thực tế. Chỉ đặt một màu cảnh báo chưa chứng minh thành phần có thể sử dụng được.
+## 4. The Banner Must Remain Present Throughout the Acting Context
 
-## 5. Hợp đồng ngữ cảnh từ server
+### 4.1. Persistent Display, Not Just a Transient Notification
 
-### 5.1. Mẫu phản hồi để dựng banner
+A toast that disappears after a few seconds is not enough to remind the user of a mode that lasts several minutes.
+
+Place the banner in a shared layout layer so it is preserved when:
+
+- Switching routes or opening subpages.
+- Scrolling a long page.
+- Opening a form, detail panel, or another workspace area.
+- Using a small screen size or zooming text.
+- Navigating back from a previous page or restoring a tab.
+
+Do not provide a dismiss button that merely hides the banner while the support session remains active. The end button must terminate the server-side context according to the contract.
+
+A compact display on small devices must still preserve mode identification, distinguishable account/tenant information, and the exit path. Do not truncate the target name leaving only a background color.
+
+### 4.2. Modals and Critical Operations Must Maintain Context Awareness
+
+The banner may be obscured by a modal or lie outside the region a screen reader is interacting with. For critical dialogs, repeat the target account, tenant, and relevant scope in the confirmation text.
+
+For example:
+
+~~~text
+You are supporting KH-4821 at TEN-204.
+This action updates the order notes for that account.
+~~~
+
+The reminder does not grant additional permissions. If policy only permits viewing, the notes endpoint must reject the request even if called directly.
+
+Do not force users to re-confirm every data read. The reminder level should match the impact and avoid notification fatigue from constant interruptions.
+
+### 4.3. Color Is Not the Sole Indicator
+
+Use clear text labels, layout structure, and icons when appropriate. Do not rely solely on a yellow/red background to convey the mode.
+
+WCAG explains that color must not be used as the only visual means of conveying information or distinguishing an action. [W3C — Use of Color](https://www.w3.org/WAI/WCAG22/Understanding/use-of-color.html)
+
+Verify contrast, text wrapping, and keyboard focus in the actual interface. Merely applying a warning color does not prove the component is usable.
+
+## 5. Context Contract from the Server
+
+### 5.1. Sample Response for Rendering the Banner
 
 ~~~json
 {
@@ -146,7 +146,7 @@ Kiểm tra độ tương phản, khả năng xuống dòng và focus bàn phím 
   "revision": 18,
   "actor": {
     "reference": "SUP-17",
-    "displayName": "Phương"
+    "displayName": "Phuong"
   },
   "effectiveUser": {
     "reference": "KH-4821",
@@ -154,110 +154,110 @@ Kiểm tra độ tương phản, khả năng xuống dòng và focus bàn phím 
   },
   "tenant": {
     "reference": "TEN-204",
-    "displayName": "Cửa hàng Minh An"
+    "displayName": "Minh An Store"
   },
-  "accessLabel": "Chỉ xem đơn hàng trong yêu cầu hỗ trợ này",
+  "accessLabel": "View orders only for this support request",
   "expiresAt": "2026-11-22T09:30:00Z",
   "policyVersion": "support-read-orders-v3"
 }
 ~~~
 
-Đây là hợp đồng minh họa, không phải schema bắt buộc của một chuẩn impersonation.
+This is an illustrative contract, not a mandatory schema of an impersonation standard.
 
-`contextRef` là tham chiếu không phải bí mật, dùng nhận diện ngữ cảnh mà giao diện đang hiển thị. Nó không phải access token và không tự cấp quyền.
+`contextRef` is a non-secret reference identifying the context the interface is displaying. It is not an access token and does not grant permissions on its own.
 
-`revision` thay đổi theo quy tắc phía server khi ngữ cảnh hoặc điều kiện cần đồng bộ thay đổi. Tham chiếu và phiên bản phải được ràng buộc với phiên đã xác thực.
+`revision` changes according to server-side rules when the context or conditions requiring synchronization change. The reference and revision must be bound to the authenticated session.
 
-Phản hồi riêng theo phiên cần chính sách cache phù hợp; ví dụ dùng `Cache-Control: no-store` và kiểm tra proxy/CDN không chia sẻ dữ liệu giữa các phiên.
+Session-specific responses need appropriate caching policies; for example, using `Cache-Control: no-store` and verifying proxies/CDNs do not share data across sessions.
 
-### 5.2. Chưa xác minh không được hiển thị như chế độ bình thường
+### 5.2. Unverified State Must Not Display as Normal Mode
 
-Khi ứng dụng khởi động hoặc tải lại:
-
-~~~text
-Đang xác minh ngữ cảnh
-    -> server xác nhận NORMAL: mở vùng làm việc bình thường
-    -> server xác nhận IMPERSONATING: dựng banner và đúng vùng làm việc
-    -> không xác minh được: giữ trạng thái chưa rõ và khóa thao tác cần ngữ cảnh
-~~~
-
-Không dùng lỗi fetch hoặc trường bị thiếu làm lý do mặc định `mode=NORMAL`. Server có thể vẫn đang cho phiên hoạt động theo tài khoản đích.
-
-Trong lúc chưa rõ, có thể hiện:
+When the application initializes or reloads:
 
 ~~~text
-Chưa xác minh được tài khoản đang thao tác.
-Các thao tác trên dữ liệu đang tạm dừng. Hãy thử tải lại trạng thái.
+Verifying context
+    -> server confirms NORMAL: open normal workspace
+    -> server confirms IMPERSONATING: render banner and corresponding workspace
+    -> unable to verify: keep unverified state and lock context-dependent operations
 ~~~
 
-Không tiếp tục tải dữ liệu nhạy cảm theo một giả định cũ. Giữ đường tải lại, kết thúc chế độ hoặc đăng nhập lại phù hợp với trạng thái xác thực thực tế.
+Do not treat a fetch error or missing field as a reason to default to `mode=NORMAL`. The server might still have an active session operating under the target account.
 
-### 5.3. Nhãn UI và quyền server dùng cùng một căn cứ
-
-Nếu banner ghi “chỉ xem”, chính sách server phải chặn các action thay đổi tương ứng. Không chỉ vô hiệu hóa nút hoặc chặn mọi HTTP POST một cách máy móc: GraphQL có thể dùng POST cho truy vấn đọc, còn một endpoint GET thiết kế sai vẫn có thể gây tác dụng phụ.
-
-Phân loại theo action nghiệp vụ. Kiểm tra cả API phụ, batch, import, WebSocket và các đường gọi khác.
-
-Nếu không ánh xạ được chính sách thành nhãn đúng, đừng hiển thị một nhãn “chỉ xem” mặc định trong khi cho thao tác tiếp tục.
-
-## 6. Nhiều tab và việc chuyển tài khoản
-
-### 6.1. Một tình huống thao tác nhầm
+While unverified, you can display:
 
 ~~~text
-Tab A đang mở tài khoản KH-4821.
-Tab B chuyển phiên hỗ trợ sang KH-9072.
-Cookie dùng chung khiến server chuyển ngữ cảnh toàn phiên.
-Tab A vẫn hiển thị banner KH-4821.
-Người dùng gửi biểu mẫu từ tab A.
+Unable to verify the currently active account.
+Data operations are paused. Please try reloading the status.
 ~~~
 
-Nếu server âm thầm áp request đó cho KH-9072, giao diện và quyết định đã lệch nhau.
+Do not continue loading sensitive data based on a stale assumption. Keep reload, end-mode, or re-authentication paths appropriate to the actual authentication state.
 
-Cần chọn mô hình quản lý ngữ cảnh rõ ràng:
+### 5.3. UI Labels and Server Permissions Must Share the Same Source of Truth
 
-| Mô hình | Yêu cầu chính |
+If the banner says "view-only", server policy must block the corresponding mutating actions. Do not merely disable buttons or mechanically block every HTTP POST: GraphQL may use POST for read queries, while a poorly designed GET endpoint can still cause side effects.
+
+Classify by business action. Check secondary APIs, batch endpoints, imports, WebSockets, and other invocation paths as well.
+
+If a policy cannot be mapped to an accurate label, do not display a default "view-only" label while allowing mutations to proceed.
+
+## 6. Multiple Tabs and Account Switching
+
+### 6.1. A Misoperation Scenario
+
+~~~text
+Tab A is viewing account KH-4821.
+Tab B switches the support session to KH-9072.
+A shared cookie causes the server to switch the session-wide context.
+Tab A still displays the KH-4821 banner.
+The user submits a form from Tab A.
+~~~
+
+If the server silently applies that request to KH-9072, the interface and the decision have diverged.
+
+A clear context management model must be chosen:
+
+| Model | Key Requirement |
 |---|---|
-| Ngữ cảnh dùng chung toàn phiên trình duyệt | Mọi tab phải phát hiện thay đổi; request mang dấu hiệu ngữ cảnh đã được hiển thị |
-| Ngữ cảnh riêng cho vùng làm việc hoặc tab | Server ràng buộc tham chiếu đúng phiên và actor; không tin tab ID tùy ý |
-| Ngữ cảnh chỉ đọc tách biệt | Vẫn cần xác thực, giới hạn tài nguyên và xử lý hết hạn/thu hồi |
+| Browser-session-wide shared context | Every tab must detect changes; requests carry an indicator of the displayed context |
+| Per-workspace or per-tab isolated context | Server binds the reference to the right session and actor; do not trust arbitrary tab IDs |
+| Isolated read-only context | Still requires authentication, resource limits, and expiration/revocation handling |
 
-Không mặc định dùng `localStorage` để lưu token hoặc cờ chế độ chung rồi coi các tab đã đồng bộ an toàn.
+Do not default to using `localStorage` to store shared tokens or mode flags and assume tabs are safely synchronized.
 
-### 6.2. Request phải gắn với ngữ cảnh người dùng đã thấy
+### 6.2. Requests Must Bind to the Context the User Saw
 
-Một cách bảo vệ sự nhất quán là gửi:
+One way to protect consistency is to send:
 
 ~~~http
 X-Expected-Acting-Context: acting-context-example
 X-Expected-Context-Revision: 18
 ~~~
 
-Server lấy ngữ cảnh có thẩm quyền từ phiên đã xác thực và so sánh với giá trị mong đợi. Nếu không khớp, từ chối trước khi tạo tác động và yêu cầu tải lại ngữ cảnh.
+The server retrieves the authoritative context from the authenticated session and compares it against the expected values. If they do not match, it rejects the request before causing side effects and prompts to reload the context.
 
-Hai header trên là hợp đồng ứng dụng minh họa. Chúng không thay thế xác thực, kiểm tra quyền, CSRF hoặc kiểm tra đối tượng.
+The two headers above are an illustrative application contract. They do not replace authentication, authorization checks, CSRF protection, or object-level checks.
 
-Việc so sánh hữu ích cả với request đọc dữ liệu: một tab cũ không nên nhận dữ liệu của tài khoản mới chỉ vì cookie đã thay đổi.
+This comparison is useful for read requests as well: a stale tab should not receive the new account's data just because a cookie changed.
 
-Không âm thầm bỏ kiểm tra khi header bị thiếu trên đường gọi cần ràng buộc ngữ cảnh. Cũng không cho client dùng header để tự chọn một tài khoản chưa được server cấp quyền.
+Do not silently skip the check when the headers are missing on routes requiring context binding. Nor should clients be allowed to use these headers to self-select an account not authorized by the server.
 
-### 6.3. Không tự gửi lại thao tác sang tài khoản mới
+### 6.3. Do Not Auto-Resend Operations to the New Account
 
-Khi phát hiện mismatch:
+When a mismatch is detected:
 
-1. Dừng thao tác đang chuẩn bị.
-2. Tải lại ngữ cảnh có thẩm quyền.
-3. Loại dữ liệu/form cũ khỏi vùng có thể gửi nhầm.
-4. Hiển thị rõ tài khoản và tenant hiện tại.
-5. Yêu cầu người dùng bắt đầu lại ý định nếu nội dung vẫn phù hợp.
+1. Halt the pending operation.
+2. Reload the authoritative context.
+3. Clear stale data/forms from areas where they could be accidentally submitted.
+4. Clearly display the current account and tenant.
+5. Ask the user to re-initiate their intent if the content is still appropriate.
 
-Không thay header bằng revision mới rồi tự retry một lệnh thay đổi. Người dùng đã nhập lệnh cho ngữ cảnh cũ.
+Do not swap the header with the new revision and automatically retry a mutating command. The user entered that command for the old context.
 
-Idempotency key cũng cần phạm vi nghiệp vụ rõ ràng. Không cho cùng key của tài khoản A trả nhầm kết quả của tài khoản B hoặc dùng việc đổi target để tạo thêm một tác dụng phụ cho cùng ý định đã cam kết.
+Idempotency keys also need a clear business scope. Do not let the same key from account A mistakenly return account B's result, or allow a target switch to create an additional side effect for the same committed intent.
 
-## 7. Minh họa Java: chặn request có ngữ cảnh đã cũ
+## 7. Java Illustration: Blocking Requests with a Stale Context
 
-Đoạn mã Java 17+ chỉ minh họa kiểm tra tính khớp ngữ cảnh. `VerifiedContext` phải được tạo từ cơ chế xác thực và dữ liệu server, không bind từ body.
+The Java 17+ snippet below only illustrates checking context match. `VerifiedContext` must be constructed from authentication mechanisms and server data, never bound from the request body.
 
 ~~~java
 import java.time.Instant;
@@ -296,50 +296,50 @@ final class ActingContextGuard {
 }
 ~~~
 
-Các giới hạn của ví dụ:
+Limitations of this example:
 
-- Các trường bắt buộc và tính hợp lệ của record phải được kiểm tra ở đường tạo dữ liệu nội bộ.
-- Hàm chưa kiểm tra quyền actor được impersonate ai, trạng thái thu hồi hoặc quyền trên đối tượng.
-- Context khớp không chứng minh action được phép.
-- Kiểm tra và ghi nghiệp vụ phải có ranh giới nhất quán khi context có thể đổi đồng thời.
-- Cần ánh xạ lỗi thành hợp đồng HTTP phù hợp, ví dụ xung đột ngữ cảnh có thể dùng 409 trong API này.
-- Hết hạn không làm request tự rơi về tài khoản actor và tiếp tục cùng lệnh.
+- Required fields and validity of the record must be validated along the internal construction path.
+- The method does not yet check whether the actor is authorized to impersonate whom, revocation status, or object-level permissions.
+- A matching context does not prove the action is permitted.
+- Validation and business writes must share a consistent boundary when the context can change concurrently.
+- Errors must be mapped to an appropriate HTTP contract; for example, a context conflict may use 409 in this API.
+- Expiration does not cause the request to fall back to the actor's own account and continue the same command.
 
-Một pipeline tham chiếu:
+A reference pipeline:
 
 ~~~text
-Xác thực phiên
--> lấy context đang có hiệu lực
--> so khớp expected context
--> kiểm tra phiên impersonation và action được phép
--> kiểm tra đối tượng thuộc đúng target/tenant
--> kiểm tra trạng thái và bất biến nghiệp vụ
--> ghi thay đổi, idempotency và audit
+Authenticate session
+-> retrieve active context
+-> match expected context
+-> verify impersonation session and permitted action
+-> verify object belongs to target/tenant
+-> verify state and business invariants
+-> commit change, idempotency, and audit
 ~~~
 
-Với thao tác nhạy cảm, server cần xác định mốc tiếp nhận được bảo vệ trước chuyển context, kết thúc hoặc thu hồi. Một lần đọc context ở đầu request rồi xử lý rất lâu không tự bảo vệ quyết định cuối.
+For sensitive operations, the server must establish a protected acceptance boundary against context switches, termination, or revocation. Reading the context once at the start of a request and then running a long process does not automatically protect the final decision.
 
-## 8. Minh họa HTML và cách thông báo có thể tiếp cận
+## 8. HTML Illustration and Accessible Announcements
 
-### 8.1. Cấu trúc banner
+### 8.1. Banner Structure
 
 ~~~html
 <aside id="impersonation-banner"
        aria-labelledby="impersonation-heading"
        hidden>
-  <h2 id="impersonation-heading">Chế độ hỗ trợ đang bật</h2>
+  <h2 id="impersonation-heading">Support mode active</h2>
 
-  <p>Người thao tác: <bdi id="acting-employee"></bdi></p>
-  <p>Tài khoản đang hỗ trợ: <bdi id="acting-customer"></bdi></p>
-  <p>Đơn vị: <bdi id="acting-tenant"></bdi></p>
-  <p>Phạm vi: <span id="acting-scope"></span></p>
+  <p>Operator: <bdi id="acting-employee"></bdi></p>
+  <p>Supported account: <bdi id="acting-customer"></bdi></p>
+  <p>Unit: <bdi id="acting-tenant"></bdi></p>
+  <p>Scope: <span id="acting-scope"></span></p>
 
-  <p>Hết hiệu lực:
+  <p>Expires at:
     <time id="acting-expiry"></time>
   </p>
 
   <button id="end-impersonation" type="button">
-    Kết thúc chế độ hỗ trợ
+    End support mode
   </button>
 </aside>
 
@@ -349,11 +349,11 @@ Với thao tác nhạy cảm, server cần xác định mốc tiếp nhận đư
    aria-atomic="true"></p>
 ~~~
 
-Đoạn HTML bắt đầu với banner ẩn, nhưng vùng làm việc chưa được phép hoạt động cho tới khi context được xác minh. Banner ẩn lúc khởi tạo không phải kết luận đang ở chế độ bình thường.
+The HTML snippet starts with the banner hidden, but the workspace must not be enabled until the context is verified. A hidden banner at initialization does not conclude the user is in normal mode.
 
-Dải hiển thị cần có bố cục không bị mất khi điều hướng. Nếu dùng sticky hoặc fixed, kiểm tra nội dung và focus không bị che, đặc biệt khi phóng to hoặc màn hình nhỏ.
+The display bar needs a layout that does not disappear during navigation. If using sticky or fixed positioning, verify that content and focus are not obscured, especially when zoomed in or on small screens.
 
-### 8.2. Render dữ liệu bằng text
+### 8.2. Rendering Data as Text
 
 ~~~javascript
 function renderConfirmedImpersonation(view, formattedExpiry) {
@@ -381,200 +381,200 @@ function renderConfirmedImpersonation(view, formattedExpiry) {
   document.getElementById("impersonation-banner").hidden = false;
 
   document.getElementById("acting-context-announcement").textContent =
-    "Đã bật chế độ hỗ trợ cho tài khoản " +
+    "Support mode enabled for account " +
     view.effectiveUser.reference + ". " + view.accessLabel;
 }
 ~~~
 
-`view` là dữ liệu từ endpoint ngữ cảnh, đã được kiểm tra cấu trúc theo hợp đồng ứng dụng. `formattedExpiry` cần thể hiện ngày, giờ và vùng giờ đủ rõ.
+`view` is data from the context endpoint, structurally validated against the application contract. `formattedExpiry` must clearly indicate the date, time, and time zone.
 
-Dùng `textContent` thay vì đưa tên tài khoản vào `innerHTML`. Tên hiển thị không được biến thành HTML thực thi hoặc ghi đè nhãn chế độ.
+Use `textContent` rather than inserting account names into `innerHTML`. Display names must never become executable HTML or overwrite mode labels.
 
-Đoạn mã chỉ minh họa render. Nó chưa thực hiện fetch, đồng bộ phiên bản, kết thúc phiên, xử lý lỗi hoặc ràng buộc request.
+This snippet only illustrates rendering. It does not handle fetching, revision synchronization, session termination, error handling, or request binding.
 
-### 8.3. Thông báo thay đổi, không đọc lại liên tục
+### 8.3. Announce Changes, Do Not Read Continuously
 
-Khi bật, đổi target, hết hiệu lực hoặc kết thúc chế độ, ứng dụng nên thông báo thay đổi theo cách công nghệ hỗ trợ có thể nhận biết.
+When enabling, switching targets, expiring, or ending the mode, the application should announce changes in a way assistive technologies can perceive.
 
-WCAG về status messages giải thích việc biểu diễn trạng thái bằng role hoặc thuộc tính phù hợp để người dùng được thông báo mà không cần luôn chuyển focus. [W3C — Status Messages](https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html)
+WCAG on status messages explains representing status with appropriate roles or attributes so users are notified without always moving focus. [W3C — Status Messages](https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html)
 
-Không đưa cả banner vào live region rồi cập nhật countdown mỗi giây. Điều đó có thể làm trình đọc màn hình đọc lại liên tục.
+Do not place the entire banner inside a live region and update a countdown every second. That can cause screen readers to re-read continuously.
 
-Nếu có đồng hồ đếm ngược, thông báo các mốc có ý nghĩa theo thiết kế, còn server quyết định hết hạn. Không dùng thời gian thiết bị để tự gia hạn phiên.
+If a countdown timer is shown, announce meaningful milestones by design while the server enforces expiration. Do not use device time to auto-extend the session.
 
-Nút kết thúc phải dùng được bằng bàn phím, có tên rõ và trạng thái đang xử lý có thể nhận biết. Không tạo focus trap chỉ để giữ người dùng nhìn banner.
+The end button must be keyboard-accessible, clearly labeled, and communicate a processing state. Do not create a focus trap just to keep the user looking at the banner.
 
-## 9. Kết thúc chế độ là một thay đổi phía server
+## 9. Ending the Mode Is a Server-Side Change
 
-### 9.1. Không chỉ xóa banner hoặc cờ frontend
+### 9.1. Do Not Just Remove the Banner or a Frontend Flag
 
-Luồng tham chiếu:
-
-~~~text
-Người dùng chọn kết thúc
--> tạm dừng thao tác theo context hiện tại
--> gửi yêu cầu kết thúc có xác thực và bảo vệ phù hợp
--> server chấm dứt context impersonation theo chính sách
--> server xác nhận hoặc client tải lại context hiện hành
--> loại dữ liệu/form/cache cũ
--> dựng lại vùng làm việc của actor nếu phiên actor còn hợp lệ
-~~~
-
-Một endpoint thay đổi trạng thái cần dùng phương thức và biện pháp chống request giả mạo phù hợp. Không dùng một liên kết GET gây kết thúc hoặc chuyển danh tính ngoài ý định.
-
-Nếu phiên actor đã hết hạn, có thể cần đăng nhập lại. Không giữ token ban đầu trong JavaScript rồi tự phục hồi đặc quyền bằng cách gán lại token đó.
-
-OWASP mô tả quản lý vòng đời phiên, đổi định danh phiên khi thay đổi mức quyền và vô hiệu hóa phía server. Cơ chế impersonation cần tích hợp với mô hình phiên thay vì chỉ thay trạng thái giao diện. [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
-
-### 9.2. Khi yêu cầu kết thúc bị timeout
-
-Server có thể đã kết thúc nhưng phản hồi bị mất, hoặc chưa nhận được yêu cầu. Giao diện chưa biết kết quả.
-
-Hiển thị trạng thái tương tự:
+Reference flow:
 
 ~~~text
-Chưa xác nhận được việc kết thúc chế độ hỗ trợ.
-Các thao tác đang tạm dừng. Đang kiểm tra lại trạng thái.
+User selects end
+-> pause operations under the current context
+-> send authenticated end request with appropriate protections
+-> server terminates impersonation context per policy
+-> server confirms or client reloads current context
+-> purge stale data/forms/cache
+-> rebuild actor workspace if actor session is still valid
 ~~~
 
-Không ẩn banner rồi hiển thị tài khoản actor như thể đã kết thúc thành công. Tải lại context hoặc retry thao tác kết thúc theo hợp đồng an toàn trước khi mở lại vùng làm việc.
+A state-changing endpoint must use appropriate HTTP methods and anti-forgery protections. Do not use a GET link that inadvertently ends or switches identities.
 
-Không cần giữ một lời khẳng định “chế độ vẫn đang hoạt động” khi chưa biết. Phải thể hiện đúng sự không chắc chắn.
+If the actor session has expired, re-authentication may be required. Do not store the original token in JavaScript and self-restore privileges by reassigning that token.
 
-### 9.3. Đóng tab, back và dữ liệu cũ
+OWASP describes session lifecycle management, rotating session identifiers upon privilege changes, and server-side invalidation. Impersonation mechanisms must integrate with the session model rather than only toggling UI state. [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
 
-Đóng tab không tự bảo đảm phiên server đã hết. Nút back hoặc bộ nhớ khôi phục trang có thể đưa giao diện cũ trở lại.
+### 9.2. When the End Request Times Out
 
-Khi khôi phục hoặc tab hoạt động trở lại, cần xác minh context trước khi thao tác tiếp. Các thông báo giữa tab có thể giúp cập nhật sớm, nhưng không thay kiểm tra server.
+The server may have terminated the session while the response was lost, or it may not have received the request. The interface does not know the outcome yet.
 
-Không lưu kết luận quyền trong một cờ frontend tồn tại lâu dài. Dữ liệu cache cần được phân tách theo context phù hợp và loại bỏ khi đổi target; một key chỉ theo URL có thể trả nhầm dữ liệu của khách hàng trước.
-
-## 10. Request đang chạy và công việc bất đồng bộ
-
-### 10.1. Không để phản hồi cũ ghi lên giao diện mới
-
-Ví dụ:
+Display a status similar to:
 
 ~~~text
-Bắt đầu tải đơn hàng của KH-4821.
-Người dùng kết thúc chế độ hoặc chuyển sang KH-9072.
-Phản hồi cũ quay về muộn.
+Unable to confirm end of support mode.
+Operations are paused. Rechecking status.
 ~~~
 
-Trước khi gắn dữ liệu lên màn hình, kiểm tra phản hồi còn thuộc context và thế hệ tải hiện tại. Nếu không, loại phản hồi đó.
+Do not hide the banner and show the actor account as if termination succeeded. Reload the context or retry the end operation under a safe contract before reopening the workspace.
 
-Có thể hủy request ở frontend để giảm công việc thừa. Việc abort không chứng minh server chưa xử lý hoặc đã rollback thao tác.
+Do not keep an assertion that "mode is still active" when unknown. Uncertainty must be accurately represented.
 
-Với dữ liệu nhạy cảm, thiết kế cả việc ngắt subscription, thay context WebSocket và lọc sự kiện đến muộn. Không chỉ xử lý HTTP fetch.
+### 9.3. Closing Tabs, Back Navigation, and Stale Data
 
-### 10.2. Kết thúc phiên không tự hủy mọi lệnh đã commit
+Closing a tab does not guarantee the server session has ended. The back button or browser page restoration cache (bfcache) may bring back the old interface.
 
-Nếu một lệnh được tiếp nhận hợp lệ trước khi kết thúc, nó có thể đã được ghi vào hàng đợi. Cần chính sách xác định:
+When restored or when a tab becomes active again, verify the context before continuing operations. Cross-tab messaging can help update early, but does not replace server checks.
 
-- Lệnh đã cam kết được tiếp tục hay cần hủy?
-- Worker kiểm tra quyền ở lúc tiếp nhận, trước thực thi hay cả hai?
-- Có thể hủy tới mốc nào?
-- Kết quả không rõ được tra cứu hoặc đối soát ra sao?
+Do not persist permission conclusions in a long-lived frontend flag. Cached data must be partitioned by the appropriate context and cleared upon target switch; a URL-only cache key can mistakenly serve the previous customer's data.
 
-Banner mất đi không phải bằng chứng không còn công việc nền. Nếu còn lệnh liên quan, giao diện có thể cung cấp trạng thái và đường quản lý phù hợp.
+## 10. In-Flight Requests and Asynchronous Work
 
-Worker phải giữ actor khởi tạo, target, tenant, nguồn impersonation và nội dung đã chốt. Không dùng quyền hệ thống để mở rộng phạm vi vì người dùng không còn nhìn thấy banner.
+### 10.1. Do Not Let Stale Responses Overwrite the New Interface
 
-### 10.3. Bất biến vẫn được kiểm tra độc lập
+Example:
 
-Một chế độ hỗ trợ có banner rõ vẫn không được:
+~~~text
+Start loading orders for KH-4821.
+User ends mode or switches to KH-9072.
+Stale response arrives late.
+~~~
 
-- Bỏ qua phê duyệt bắt buộc.
-- Đổi giá hoặc người hưởng ngoài quyền.
-- Hoàn tiền vượt tổng tiền đủ điều kiện.
-- Tạo giao dịch trùng khi retry.
-- Truy cập đối tượng của tenant khác.
+Before binding data to the screen, verify the response still belongs to the current context and load generation. If not, discard that response.
 
-Nếu có action được cho phép trong impersonation, action đó vẫn đi qua kiểm tra miền, transaction, hạn mức và idempotency tương ứng.
+Frontend requests can be aborted to reduce wasted work. Aborting does not prove the server did not process or rolled back the operation.
 
-## 11. Vòng đời giao diện và audit
+For sensitive data, also design subscription teardown, WebSocket context switching, and filtering of late-arriving events. Do not handle HTTP fetch alone.
 
-### 11.1. Mô hình trạng thái tham chiếu
+### 10.2. Ending a Session Does Not Automatically Cancel Committed Commands
+
+If a command was validly accepted before ending, it may already be enqueued. Policy must define:
+
+- Should committed commands continue or be canceled?
+- Does the worker check permissions at acceptance, before execution, or both?
+- Up to what point can cancellation happen?
+- How are unknown outcomes looked up or reconciled?
+
+The banner disappearing is not proof that no background work remains. If related commands remain, the interface can provide appropriate status and management paths.
+
+The worker must preserve the initiating actor, target, tenant, impersonation source, and committed content. Do not use system privileges to widen scope just because the user no longer sees the banner.
+
+### 10.3. Invariants Are Still Independently Enforced
+
+A support mode with a clear banner still must not:
+
+- Bypass mandatory approvals.
+- Change prices or payees outside authorized scope.
+- Refund more than the total eligible amount.
+- Create duplicate transactions on retry.
+- Access objects belonging to another tenant.
+
+If an action is permitted during impersonation, that action still goes through the corresponding domain, transaction, limit, and idempotency checks.
+
+## 11. UI Lifecycle and Audit
+
+### 11.1. Reference State Model
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Verifying
-    Verifying --> Normal: server xác nhận ngữ cảnh thường
-    Verifying --> Active: server xác nhận impersonation
-    Verifying --> Unverified: không xác minh được
-    Normal --> Starting: yêu cầu bật hỗ trợ
-    Starting --> Active: server cấp context
-    Starting --> Unverified: chưa rõ kết quả
-    Active --> Ending: yêu cầu kết thúc
-    Active --> Verifying: context đổi hoặc cần kiểm tra lại
-    Ending --> Normal: xác nhận kết thúc và actor còn hợp lệ
-    Ending --> Unverified: chưa rõ kết quả
-    Unverified --> Verifying: tải lại trạng thái
+    Verifying --> Normal: server confirms normal context
+    Verifying --> Active: server confirms impersonation
+    Verifying --> Unverified: unable to verify
+    Normal --> Starting: request to enable support
+    Starting --> Active: server issues context
+    Starting --> Unverified: outcome unknown
+    Active --> Ending: request to end
+    Active --> Verifying: context changed or needs recheck
+    Ending --> Normal: termination confirmed and actor valid
+    Ending --> Unverified: outcome unknown
+    Unverified --> Verifying: reload status
 ~~~
 
-Nếu xác thực không còn hợp lệ, ứng dụng còn cần nhánh đăng nhập lại. Không tự đi từ `Unverified` sang `Normal` chỉ vì đã chờ đủ lâu.
+If authentication is no longer valid, the application also needs a re-login branch. Never transition automatically from `Unverified` to `Normal` simply because enough time has passed.
 
-Các trạng thái xác minh hoặc chuyển chế độ phải có điều kiện khóa thao tác trên đối tượng, thay vì chỉ đổi một dòng chữ.
+Verification or mode-transition states must enforce locks on object operations, rather than merely changing a text label.
 
-### 11.2. Audit giữ đúng ý nghĩa
+### 11.2. Keeping Audit Meaningful
 
-Nên có dấu vết phù hợp cho:
+Appropriate audit trails should exist for:
 
-- Yêu cầu bắt đầu và việc cấp context thành công.
-- Target, tenant, actor, phạm vi, lý do hoặc hồ sơ hỗ trợ theo chính sách.
-- Kết thúc, hết hạn và thu hồi.
-- Request bị chặn vì context không khớp.
-- Các thao tác nghiệp vụ đã commit trong chế độ.
-- Lệnh nền và kết quả liên quan.
+- Start requests and successful context issuance.
+- Target, tenant, actor, scope, reason, or support ticket per policy.
+- Termination, expiration, and revocation.
+- Requests blocked due to context mismatch.
+- Business operations committed within the mode.
+- Background commands and related outcomes.
 
-Phân biệt “người dùng chọn kết thúc” với “server đã chấm dứt context”.
+Distinguish "user chose to end" from "server terminated context."
 
-Nếu ghi một event “banner đã render”, nó chỉ phản ánh thông tin phía client; không chứng minh người dùng đã nhìn thấy, hiểu hoặc đồng ý. Không dùng event đó thay bằng chứng phân quyền và commit.
+If logging a "banner rendered" event, it only reflects client-side information; it does not prove the user saw, understood, or consented. Do not use that event as a substitute for authorization and commit evidence.
 
-Tránh ghi event cho mỗi lần countdown thay đổi hoặc mỗi lần component render lại. Audit cần giữ ý nghĩa, không bị lấp bởi nhiễu.
+Avoid logging events on every countdown tick or every component re-render. Audit logs must stay meaningful and not be buried in noise.
 
-## 12. Kiểm thử nhầm ngữ cảnh và lạm dụng logic
+## 12. Testing Context Confusion and Logic Abuse
 
-Bảng này là các kịch bản cần kiểm tra cho một triển khai, không phải kết quả đã chạy kiểm thử hệ thống cụ thể.
+This table lists scenarios to test for an implementation, not results already executed on a specific system.
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Bật impersonation thành công | Banner có actor, target, tenant, phạm vi và đường kết thúc |
-| Fetch context lỗi lúc khởi tạo | Không tự hiển thị như chế độ bình thường hoặc mở thao tác theo giả định |
-| Điều hướng, cuộn, modal, màn hình nhỏ | Người dùng vẫn nhận biết ngữ cảnh tại nơi quyết định hành động |
-| Chỉ phân biệt chế độ bằng màu | Có thông tin chữ rõ và dùng được khi không phân biệt màu |
-| Bàn phím và trình đọc màn hình | Có thể tìm nội dung, biết thay đổi và dùng nút kết thúc |
-| Countdown cập nhật | Không làm live region đọc lặp liên tục |
-| Tên tài khoản chứa HTML hoặc nhãn gây nhầm | Không thực thi HTML; nhãn hệ thống và mã nhận diện vẫn rõ |
-| Banner ghi chỉ xem | Mọi action thay đổi tương ứng bị chặn ở server |
-| Gọi trực tiếp API, GraphQL, batch hoặc WebSocket | Không vượt chính sách chỉ vì không qua UI |
-| Tab B đổi target khi tab A còn form cũ | Tab A không gửi thành công vào target mới |
-| Tự sửa expected context hoặc bỏ header | Không tự cấp quyền hoặc lách đường kiểm tra bắt buộc |
-| Context thay đổi giữa kiểm tra và ghi | Quyết định theo ranh giới nhất quán đã thiết kế |
-| Quay lại tab hoặc khôi phục trang cũ | Xác minh lại trước khi tiếp tục |
-| Phản hồi KH-4821 về sau khi đổi sang KH-9072 | Không ghi dữ liệu cũ lên ngữ cảnh mới |
-| Cache có dữ liệu từ target trước | Không dùng lại cho target mới |
-| Nút kết thúc nhận lỗi hoặc timeout | Hiển thị chưa rõ, không giả thành công |
-| Phiên actor hết hạn sau khi kết thúc | Không tự phục hồi quyền từ token lưu ở client |
-| Đúng thời điểm phiên hỗ trợ hết hạn | Server từ chối theo chính sách, không phụ thuộc đồng hồ giao diện |
-| Lệnh nền đã commit trước khi kết thúc | Xử lý theo hợp đồng, không suy ra đã hủy khi banner biến mất |
-| Retry cùng ý định sau đổi context | Không trả nhầm kết quả hoặc tạo thêm tác dụng phụ |
-| Người hỗ trợ sửa DOM để bỏ banner | Không mở rộng quyền backend |
+| Impersonation enabled successfully | Banner displays actor, target, tenant, scope, and exit path |
+| Context fetch fails at startup | Does not display as normal mode or allow actions by assumption |
+| Navigation, scrolling, modals, small screens | User remains aware of context at the point of action |
+| Mode indicated by color alone | Clear text information exists and works without color perception |
+| Keyboard and screen reader | Can locate content, perceive changes, and operate the end button |
+| Countdown updates | Does not cause live region to re-read continuously |
+| Account name contains HTML or misleading labels | HTML does not execute; system labels and identifiers remain clear |
+| Banner states view-only | All corresponding mutating actions are blocked on the server |
+| Direct API, GraphQL, batch, or WebSocket calls | Policy cannot be bypassed by skipping the UI |
+| Tab B switches target while Tab A holds stale form | Tab A cannot successfully submit to the new target |
+| Modifying expected context or omitting header | Does not self-grant permissions or bypass required checks |
+| Context changes between check and write | Decision follows the designed consistency boundary |
+| Returning to tab or restoring cached page | Re-verifies context before continuing |
+| KH-4821 response arrives after switching to KH-9072 | Stale data does not overwrite the new context |
+| Cache holds data from previous target | Not reused for the new target |
+| End button receives error or timeout | Displays unverified state, does not fake success |
+| Actor session expires after ending | Cannot self-restore privileges from client-stored token |
+| Exact moment support session expires | Server rejects per policy, independent of UI clock |
+| Background command committed before ending | Handled per contract, not assumed canceled when banner disappears |
+| Retrying same intent after context switch | Does not return wrong result or cause extra side effects |
+| Support agent edits DOM to remove banner | Does not expand backend permissions |
 
-Kiểm thử cần quan sát cả UI cuối cùng, request gửi đi, dữ liệu server và tác dụng phụ đã commit. Chỉ có ảnh chụp banner đúng chưa chứng minh ngữ cảnh an toàn.
+Testing must observe the final UI, outgoing requests, server data, and committed side effects. A screenshot of a proper banner alone does not prove the context is safe.
 
-Với kiểm thử khả năng tiếp cận, cần thao tác thực trên kích thước màn hình và công nghệ hỗ trợ phù hợp. Việc có một thuộc tính ARIA không tự bảo đảm trải nghiệm đúng.
+For accessibility testing, perform actual interactions across relevant screen sizes and assistive technologies. Having an ARIA attribute does not automatically guarantee a proper experience.
 
-## 13. Các bất biến cần giữ
+## 13. Invariants to Maintain
 
-Một impersonation banner có ích khi:
+An impersonation banner is effective when:
 
-- Người dùng luôn nhận biết actor thực, tài khoản đích và tenant có liên quan.
-- Nội dung được dựng từ context server, không từ cờ hoặc tên tài khoản tự khai.
-- Phạm vi hiển thị khớp quyền thực thi.
-- Ngữ cảnh chưa xác minh không bị trình bày như đã kết thúc hoặc đang bình thường.
-- Nhiều tab, cache, phản hồi trễ và retry không làm yêu cầu đi vào sai target.
-- Kết thúc chế độ có tác động phía server và được xác nhận trước khi đổi vùng làm việc.
-- Mọi hành động vẫn giữ phân quyền đối tượng, state machine, transaction và idempotency.
+- Users are always aware of the real actor, target account, and relevant tenant.
+- Content is built from server context, not self-asserted flags or display names.
+- Displayed scope matches enforced permissions.
+- Unverified contexts are never presented as ended or normal.
+- Multiple tabs, caches, delayed responses, and retries cannot route requests to the wrong target.
+- Ending the mode takes effect server-side and is confirmed before switching workspaces.
+- All actions continue to enforce object-level authorization, state machines, transactions, and idempotency.
 
-Banner giúp con người chọn đúng hành động trong đúng ngữ cảnh. Server phải bảo đảm rằng dù giao diện bị sửa, cũ hoặc không xuất hiện, hành động vẫn không thể vượt phạm vi hỗ trợ đã được cấp.
+The banner helps humans choose the right action in the right context. The server must ensure that even if the UI is altered, stale, or absent, actions still cannot exceed the granted support scope.

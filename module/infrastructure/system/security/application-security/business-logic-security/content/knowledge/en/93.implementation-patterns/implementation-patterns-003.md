@@ -1,67 +1,67 @@
-# Command handler pattern
+# Command Handler Pattern
 
-Trong chương **Implementation Patterns**, command handler là cách tổ chức mỗi ý định thay đổi nghiệp vụ thành một luồng xử lý rõ ràng. Với bảo mật logic nghiệp vụ, giá trị chính của pattern là làm lộ ra nơi kiểm tra quyền, nơi bảo vệ trạng thái và ranh giới mà một thay đổi được phép commit.
+Within the **Implementation Patterns** chapter, the command handler pattern structures each business state-change intent into an explicit processing flow. For business logic security, the primary value of this pattern is making visible where permissions are checked, where state invariants are enforced, and the boundary across which a change is allowed to commit.
 
-Một handler tốt giúp trả lời: **ai được thực hiện hành động nào, trên đối tượng nào, trong trạng thái nào và với bảo đảm gì khi yêu cầu bị gửi lại hoặc chạy đồng thời?**
+A well-designed handler answers: **who is allowed to perform which action, on which object, in which state, and with what guarantees when a request is retried or executed concurrently?**
 
-Bài học dùng ví dụ yêu cầu hoàn tiền. Đây là mô hình kỹ thuật minh họa cho việc bảo vệ quy tắc nghiệp vụ, không mô tả đầy đủ chính sách hoàn tiền của một sản phẩm cụ thể.
+This lesson uses a refund request example. It is a technical model illustrating how to protect business rules, not a complete specification of a specific product's refund policy.
 
-## 1. Command handler giải quyết vấn đề gì?
+## 1. What Problem Does a Command Handler Solve?
 
-Giả sử logic hoàn tiền đang nằm trong nhiều nơi:
+Suppose refund logic is currently spread across multiple places:
 
-- Controller kiểm tra chủ sở hữu giao dịch.
-- Một service kiểm tra số tiền còn có thể hoàn.
-- Batch import gọi repository trực tiếp.
-- Consumer nhận message rồi gọi API thanh toán.
-- Một đường retry tạo lại yêu cầu mà không biết lần trước đã commit hay chưa.
+- A controller checks transaction ownership.
+- A service checks the remaining refundable amount.
+- A batch import invokes the repository directly.
+- A consumer receives a message and calls the payment provider API.
+- A retry path creates another request without knowing whether the previous attempt committed.
 
-Mỗi phần có thể đúng khi chạy riêng, nhưng toàn bộ hệ thống vẫn có đường đi bỏ qua quyền, vượt hạn mức hoặc hoàn lặp.
+Each piece may look correct in isolation, yet the system as a whole still has paths that bypass authorization, exceed limits, or issue duplicate refunds.
 
-Command handler gom việc điều phối **một use case thay đổi trạng thái** về một ranh giới application rõ ràng:
+A command handler consolidates orchestration of **one state-changing use case** behind an explicit application boundary:
 
 ```text
 RequestRefundCommand
         ↓
 RequestRefundHandler
         ↓
-Quyền + dữ liệu hiện hành + invariant + transaction
+Authorization + authoritative state + invariants + transaction
         ↓
-Kết quả nghiệp vụ đã được ghi nhận
+Committed business outcome
 ```
 
-Handler không cần tự chứa mọi thuật toán. Nó phối hợp policy, domain object và persistence để các bước diễn ra theo thứ tự hợp lệ.
+The handler does not need to contain every algorithm itself. It coordinates policies, domain objects, and persistence so steps execute in a valid order.
 
-### Command, handler và event khác nhau
+### Commands, Handlers, and Events Differ
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Command | Ý định yêu cầu hệ thống làm một việc; có thể bị từ chối | `RequestRefund` |
-| Handler | Thành phần xử lý ý định đó theo quy tắc hiện hành | `RequestRefundHandler` |
-| Domain event | Sự kiện nghiệp vụ đã xảy ra trong ranh giới được định nghĩa | `RefundRequested` |
-| Query | Yêu cầu đọc thông tin hiện có | `GetRefundStatus` |
+| Command | An intent asking the system to perform work; may be rejected | `RequestRefund` |
+| Handler | Component processing that intent under active rules | `RequestRefundHandler` |
+| Domain event | A business occurrence recorded within a defined boundary | `RefundRequested` |
+| Query | A request to read existing state | `GetRefundStatus` |
 
-`RefundRequested` có nghĩa yêu cầu đã được tiếp nhận và ghi nhận; nó không có nghĩa tiền đã được nhà cung cấp hoàn thành công.
+`RefundRequested` means the request was accepted and recorded; it does not mean the payment provider has already completed the refund.
 
-Một command handler có thể trả biên nhận như ID và trạng thái. Bài học dùng cách gọi command theo use case ứng dụng; không áp dụng máy móc quy tắc “command không trả giá trị” của Command–Query Separation ở cấp phương thức. [Tham khảo khái niệm CQS của Martin Fowler](https://martinfowler.com/bliki/CommandQuerySeparation.html).
+A command handler may return a receipt such as an ID and status. This lesson uses "command" in the sense of an application use case; it does not mechanically apply method-level Command–Query Separation's “commands return void” rule. [Reference: Martin Fowler on Command–Query Separation](https://martinfowler.com/bliki/CommandQuerySeparation.html).
 
-### Không bắt buộc triển khai CQRS đầy đủ
+### Full CQRS Is Not Required
 
-Command handler có thể dùng trong ứng dụng Spring đơn khối, gọi đồng bộ và dùng cùng database cho đọc/ghi. Không bắt buộc thêm message broker, command bus, event sourcing hay hai database.
+Command handlers work cleanly in a monolithic Spring application using synchronous calls and a single database for reads and writes. You do not need a message broker, command bus, event sourcing, or separate read/write databases.
 
-CQRS nói đến việc tách mô hình phục vụ cập nhật và mô hình phục vụ đọc. Nó có liên hệ với cách đặt tên command nhưng là một quyết định kiến trúc rộng hơn. [Nguồn: Martin Fowler — CQRS](https://martinfowler.com/bliki/CQRS.html).
+CQRS refers to separating update and read models. It relates to command naming conventions but is a broader architectural decision. [Source: Martin Fowler — CQRS](https://martinfowler.com/bliki/CQRS.html).
 
-## 2. Xác định invariant trước khi viết handler
+## 2. Define Invariants Before Writing the Handler
 
-Giả sử payment lưu các tổng tiền theo đơn vị nhỏ nhất mà ứng dụng quy định cho đồng tiền:
+Suppose a payment tracks totals in the smallest currency unit defined by the application:
 
 ```text
-capturedMinor       = số tiền đã thu
-refundedMinor       = số tiền đã hoàn thành công
-refundReservedMinor = số tiền đang dành cho các yêu cầu chưa kết thúc
+capturedMinor       = captured amount
+refundedMinor       = successfully refunded amount
+refundReservedMinor = amount currently reserved for pending requests
 ```
 
-Điều kiện cần luôn đúng:
+Conditions that must always hold:
 
 ```text
 capturedMinor >= 0
@@ -71,62 +71,62 @@ refundReservedMinor >= 0
 refundedMinor + refundReservedMinor <= capturedMinor
 ```
 
-Số tiền còn có thể tiếp nhận yêu cầu hoàn:
+Amount still available to accept new refund requests:
 
 ```text
 available = capturedMinor - refundedMinor - refundReservedMinor
 ```
 
-Phải tính cả phần **đã dành trước**. Nếu chỉ trừ tiền đã hoàn thành công, hai yêu cầu đang xử lý có thể cùng sử dụng một hạn mức.
+The **reserved** portion must be included. Subtracting only completed refunds lets two in-flight requests consume the same remaining budget simultaneously.
 
-Ví dụ payment đã thu 1.000 đơn vị, đã hoàn 200 và đang dành trước 500. Một yêu cầu mới 400 phải bị từ chối vì chỉ còn 300, dù 800 đơn vị chưa được hoàn thành công.
+For example, a payment captured 1,000 units, refunded 200, and currently reserves 500. A new request for 400 must be rejected because only 300 remains available, even though 800 units have not yet been refunded.
 
-Các điều kiện của use case:
+Use-case conditions:
 
-| Nhóm | Điều kiện |
+| Group | Condition |
 |---|---|
-| Danh tính | Actor và tenant đến từ cơ chế xác thực đáng tin |
-| Quyền hành động | Có quyền `refund:request` |
-| Quyền đối tượng | Là chủ payment hoặc có quyền đặc biệt được cấp rõ ràng |
-| Phạm vi dữ liệu | Payment thuộc đúng tenant của actor |
-| Trạng thái | Payment ở trạng thái cho phép hoàn trong mô hình này |
-| Dữ liệu | Số tiền dương, đúng đơn vị tiền tệ của payment |
-| Hạn mức | Số tiền không vượt phần còn có thể dành trước |
-| Gửi lại | Cùng idempotency key và payload không tạo yêu cầu mới |
-| Đồng thời | Nhiều command không cùng tiêu dùng một phần hạn mức |
+| Identity | Actor and tenant originate from a trustworthy authentication mechanism |
+| Action permission | Holds `refund:request` authority |
+| Object permission | Is the payment owner or holds an explicitly granted special permission |
+| Data scope | Payment belongs to the actor's exact tenant |
+| State | Payment is in a state allowing refunds under this model |
+| Data | Positive amount in the payment's exact currency |
+| Limit | Amount does not exceed the remaining reservable balance |
+| Replay | Same idempotency key and payload do not create a new request |
+| Concurrency | Concurrent commands cannot consume the same slice of the limit |
 
-Các điều kiện này là thiết kế minh họa. Nếu sản phẩm cần phê duyệt hai người, hạn sử dụng, bằng chứng nghiệp vụ hoặc hạn mức theo ngày, phải thêm chúng vào invariant/policy và cơ chế nhất quán tương ứng.
+These conditions are an illustrative design. If a product requires dual approval, expiration deadlines, business evidence, or daily caps, those must be added to invariants/policies and matching consistency mechanisms.
 
-## 3. Ranh giới trách nhiệm
+## 3. Responsibility Boundaries
 
 ```mermaid
 flowchart LR
-    A["HTTP / import / consumer"] --> B["Adapter: xác thực và ánh xạ đầu vào"]
+    A["HTTP / import / consumer"] --> B["Adapter: authenticate and map input"]
     B --> C["Command handler"]
-    C --> P["Policy: quyền hành động và đối tượng"]
-    C --> D["Domain: invariant và chuyển trạng thái"]
+    C --> P["Policy: action and object authorization"]
+    C --> D["Domain: invariants and state transitions"]
     C --> R["Persistence ports"]
     R --> DB[("Database")]
     DB --> O["Outbox worker"]
-    O --> X["Hệ thống thanh toán"]
+    O --> X["Payment provider"]
 ```
 
-| Thành phần | Nên làm | Dấu hiệu đang vượt trách nhiệm |
+| Component | Should Do | Sign of Boundary Violation |
 |---|---|---|
-| Adapter | Kiểm tra cấu trúc, xác thực, dựng command, ánh xạ lỗi | Tự sửa số tiền dành trước trong database |
-| Handler | Điều phối use case và transaction | Chứa mọi công thức, mọi chính sách và API ngoài |
-| Policy | Quyết định quyền của actor với hành động/đối tượng | Tin role hoặc owner do client tự khai |
-| Domain | Bảo vệ invariant, tạo trạng thái mới hợp lệ | Cho phép public setter phá vỡ invariant |
-| Repository/store | Truy cập dữ liệu có phạm vi và tính đồng thời đúng | Tự vượt tenant hoặc âm thầm nuốt lỗi ghi |
-| Outbox worker | Giao tiếp bên ngoài theo giao thức có retry | Coi gửi message thành công là hoàn tiền thành công |
+| Adapter | Validate structure, authenticate, construct command, map errors | Mutates reserved amounts directly in the database |
+| Handler | Orchestrate the use case and transaction | Contains all formulas, all policies, and external API calls |
+| Policy | Decide actor permissions for action/object | Trusts client-asserted roles or owner flags |
+| Domain | Enforce invariants, produce valid new state | Exposes public setters that break invariants |
+| Repository/store | Access scoped data with proper concurrency | Crosses tenants or silently swallows write errors |
+| Outbox worker | Communicate externally using a retryable protocol | Treats successful message publish as completed refund |
 
-Một handler thường phục vụ một loại command. Nó có thể cập nhật nhiều bảng trong cùng database khi các thay đổi đó thuộc cùng một hành vi cần nguyên tử.
+One handler typically serves one command type. It can update multiple tables in the same database when those changes belong to a single atomic operation.
 
-Không nhất thiết tạo một handler cho mỗi thao tác SQL. Hành động “yêu cầu hoàn tiền” gồm dành hạn mức, tạo yêu cầu và ghi sự kiện; tách chúng thành ba command độc lập có thể để lại trạng thái dang dở.
+There is no need for a separate handler per SQL statement. The “request refund” action spans reserving capacity, creating the request, and writing the event; splitting them into three independent commands can leave partial state behind.
 
-## 4. Command chỉ chứa dữ liệu client được phép quyết định
+## 4. Commands Hold Only Data the Client Is Allowed to Decide
 
-Ví dụ dùng Java 17 trở lên. Các public type được trình bày riêng; khi triển khai, mỗi type đặt vào file và package tương ứng.
+Examples use Java 17 or later. Public types are shown individually; in practice, each type belongs in its own file and package.
 
 ```java
 import java.util.Objects;
@@ -151,23 +151,23 @@ public record RequestRefundCommand(
 }
 ```
 
-Giới hạn 128 ký tự là lựa chọn của ví dụ, không phải chuẩn bắt buộc cho mọi API. Adapter còn cần giới hạn kích thước request và kiểu dữ liệu trước khi dựng command.
+The 128-character limit is an example choice, not a mandatory standard for every API. Adapters also need request size limits and type validation before building commands.
 
-Command không chứa:
+Commands must not contain:
 
-- `actorId`, `tenantId` hoặc role để tự nhận quyền.
-- Tổng tiền đã thu/đã hoàn mà server sẽ dùng làm căn cứ.
+- `actorId`, `tenantId`, or roles to self-assert permissions.
+- Captured/refunded totals for the server to trust as baseline.
 - `refundStatus = SUCCEEDED`.
-- Tiền tệ thay thế cho tiền tệ của payment.
-- Cờ `skipValidation`, `isAdmin` hoặc `force` không có chính sách quyền riêng.
+- An override currency substituting for the payment's currency.
+- Flags like `skipValidation`, `isAdmin`, or `force` lacking dedicated authorization policies.
 
-Trong ví dụ, client được chọn số tiền muốn yêu cầu nhưng server quyết định số tiền đó có hợp lệ không. Quy tắc tiền tệ và đơn vị lưu trữ phải được thống nhất ở server; không dùng `double` để biểu diễn tiền rồi so sánh bằng nhau.
+In this example, the client chooses the requested amount, while the server decides whether that amount is valid. Currency rules and storage units must be enforced uniformly on the server; never represent money as `double` and compare with equality.
 
-Những field ẩn hoặc khóa trên giao diện vẫn là đầu vào không đáng tin. Server phải kiểm tra quyền sở hữu và dữ liệu nghiệp vụ cho từng yêu cầu. [Nguồn: OWASP — Business Logic Security](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
+Hidden or disabled fields in the UI remain untrusted inputs. The server must validate ownership and business data on every request. [Source: OWASP — Business Logic Security](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
 
-## 5. Danh tính và policy nằm ngoài payload
+## 5. Identity and Policy Stay Outside the Payload
 
-Một mô hình actor tối thiểu:
+A minimal actor model:
 
 ```java
 import java.util.Objects;
@@ -197,9 +197,9 @@ public interface CurrentActor {
 }
 ```
 
-`CurrentActor` là port lấy danh tính đã xác minh từ môi trường chạy, chẳng hạn security context. Implementation phải từ chối khi thiếu danh tính phù hợp; không tự tạo actor toàn quyền để giúp một đường gọi nội bộ chạy được.
+`CurrentActor` is a port retrieving verified identity from the runtime environment, such as a security context. Implementations must reject missing valid identities; never synthesize a superuser actor just to make an internal call path work.
 
-Dùng exception có mã lỗi cố định:
+Use exceptions with fixed error codes:
 
 ```java
 public class CommandRejected extends RuntimeException {
@@ -226,7 +226,7 @@ public class CommandRejected extends RuntimeException {
 }
 ```
 
-Policy cho ví dụ:
+Policy for the example:
 
 ```java
 public class RefundAuthorization {
@@ -249,15 +249,15 @@ public class RefundAuthorization {
 }
 ```
 
-Quyền `refund:request:any` chỉ mở phạm vi chủ thể trong cùng tenant. Nó không cho phép đi xuyên tenant, bỏ trạng thái hoặc vượt số tiền đã thu. Người có quyền đặc biệt vẫn phải có `refund:request` theo hợp đồng của ví dụ.
+The `refund:request:any` authority only broadens subject scope within the same tenant. It does not permit crossing tenants, bypassing states, or exceeding captured amounts. Users holding that special permission must still hold `refund:request` under this example's contract.
 
-OWASP khuyến nghị từ chối theo mặc định và kiểm tra quyền trên mọi yêu cầu, thay vì chỉ dựa vào việc người dùng đã đăng nhập. [Nguồn: Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP recommends denying by default and checking permissions on every request rather than relying merely on authentication. [Source: Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-Nếu quyền cần bị thu hồi tức thời, một tập authority lấy từ token cũ có thể không đủ. Thiết kế truy vấn quyền hiện hành hoặc cơ chế vô hiệu hóa thích hợp. Quyền dựa trên dữ liệu có thể đổi đồng thời cũng cần mức nhất quán phù hợp, không chỉ một lần đọc trước transaction.
+If permissions must be revocable immediately, an authority set cached inside an old token may be insufficient. Design live permission queries or an appropriate invalidation mechanism. Permissions derived from concurrently mutable data also require proper consistency, not just a pre-transaction read.
 
-## 6. Domain bảo vệ hạn mức bằng một phép chuyển đổi hợp lệ
+## 6. Domain Protects Limits With a Valid Transition
 
-Ví dụ dùng domain object bất biến để làm rõ rằng trạng thái mới chỉ được tạo qua hành vi có kiểm tra. Đây không phải một JPA entity.
+This example uses an immutable domain object to make clear that new state is produced only through validated behavior. This is not a JPA entity.
 
 ```java
 import java.util.Currency;
@@ -316,22 +316,22 @@ public record Payment(
 }
 ```
 
-Constructor kiểm tra tổng theo phép trừ để tránh việc cộng hai số lớn trước khi xác minh giới hạn. Sau khi kiểm tra `amountMinor <= available`, phần cộng tiền dành trước không vượt `capturedMinor - refundedMinor`.
+The constructor validates totals using subtraction to avoid adding two large numbers before checking the upper bound. Once `amountMinor <= available` passes, the increased reservation cannot exceed `capturedMinor - refundedMinor`.
 
-Hai mức kiểm tra có mục đích khác nhau:
+The two validation layers serve distinct purposes:
 
-- Constructor của command loại bỏ đầu vào sai hình dạng.
-- Hành vi domain vẫn bảo vệ invariant khi được gọi từ đường khác.
+- The command constructor rejects malformed inputs.
+- Domain behavior continues protecting invariants when invoked from another path.
 
-Domain object không đọc HTTP request, không lấy role từ JSON và không gọi API thanh toán. Nó xác định chuyển đổi hợp lệ trên dữ liệu đã được handler tải.
+The domain object does not read HTTP requests, parse roles from JSON, or call payment APIs. It defines valid transitions on data loaded by the handler.
 
-Tính bất biến của object Java không giải quyết race condition ở database. Hai handler vẫn có thể đọc cùng một snapshot nếu tầng persistence không bảo vệ việc đọc–ghi.
+Immutability of Java objects does not eliminate database race conditions. Two handlers can still read the same snapshot unless the persistence layer protects read–write concurrency.
 
-## 7. Các port phải có hợp đồng transaction rõ ràng
+## 7. Ports Must Have Explicit Transaction Contracts
 
-Trước khi viết handler, xác định ý nghĩa của persistence port. Những interface dưới đây là hợp đồng cần implementation thật; bản thân chúng không cung cấp khóa hoặc idempotency.
+Before writing the handler, define the semantics of the persistence ports. The interfaces below are contracts requiring real implementations; on their own they do not provide locking or idempotency.
 
-### Payment và yêu cầu hoàn tiền
+### Payments and Refund Requests
 
 ```java
 import java.util.Optional;
@@ -343,11 +343,11 @@ public interface PaymentStore {
 }
 ```
 
-Hợp đồng trong ví dụ:
+Contract in this example:
 
-- `findForUpdate` chỉ tải payment đúng tenant, giữ khóa ghi trên bản ghi trong transaction hiện tại.
-- `save` cập nhật đúng payment đã tải, không dùng một connection/transaction độc lập.
-- Các handler khác sửa các tổng hoàn tiền cũng phải khóa cùng bản ghi hoặc dùng giao thức tương đương.
+- `findForUpdate` loads only a payment matching the tenant and holds a write lock on the record within the current transaction.
+- `save` updates the exact loaded payment without using an independent connection/transaction.
+- Other handlers modifying refund totals must lock the same record or follow an equivalent protocol.
 
 ```java
 public enum RefundStatus {
@@ -381,7 +381,7 @@ public interface RefundStore {
 }
 ```
 
-### Kết quả và idempotency
+### Results and Idempotency
 
 ```java
 import java.util.UUID;
@@ -419,18 +419,18 @@ public interface RefundDedupStore {
 }
 ```
 
-Hợp đồng của `beginOrReplay`:
+Contract for `beginOrReplay`:
 
-1. Việc nhận key phải nguyên tử, có unique constraint trên toàn bộ phạm vi key.
-2. Nếu transaction này nhận được key mới, trả `Optional.empty()`.
-3. Nếu key đã hoàn tất với cùng payload, trả kết quả đã lưu.
-4. Nếu key tồn tại với payload khác, ném `IDEMPOTENCY_CONFLICT`.
-5. Bản ghi key mới và kết quả `complete` cùng nằm trong transaction nghiệp vụ.
-6. Request cạnh tranh phải chờ, retry transaction hoặc nhận lỗi tạm thời theo hợp đồng; không coi “đang bận” là đã nhận được key mới.
+1. Claiming a key must be atomic, backed by a unique constraint over the full key scope.
+2. If the current transaction claims a new key, return `Optional.empty()`.
+3. If the key already completed with the same payload, return the stored result.
+4. If the key exists with a different payload, throw `IDEMPOTENCY_CONFLICT`.
+5. The new key record and the `complete` result participate in the business transaction.
+6. Competing requests must wait, retry the transaction, or receive a transient error per contract; never treat “in progress” as having claimed a new key.
 
-Ví dụ lưu payload có cấu trúc thay vì chỉ một chuỗi hash. Nếu implementation dùng hash, cần biểu diễn payload chuẩn hóa và phiên bản schema ổn định. Không lấy raw JSON làm khóa so sánh nếu khác thứ tự field hoặc cách biểu diễn số có thể tạo hash khác cho cùng ý nghĩa.
+This example stores structured payload fields rather than just a hash string. If an implementation uses hashing, it needs a canonical payload representation and a stable schema version. Never hash raw JSON directly if field ordering or numeric formatting could yield different hashes for the same logical payload.
 
-### Outbox và audit
+### Outbox and Audit
 
 ```java
 import java.time.Instant;
@@ -463,11 +463,11 @@ public interface RefundAudit {
 }
 ```
 
-`append` chỉ ghi vào bảng outbox trong transaction hiện tại. Nó không đồng nghĩa đã publish broker. `recordRequested` trong ví dụ ghi audit thành công vào cùng database/transaction, không gọi một dịch vụ ngoài có thể gây dual write.
+`append` only writes to the outbox table inside the current transaction. It does not mean the message has been published to a broker. In this example, `recordRequested` writes success audits to the same database/transaction rather than calling an external service that could cause dual writes.
 
-## 8. Handler điều phối một lần tiếp nhận yêu cầu
+## 8. A Handler Orchestrating Request Intake
 
-Interface chung là tùy chọn nhưng có thể hữu ích khi các handler có cùng quy ước:
+A generic interface is optional but useful when handlers follow uniform conventions:
 
 ```java
 public interface CommandHandler<C, R> {
@@ -475,9 +475,9 @@ public interface CommandHandler<C, R> {
 }
 ```
 
-Không cần một cây kế thừa sâu hoặc reflection dispatcher chỉ để dùng pattern. Controller có thể inject và gọi thẳng handler cụ thể.
+There is no need for deep inheritance hierarchies or reflective dispatchers just to use this pattern. Controllers can inject and invoke concrete handlers directly.
 
-Handler minh họa:
+Illustrative handler:
 
 ```java
 import java.time.Clock;
@@ -571,38 +571,38 @@ public class RequestRefundHandler
 }
 ```
 
-Điểm đáng chú ý trong thứ tự này:
+Key ordering properties in this sequence:
 
-- Quyền hành động được kiểm tra trước khi tải payment.
-- Payment được tìm theo tenant và được khóa trước khi tính hạn mức.
-- Quyền trên payment được kiểm tra trước khi trả bất kỳ kết quả replay nào.
-- Replay xảy ra trước việc dành thêm hạn mức, nên không chạy lại thay đổi của lần đầu.
-- Kết quả mới, yêu cầu, phần tiền dành trước, audit và outbox cùng commit hoặc cùng rollback.
+- Action permission is checked before loading the payment.
+- The payment is looked up by tenant and locked before computing available capacity.
+- Payment-level permission is verified before returning any replay result.
+- Replay runs before reserving additional capacity, preventing re-execution of initial mutations.
+- The new result, request, reservation, audit, and outbox either all commit or all roll back together.
 
-Kết quả replay là **biên nhận gốc**. Nếu yêu cầu đã tiến từ `REQUESTED` sang `SUCCEEDED`, biên nhận gốc vẫn có thể ghi `REQUESTED`; query trạng thái hiện tại có hợp đồng riêng. Không trộn hai ý nghĩa đó trong API.
+The replay result is the **original receipt**. Even if the request has progressed from `REQUESTED` to `SUCCEEDED`, the original receipt may still report `REQUESTED`; querying current status has its own contract. Never conflate those two meanings in the API.
 
-Trong use case này, quyền truy cập payment là điều kiện được chọn để nhận lại biên nhận. Sản phẩm có chính sách bảo mật kết quả chặt hơn phải bổ sung kiểm tra trên refund/result.
+In this use case, access permission on the payment was chosen as the condition for retrieving the receipt. Products with stricter result-visibility policies must add checks against the refund/result itself.
 
-### Điều kiện để ví dụ hoạt động đúng với Spring
+### Conditions for the Example to Work Correctly With Spring
 
-Ứng dụng cần:
+The application requires:
 
-- Các implementation persistence thực sự dùng cùng transaction manager và database.
-- Bean cho `CurrentActor`, `RefundAuthorization`, các store và `Clock`.
-- Cơ chế transaction được bật và lời gọi đi qua Spring proxy.
-- Chính sách xử lý lỗi và retry tại ranh giới phù hợp.
+- Persistence implementations that actually share the same transaction manager and database.
+- Beans configured for `CurrentActor`, `RefundAuthorization`, the stores, and `Clock`.
+- Transaction management enabled and calls routed through the Spring proxy.
+- Error-handling and retry policies placed at the appropriate boundary.
 
-`@Transactional` không tự tạo datasource hoặc transaction manager. Trong chế độ proxy, tự `new` handler hoặc gọi method nội bộ trên `this` không cung cấp cùng ranh giới transaction như lời gọi qua proxy. [Nguồn: Spring Framework — Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
+`@Transactional` does not create a datasource or transaction manager on its own. In proxy mode, instantiating the handler with `new` or calling an internal method via `this` does not provide the same transaction boundary as calling through the proxy. [Source: Spring Framework — Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
 
-`CommandRejected` kế thừa `RuntimeException`. Với cấu hình rollback mặc định, loại exception này làm transaction rollback. Không bắt nó trong handler rồi trả kết quả lỗi sau khi đã sửa dữ liệu mà vẫn để transaction commit. [Nguồn: Rolling Back a Declarative Transaction](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html).
+`CommandRejected` extends `RuntimeException`. Under default rollback rules, this exception type triggers transaction rollback. Never catch it inside the handler and return a failure result after mutating data while allowing the transaction to commit. [Source: Rolling Back a Declarative Transaction](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html).
 
-Khi handler tham gia một transaction bên ngoài, việc method trả về chưa có nghĩa transaction ngoài đã commit. Chỉ công bố thành công ra ngoài sau khi ranh giới transaction thực tế hoàn tất.
+When a handler participates in an outer transaction, the method returning does not mean the outer transaction has committed. Only report external success after the actual transaction boundary completes.
 
-## 9. Hiện thực khóa và idempotency trên database
+## 9. Implementing Locking and Idempotency in the Database
 
-Phần này dùng PostgreSQL làm ví dụ cụ thể cho hợp đồng persistence. SQL là minh họa cho adapter; placeholder có tên cần được bind bằng thư viện truy cập dữ liệu, không nối chuỗi từ request.
+This section uses PostgreSQL as a concrete persistence-contract example. The SQL illustrates adapter behavior; named placeholders must be bound via the data-access library, never concatenated from request strings.
 
-### Khóa theo đối tượng chứa invariant
+### Locking the Object Owning the Invariant
 
 ```sql
 SELECT id, tenant_id, customer_id, currency, state,
@@ -613,26 +613,26 @@ WHERE tenant_id = :tenant_id
 FOR UPDATE;
 ```
 
-Trong PostgreSQL, khóa hàng của `FOR UPDATE` được giữ đến khi transaction kết thúc và chặn các thao tác xung đột trên cùng hàng. Khóa không có nghĩa mọi thao tác đọc đều bị chặn. [Nguồn: PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html).
+In PostgreSQL, row locks acquired by `FOR UPDATE` are held until transaction end and block conflicting operations on the same row. Locking does not mean every read operation is blocked. [Source: PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html).
 
-Nếu hai request cùng đòi 600 trên payment chỉ còn 1.000:
+If two requests concurrently ask for 600 on a payment with only 1,000 remaining:
 
-| Bước | Handler A | Handler B |
+| Step | Handler A | Handler B |
 |---|---|---|
-| 1 | Khóa payment, đọc còn 1.000 | Chờ khóa payment |
-| 2 | Dành trước 600 rồi commit | Chưa được dành tiền |
-| 3 | Hoàn tất | Đọc trạng thái mới còn 400 theo giao thức DB/isolation |
-| 4 | Không có tác động thêm | Bị từ chối vì 600 vượt phần còn lại |
+| 1 | Locks payment, reads 1,000 remaining | Waits for payment lock |
+| 2 | Reserves 600 and commits | Has not reserved funds yet |
+| 3 | Finishes | Reads updated state showing 400 remaining per DB/isolation protocol |
+| 4 | No further effect | Rejected because 600 exceeds remaining balance |
 
-Nếu database/isolation báo xung đột thay vì tiếp tục đọc như ví dụ, xử lý tại ranh giới transaction. Không phụ thuộc vào một exception duy nhất cho mọi hệ quản trị.
+If the database/isolation level reports a conflict instead of proceeding with a fresh read as shown, handle it at the transaction boundary. Do not rely on a single exception type across all database engines.
 
-Có thể thay khóa bằng optimistic locking hoặc một câu `UPDATE` có điều kiện nguyên tử, nhưng phải kiểm tra số hàng cập nhật và xử lý xung đột. Chỉ thêm field `version` rồi so sánh hai số trong Java không làm toàn bộ luồng nguyên tử.
+Locking can be replaced by optimistic locking or an atomic conditional `UPDATE`, provided affected row counts are verified and conflicts handled. Simply adding a `version` field and comparing two numbers in Java does not make the overall flow atomic.
 
-Nếu dùng JPA, `@Lock` trên repository query là một cách khai báo lock mode; adapter vẫn phải tuân thủ transaction và không vô tình dùng snapshot cũ làm dữ liệu quyết định. [Nguồn: Spring Data JPA — Locking](https://docs.spring.io/spring-data/jpa/reference/jpa/locking.html).
+With JPA, `@Lock` on repository queries is one way to declare lock mode; the adapter must still obey transactions and avoid accidentally using stale snapshots for decisions. [Source: Spring Data JPA — Locking](https://docs.spring.io/spring-data/jpa/reference/jpa/locking.html).
 
-### Nhận idempotency key bằng ràng buộc nguyên tử
+### Claiming Idempotency Keys With an Atomic Constraint
 
-Ví dụ cấu trúc bảng phục vụ riêng command này:
+Example table schema dedicated to this command:
 
 ```sql
 CREATE TABLE refund_command_dedup (
@@ -656,7 +656,7 @@ CREATE TABLE refund_command_dedup (
 );
 ```
 
-Để thử nhận key:
+To attempt claiming a key:
 
 ```sql
 INSERT INTO refund_command_dedup (
@@ -672,117 +672,117 @@ DO NOTHING
 RETURNING idempotency_key;
 ```
 
-Nếu nhận được hàng trả về, transaction hiện tại đã tạo bản ghi mới. Nếu không, adapter phải đọc bản ghi tồn tại, so sánh payload và lấy kết quả. Không được suy ra rằng “không insert được” có nghĩa payload giống nhau.
+If a row is returned, the current transaction created the new record. Otherwise, the adapter must query the existing row, compare the payload, and retrieve the result. Never infer from “insert returned nothing” that the payloads match.
 
-`ON CONFLICT DO NOTHING` xử lý xung đột unique mà không cần cố ý gây unique-violation exception. `RETURNING` cho biết những hàng thực sự được insert trong trường hợp này. [Nguồn: PostgreSQL — INSERT](https://www.postgresql.org/docs/current/sql-insert.html).
+`ON CONFLICT DO NOTHING` handles unique conflicts without deliberately provoking unique-violation exceptions. `RETURNING` reports the rows actually inserted in this statement. [Source: PostgreSQL — INSERT](https://www.postgresql.org/docs/current/sql-insert.html).
 
-Với Read Committed, mỗi câu lệnh đọc có snapshot phù hợp thời điểm bắt đầu của nó. Một insert cạnh tranh có thể không tạo hàng do transaction khác, nên việc đọc bản ghi bằng câu lệnh kế tiếp phải được thiết kế theo isolation đang dùng. Không ghép tùy ý insert và đọc vào một snapshot rồi cho rằng luôn nhìn thấy hàng thắng cuộc. [Nguồn: PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html).
+Under Read Committed, each query statement sees a snapshot as of the start of that statement. A concurrent insert may insert nothing because of another transaction, so the subsequent read must be designed around the active isolation level. Never arbitrarily mix inserts and reads under one assumed snapshot expecting to always see the winning row. [Source: PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html).
 
-Trong mô hình của bài, bản ghi mới được hoàn tất trong cùng transaction trước commit. Schema cho phép các field kết quả tạm thời null; application phải bảo đảm không commit một bản ghi chưa hoàn tất. Nếu đọc thấy bản ghi chưa hoàn tất đã commit, hãy coi đó là vi phạm giao thức hoặc xử lý theo cơ chế phục hồi đã định nghĩa, không trả thành công giả.
+In this lesson's model, the new record is completed within the same transaction before commit. The schema allows result fields to be temporarily null; the application must ensure an incomplete record is never committed. If an already-committed incomplete record is observed, treat it as a protocol violation or handle it via a defined recovery mechanism—never return false success.
 
-Nếu chọn một transaction riêng để commit trạng thái “đang xử lý”, cần bổ sung lease, timeout và phục hồi khi worker chết. Đó là thiết kế khác với handler ở mục 8.
+If you instead use a separate transaction to commit an “in-progress” state, you must add leases, timeouts, and crashed-worker recovery. That is a different design from the handler in Section 8.
 
-### Phạm vi và thời hạn key
+### Key Scope and Retention
 
-Cùng key nhưng actor hoặc tenant khác là phạm vi khác trong ví dụ. Quyết định này tránh việc một actor đoán key rồi nhận biên nhận của actor khác; nó không thay thế authorization.
+The same key for a different actor or tenant defines a distinct scope in this example. That choice prevents one actor from guessing a key and retrieving another actor's receipt; it does not replace authorization.
 
-Cùng actor và key nhưng payment/số tiền khác phải bị từ chối. Không thay payload cũ bằng payload mới và tiếp tục.
+The same actor and key with a different payment or amount must be rejected. Never overwrite the prior payload with the new payload and proceed.
 
-Thời hạn lưu key phải khớp hợp đồng retry. Sau khi xóa bản ghi dedup, key cũ có thể bị coi là mới; nếu cần chống lặp lâu hơn, dùng thêm khóa nghiệp vụ ổn định hoặc ràng buộc trên yêu cầu hoàn tiền. Idempotency key không phải cơ chế chống một người có quyền cố ý tạo nhiều yêu cầu với nhiều key khác nhau; invariant hạn mức và kiểm soát lạm dụng vẫn cần thiết.
+Key retention must match the retry contract. Once dedup rows are purged, old keys may be treated as new; if longer-lived deduplication is needed, add stable business keys or constraints on refund requests. Idempotency keys do not stop an authorized user from intentionally submitting multiple requests with different keys; limit invariants and abuse controls remain essential.
 
-## 10. Ranh giới tiếp nhận và thực thi bên ngoài
+## 10. Boundary Between Intake and External Execution
 
-State machine tối thiểu của yêu cầu:
+Minimal request state machine:
 
 ```mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> PROCESSING: worker nhận xử lý
-    PROCESSING --> SUCCEEDED: xác minh hoàn thành
-    PROCESSING --> FAILED_FINAL: xác minh thất bại cuối cùng
-    PROCESSING --> RECONCILIATION_REQUIRED: kết quả chưa xác định
-    RECONCILIATION_REQUIRED --> SUCCEEDED: đối soát thành công
-    RECONCILIATION_REQUIRED --> FAILED_FINAL: đối soát thất bại cuối cùng
+    REQUESTED --> PROCESSING: worker picks up for processing
+    PROCESSING --> SUCCEEDED: completion verified
+    PROCESSING --> FAILED_FINAL: final failure verified
+    PROCESSING --> RECONCILIATION_REQUIRED: outcome uncertain
+    RECONCILIATION_REQUIRED --> SUCCEEDED: reconciliation succeeded
+    RECONCILIATION_REQUIRED --> FAILED_FINAL: reconciliation failed finally
 ```
 
-Handler tiếp nhận chỉ tạo `REQUESTED`. Một workflow khác chịu trách nhiệm gọi provider và cập nhật kết quả.
+The intake handler only creates `REQUESTED`. A separate workflow calls the provider and updates the final outcome.
 
-Khi provider thành công, giao dịch cập nhật kết quả cần chuyển số tiền tương ứng từ phần dành trước sang phần đã hoàn. Khi xác minh thất bại cuối cùng, mới giải phóng phần dành trước. Mỗi lần kết thúc phải chỉ tiêu thụ/giải phóng reservation một lần.
+When the provider succeeds, the result-updating transaction moves the corresponding amount from reserved to refunded. Only on verified final failure is the reservation released. Each terminal transition must consume or release the reservation exactly once.
 
-Timeout mạng không chứng minh provider chưa xử lý. Nếu giải phóng reservation ngay khi timeout rồi cho tạo yêu cầu mới, hệ thống có thể hoàn vượt số tiền khi provider hoàn tất yêu cầu cũ. Trạng thái chưa xác định cần đối soát hoặc retry bằng cùng mã thao tác ổn định theo giao thức provider.
+Network timeouts do not prove the provider did not process the request. Releasing the reservation immediately upon timeout and allowing a new request can over-refund if the provider completes the earlier call. Uncertain states require reconciliation or retrying with the same stable operation identifier per the provider's protocol.
 
-### Vì sao dùng outbox?
+### Why Use an Outbox?
 
-Nếu commit database rồi publish trực tiếp, tiến trình có thể chết giữa hai việc. Nếu publish trước rồi database rollback, phía nhận có thể xử lý một yêu cầu chưa tồn tại hợp lệ.
+If you commit the database and then publish directly, the process can crash between the two steps. If you publish first and the database rolls back, downstream consumers may process a request that never validly existed.
 
-Outbox ghi ý định phát sự kiện cùng transaction với dữ liệu nghiệp vụ; một tiến trình khác giao sự kiện sau commit. Sự kiện có thể được giao nhiều lần nên consumer cần xử lý trùng. [Nguồn: AWS — Transactional outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
+An outbox persists the intent to emit an event in the same transaction as business data; a separate process delivers the event after commit. Events may still be delivered more than once, so consumers must handle duplicates. [Source: AWS — Transactional outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
 
-Một outbox chưa được giao vẫn là công việc bền vững để retry. Worker cần cơ chế nhận việc, retry có giới hạn/backoff và quan sát backlog phù hợp.
+An undelivered outbox entry remains durable work to retry. Workers need claiming mechanisms, bounded/backoff retries, and backlog observability.
 
-Một cờ “đã xử lý event” đơn giản không đủ để biến lời gọi provider thành nguyên tử với database. Với hệ thống ngoài, cần mã thao tác/idempotency ổn định tại provider nếu được hỗ trợ, cùng lưu trạng thái và đối soát khi kết quả không rõ. Không tuyên bố toàn bộ luồng có “exactly once” chỉ vì đã có bảng outbox.
+A simple “event processed” flag does not make a provider call atomic with the database. External systems require a stable operation/idempotency key at the provider if supported, paired with state persistence and reconciliation for ambiguous outcomes. Never claim the entire flow is “exactly once” merely because an outbox table exists.
 
-## 11. Decorator và pipeline: dùng khi có nhu cầu rõ
+## 11. Decorators and Pipelines: Use When Clear Need Exists
 
-Khi nhiều command cùng cần logging, đo thời gian hoặc transaction, có thể tổ chức thành decorator:
+When multiple commands share logging, timing, or transaction needs, they can be organized as decorators:
 
 ```text
-Adapter đã xác thực
-    → Quan sát request/correlation
-        → Kiểm tra quyền hành động
-            → Ranh giới transaction
-                → Tải đối tượng và kiểm tra quyền đối tượng
-                    → Nhận key/replay
-                        → Domain và ghi kết quả
+Authenticated adapter
+    → Request/correlation observability
+        → Action authorization check
+            → Transaction boundary
+                → Load object and check object authorization
+                    → Claim key / replay
+                        → Domain logic and persist outcome
 ```
 
-Đây là thứ tự thiết kế cho ví dụ, không phải quy tắc bất biến cho mọi hệ thống.
+This ordering is a design choice for the example, not an immutable law for every system.
 
-Những phần có thể dùng chung:
+Parts suitable for sharing:
 
-- Trích xuất actor từ ngữ cảnh đáng tin.
-- Correlation ID và đo thời gian.
-- Ánh xạ exception tại adapter.
-- Cơ chế retry lỗi database đã được phân loại.
-- Hạ tầng lưu key, outbox và transaction.
+- Extracting the actor from a trusted context.
+- Correlation IDs and timing metrics.
+- Exception mapping at adapters.
+- Retry handling for classified database errors.
+- Infrastructure for key storage, outbox, and transactions.
 
-Những phần vẫn cần hiểu nghiệp vụ:
+Parts that still require domain awareness:
 
-- Chủ thể nào được tác động payment nào.
-- Dữ liệu nào thuộc payload dùng so sánh idempotency.
-- Replay có được trả cho actor hiện tại không.
-- Invariant nào cần khóa và khóa ở cấp nào.
-- Thời điểm được giải phóng reservation.
+- Which subject may act on which payment.
+- Which fields belong to the idempotency comparison payload.
+- Whether replays may be returned to the current actor.
+- Which invariants require locking and at what granularity.
+- When reservations may be released.
 
-Nếu có retry do deadlock hoặc serialization failure, mỗi lần thử lại cần transaction mới và tải lại dữ liệu. Retry một thao tác ghi bên trong transaction đã thất bại không khôi phục tính hợp lệ của transaction.
+When retrying due to deadlocks or serialization failures, each attempt needs a fresh transaction and freshly loaded data. Retrying a write inside an already-failed transaction does not restore transaction validity.
 
-Không tự động retry mọi `CommandRejected`. Thiếu quyền, payload key xung đột và vượt hạn mức là kết quả nghiệp vụ; lặp lại ngay không làm chúng hợp lệ hơn.
+Never automatically retry every `CommandRejected`. Missing permissions, conflicting key payloads, and exceeded limits are business outcomes; immediate retries will not make them valid.
 
-Nếu vừa dùng decorator vừa dùng annotation AOP, phải xác định ai thực sự mở transaction và retry bao quanh phần nào. Thứ tự hiển thị của annotation trên source không phải bằng chứng cho thứ tự runtime.
+When combining decorators and AOP annotations, verify which layer actually opens the transaction and what the retry wraps around. The textual order of annotations in source files is not proof of runtime execution order.
 
-## 12. Những cách triển khai làm mất tác dụng của pattern
+## 12. Implementation Mistakes That Undermine the Pattern
 
-| Cách làm | Lỗ hổng có thể phát sinh | Hướng xử lý |
+| Practice | Potential Vulnerability | Remedy |
 |---|---|---|
-| Dùng `UpdatePaymentCommand` chứa mọi field | Ghi đè chủ sở hữu, tổng tiền hoặc trạng thái | Command theo ý định, giới hạn field |
-| Chỉ controller kiểm tra quyền | Import/consumer đi thẳng tới phần ghi | Kiểm tra tại application boundary |
-| Kiểm tra hạn mức ngoài transaction | Đọc đúng nhưng ghi dựa trên dữ liệu đã cũ | Bảo vệ đọc–quyết định–ghi bằng giao thức đồng thời |
-| Mỗi store tự mở transaction riêng | Tạo refund nhưng thiếu reservation/outbox | Một ranh giới nguyên tử cho các ghi liên quan |
-| Check key bằng SELECT rồi INSERT không constraint | Hai request cùng nhận là lần đầu | Unique constraint và giao thức nhận key |
-| Tìm kết quả dedup rồi trả trước khi kiểm tra quyền | Lộ kết quả hoặc duy trì quyền đã bị thu hồi | Authorization cho cả replay |
-| Gọi provider trong lúc giữ khóa payment lâu | Tăng tranh chấp, vẫn không có atomicity liên hệ thống | Ghi yêu cầu và outbox, xử lý theo workflow |
-| Coi timeout là thất bại cuối cùng | Giải phóng hạn mức dù tiền có thể đã được hoàn | Trạng thái chưa xác định và đối soát |
-| Tạo command bus có lệnh không đăng ký policy | Đường dispatch mới trở thành bypass | Registry/policy rõ ràng, từ chối khi thiếu cấu hình |
-| Handler gọi handler khác theo vòng | Transaction, key và side effect khó kiểm soát | Điều phối use case hoặc workflow rõ ràng |
+| Using `UpdatePaymentCommand` with every field | Overwrites owner, totals, or state | Intent-specific commands with restricted fields |
+| Checking permissions only in controllers | Imports/consumers reach writes directly | Check at the application boundary |
+| Checking limits outside the transaction | Reads valid data, writes against stale state | Protect read–decide–write with concurrency control |
+| Each store opens its own transaction | Creates refund without reservation/outbox | Single atomic boundary for related writes |
+| Checking keys via SELECT then INSERT without constraint | Two requests both think they are first | Unique constraint and atomic key-claim protocol |
+| Returning dedup results before checking permissions | Leaks results or honors revoked permissions | Authorize replays as well |
+| Calling provider while holding payment locks | Increases contention without cross-system atomicity | Persist request and outbox; process via workflow |
+| Treating timeouts as final failure | Releases budget while funds may have refunded | Explicit uncertain state and reconciliation |
+| Command bus allowing commands with no registered policy | New dispatch path becomes a bypass | Explicit registry/policy; deny when unconfigured |
+| Handlers calling other handlers cyclically | Transactions, keys, and side effects hard to reason about | Clear use-case orchestration or workflow |
 
-Nếu một use case đòi nhiều command qua nhiều dịch vụ, không mở một transaction database rồi cho rằng nó bao phủ toàn bộ mạng. Cần thiết kế workflow/saga và các bước bù có invariant riêng.
+When a use case spans multiple commands across multiple services, do not open a local database transaction assuming it covers the entire network. Design workflows/sagas and compensating actions with their own invariants.
 
-## 13. Kiểm thử theo hành vi và dữ liệu đã commit
+## 13. Testing Behavior and Committed Data
 
-Không chỉ test “handler trả ID”. Phải chứng minh những điều không được phép không tạo tác động.
+Do not merely test “handler returns an ID.” You must prove unauthorized actions produce no effects.
 
-### Test domain cho invariant số tiền
+### Domain Tests for Amount Invariants
 
-Ví dụ JUnit Jupiter, chạy độc lập với database:
+JUnit Jupiter example, independent of the database:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -825,70 +825,70 @@ class PaymentTest {
 }
 ```
 
-Hai test này kiểm tra biên hạn mức và tính bất biến của domain object; không chứng minh tính nguyên tử của handler.
+These two tests verify limit boundaries and domain object immutability; they do not prove handler atomicity.
 
-### Test handler và persistence
+### Handler and Persistence Tests
 
-| Tình huống | Bằng chứng cần kiểm tra |
+| Scenario | Evidence to Verify |
 |---|---|
-| Actor hợp lệ, payment thuộc quyền, đủ hạn mức | Một refund, một reservation, một kết quả dedup và một outbox tương ứng |
-| Thiếu `refund:request` | Bị từ chối trước thao tác tải/ghi payment |
-| Payment khác tenant | Không đọc hoặc thay đổi dữ liệu của tenant khác |
-| Đúng tenant nhưng không sở hữu và thiếu quyền đặc biệt | Không tạo refund/reservation/outbox |
-| Có quyền đặc biệt nhưng vượt hạn mức | Vẫn bị từ chối |
-| Payment chưa thu tiền hoặc đã hủy | Không tạo yêu cầu |
-| Cùng key, cùng payload sau lần đầu thành công | Cùng refund ID, không tăng reservation hoặc thêm sự kiện |
-| Cùng key, payload khác | `IDEMPOTENCY_CONFLICT`, không có thay đổi mới |
-| Cùng key nhưng quyền đã bị rút | Không trả biên nhận qua đường bỏ kiểm tra quyền |
-| Lỗi khi ghi outbox hoặc complete key | Toàn bộ ghi nghiệp vụ rollback |
-| Hai key khác nhau cùng tranh phần hạn mức | Tổng đã hoàn và dành trước không vượt số đã thu |
-| Mất phản hồi sau commit | Retry nhận lại biên nhận, không tạo yêu cầu mới |
-| Provider timeout sau khi có thể đã xử lý | Reservation được giữ để đối soát theo workflow |
-| Sự kiện/callback bị giao lại | Không tiêu thụ hoặc giải phóng reservation lần thứ hai |
+| Valid actor, authorized payment, sufficient limit | One refund, one reservation, one dedup result, and one outbox entry |
+| Missing `refund:request` | Rejected before loading/writing the payment |
+| Cross-tenant payment | Neither reads nor mutates another tenant's data |
+| Same tenant, non-owner without special permission | Creates no refund, reservation, or outbox entry |
+| Special permission but exceeds limit | Still rejected |
+| Uncaptured or cancelled payment | Creates no request |
+| Same key, same payload after initial success | Same refund ID, no added reservation or events |
+| Same key, different payload | `IDEMPOTENCY_CONFLICT`, no new state changes |
+| Same key after permission revocation | Does not return receipt via an unchecked path |
+| Failure writing outbox or completing key | All business writes roll back |
+| Two different keys competing for remaining limit | Refunded plus reserved never exceeds captured |
+| Lost response after commit | Retry returns receipt without creating a new request |
+| Provider timeout after possible processing | Reservation retained for workflow reconciliation |
+| Redelivered event/callback | Does not consume or release reservation a second time |
 
-Test handler với mock hữu ích cho thứ tự điều phối, nhưng repository mock không chứng minh được lock, unique constraint hoặc rollback.
+Handler tests with mocks help verify orchestration order, yet mocked repositories do not prove locking, unique constraints, or rollback behavior.
 
-Test integration cần database phù hợp môi trường đích, hai transaction/connection độc lập cho tình huống đồng thời và một lần đọc mới sau khi các transaction kết thúc. Đồng bộ thời điểm chạy để thực sự tạo cạnh tranh; không chỉ gửi hai request lần lượt rồi gọi đó là test race condition.
+Integration tests require a database matching the target environment, two independent transactions/connections for concurrency scenarios, and a fresh read after transactions finish. Synchronize execution timing to actually force contention; do not fire two requests sequentially and call it a race-condition test.
 
-Tình huống rollback nên chèn lỗi sau một lần ghi đã diễn ra, rồi kiểm tra cả payment, refund, dedup và outbox đều không để lại phần thành công. Không dựa riêng vào HTTP status hoặc exception.
+Rollback tests should inject failures after an initial write has occurred, then verify that payments, refunds, dedup, and outbox leave no partial success behind. Never rely solely on HTTP status codes or thrown exceptions.
 
-Với Spring, unit test tự `new` handler có thể kiểm tra code Java bên trong nhưng không xác nhận transaction proxy. Test integration phải gọi bean được quản lý với cấu hình transaction thực tế.
+With Spring, unit tests instantiating the handler with `new` can test internal Java code but do not exercise transaction proxies. Integration tests must invoke the managed bean under real transaction configuration.
 
-## 14. Quan sát vận hành và lỗi nghiệp vụ
+## 14. Operational Observability and Business Errors
 
-Một lần tiếp nhận thành công nên ghi được actor, tenant, command type, payment ID, refund ID, số tiền theo đơn vị quy định và correlation ID. Reason của lần từ chối nên có cấu trúc để phân biệt lỗi quyền, trạng thái, hạn mức và idempotency.
+A successful intake should log actor, tenant, command type, payment ID, refund ID, amount in defined units, and correlation ID. Denial reasons should be structured to distinguish permission, state, limit, and idempotency errors.
 
-Không log credential, token hoặc dữ liệu thanh toán nhạy cảm không cần thiết. Không trả chi tiết payment ngoài quyền chỉ để giúp client phân biệt “không tồn tại” với “thuộc người khác”.
+Never log credentials, tokens, or unnecessary sensitive payment details. Never disclose out-of-scope payment details just to help a client tell “not found” from “belongs to someone else”.
 
-Ánh xạ lỗi gợi ý:
+Suggested error mapping:
 
-| Kết quả | Hợp đồng HTTP có thể chọn |
+| Outcome | Possible HTTP Contract |
 |---|---|
-| Request sai cấu trúc | `400 Bad Request` |
-| Actor đã xác thực nhưng thiếu quyền | `403 Forbidden` |
-| Không tìm thấy trong phạm vi được phép | `404 Not Found` |
-| Trạng thái/hạn mức/key xung đột | `409 Conflict` |
-| Tiếp nhận xong để xử lý bất đồng bộ | `202 Accepted` với refund ID |
+| Malformed request | `400 Bad Request` |
+| Authenticated actor lacking permission | `403 Forbidden` |
+| Not found within permitted scope | `404 Not Found` |
+| State/limit/key conflict | `409 Conflict` |
+| Accepted for asynchronous processing | `202 Accepted` with refund ID |
 
-Đây là hợp đồng của API cần được triển khai, không phải framework tự suy ra từ exception trong ví dụ.
+This is an API contract to be implemented explicitly, not something the framework infers automatically from the example's exceptions.
 
-Audit từ chối cần đường ghi phù hợp để không mất dấu khi transaction nghiệp vụ rollback. Audit thành công phải phản ánh commit, tránh ghi “refund thành công” khi handler mới chỉ tạo yêu cầu.
+Denial audits need an appropriate write path so records are not lost when the business transaction rolls back. Success audits must reflect actual commits; avoid logging “refund succeeded” when the handler only created the request.
 
-Các tín hiệu vận hành đáng theo dõi gồm số lần replay, key xung đột, lock timeout/deadlock, outbox tồn đọng, tuổi của yêu cầu chưa kết thúc và số trường hợp cần đối soát. Tách chỉ số nghiệp vụ bị từ chối khỏi lỗi hạ tầng để không retry sai loại lỗi.
+Useful operational signals include replay counts, key conflicts, lock timeouts/deadlocks, outbox backlog, age of open requests, and reconciliation counts. Separate business-rejection metrics from infrastructure errors so operators do not retry the wrong failure class.
 
-## 15. Checklist thiết kế một command handler an toàn
+## 15. Checklist for Designing a Safe Command Handler
 
-Trước khi hoàn thiện một handler mới, kiểm tra:
+Before finalizing a new handler, verify:
 
-- Tên command thể hiện ý định nghiệp vụ cụ thể.
-- Payload chỉ chứa lựa chọn client được quyền đưa ra.
-- Danh tính và tenant đến từ nguồn đã được xác minh.
-- Quyền hành động và quyền đối tượng đều có điểm thực thi rõ ràng.
-- Dữ liệu quyết định được tải từ nguồn có thẩm quyền tại thời điểm xử lý.
-- Invariant được bảo vệ trong domain và bằng cơ chế đồng thời phù hợp.
-- Các ghi cần nguyên tử dùng chung ranh giới transaction.
-- Idempotency có scope, payload, unique constraint, thời hạn và quy tắc replay rõ.
-- Tác động bên ngoài có outbox/workflow và cách xử lý kết quả chưa xác định.
-- Test kiểm tra từ chối, rollback, retry và dữ liệu đã commit khi chạy đồng thời.
+- The command name expresses a specific business intent.
+- The payload holds only choices the client is authorized to make.
+- Identity and tenant come from verified sources.
+- Both action-level and object-level permissions have explicit enforcement points.
+- Decision data is loaded from authoritative sources at processing time.
+- Invariants are protected in the domain and via appropriate concurrency control.
+- Writes requiring atomicity share the same transaction boundary.
+- Idempotency has clear scope, payload, unique constraint, retention, and replay rules.
+- External side effects use an outbox/workflow with handling for uncertain outcomes.
+- Tests verify rejections, rollbacks, retries, and committed state under concurrency.
 
-Command handler pattern có ích khi nó tạo một nơi điều phối có thể đọc và kiểm chứng. Tính an toàn đến từ hợp đồng quyền, invariant và persistence được thực thi nhất quán trên mọi đường gọi, kể cả những lần gửi lại và những tác vụ chạy sau request ban đầu.
+The command handler pattern pays off when it creates an orchestration boundary that is readable and verifiable. Safety comes from authorization contracts, invariants, and persistence guarantees enforced consistently across every call path—including retries and asynchronous work running after the initial request.

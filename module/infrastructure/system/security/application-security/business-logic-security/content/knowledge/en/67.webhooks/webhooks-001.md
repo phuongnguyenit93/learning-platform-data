@@ -1,31 +1,31 @@
-# Webhook endpoint ownership — Quyền quản lý và kiểm soát nơi nhận webhook
+# Webhook endpoint ownership — Management rights and control over webhook destinations
 
-> Bài học thuộc chương **Webhooks** của module **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**. Trọng tâm là bảo vệ quyền đăng ký, xác minh, thay đổi và sử dụng endpoint để dữ liệu hoặc hành động nghiệp vụ không bị chuyển sang một bên nhận ngoài phạm vi được phép.
+> This lesson belongs to the **Webhooks** chapter of the **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY** module. The focus is on protecting endpoint registration, verification, modification, and usage rights so that data or business actions are not diverted to a recipient outside the authorized scope.
 
-## 1. Endpoint ownership không chỉ là sở hữu một URL
+## 1. Endpoint ownership is more than owning a URL
 
-Một nền tảng cho phép khách hàng đăng ký URL để nhận thông báo thanh toán. Nếu chỉ lưu URL rồi bắt đầu gửi, một người có thể đăng ký nơi nhận do họ kiểm soát cho tenant khác, thay URL của endpoint đã được phê duyệt hoặc tận dụng chức năng xác minh để truy cập mạng nội bộ.
+A platform allows customers to register a URL to receive payment notifications. If it simply stores the URL and starts sending, someone could register a destination they control for another tenant, change the URL of an already approved endpoint, or leverage the verification feature to access the internal network.
 
-**Webhook endpoint ownership** là tập quan hệ cần được chứng minh và duy trì giữa endpoint, tenant, người có quyền quản lý, bên kiểm soát nơi nhận và phạm vi dữ liệu được phép gửi.
+**Webhook endpoint ownership** is the set of relationships that must be proven and maintained among the endpoint, the tenant, the authorized manager, the party controlling the destination, and the authorized data scope.
 
-Từ “ownership” trong bài mô tả quyền kiểm soát và quan hệ được hệ thống công nhận. Nó không tự xác nhận quyền sở hữu pháp lý của một tên miền.
+The word "ownership" in this lesson describes control and relationships recognized by the system. It does not by itself confirm legal ownership of a domain name.
 
-Cần tách bốn câu hỏi:
+Four questions need to be separated:
 
-| Câu hỏi | Ví dụ | Điều không thể suy ra |
+| Question | Example | What cannot be inferred |
 |---|---|---|
-| Endpoint thuộc tenant nào trong hệ thống? | `EP-21` thuộc `shop-a` | Người biết endpoint ID có quyền sửa |
-| Ai được quản lý endpoint? | Actor có quyền cấu hình tích hợp cho `shop-a` | Actor được phép xuất mọi loại dữ liệu của tenant |
-| Ai kiểm soát nơi nhận? | Người quản trị đã cấu hình receiver để hoàn tất bằng chứng xác minh | Bên nhận có quyền nhận dữ liệu của tenant khác |
-| Endpoint được nhận những gì? | Chỉ sự kiện thanh toán đã được phê duyệt | Mọi sự kiện hoặc dữ liệu nhạy cảm đều được gửi |
+| Which tenant in the system does the endpoint belong to? | `EP-21` belongs to `shop-a` | Anyone who knows the endpoint ID has permission to edit it |
+| Who is allowed to manage the endpoint? | An actor authorized to configure integrations for `shop-a` | The actor is allowed to export every type of tenant data |
+| Who controls the destination? | The administrator who configured the receiver to complete verification proof | The recipient has the right to receive data of another tenant |
+| What is the endpoint allowed to receive? | Only approved payment events | All events or sensitive data may be sent |
 
-Một người kiểm soát `attacker.example` có thể chứng minh họ kiểm soát nơi đó. Bằng chứng ấy không cho họ quyền đăng ký nó để nhận sự kiện của `shop-b`.
+Someone who controls `attacker.example` can prove they control that destination. That proof does not give them the right to register it to receive events from `shop-b`.
 
-Ngược lại, một quản trị viên của `shop-a` có quyền cấu hình tích hợp vẫn có thể nhập sai URL. Quyền quản trị và bằng chứng kiểm soát nơi nhận giải quyết hai rủi ro khác nhau.
+Conversely, an administrator of `shop-a` with permission to configure integrations can still enter the wrong URL. Administrative authorization and proof of destination control address two different risks.
 
-## 2. Mô hình đối tượng và các bất biến
+## 2. Object model and invariants
 
-Một endpoint nên là một tài nguyên nghiệp vụ có định danh và lịch sử riêng, không chỉ là chuỗi URL nằm trong bảng cấu hình chung.
+An endpoint should be a business resource with its own identifier and history, not just a URL string sitting in a shared configuration table.
 
 ```text
 Endpoint identity
@@ -56,37 +56,37 @@ Delivery
   deliveryState
 ```
 
-Đây là mô hình khái niệm. Một hệ thống có thể lưu các phần theo cách khác, nhưng phải giữ được các quan hệ và ranh giới quyền tương đương.
+This is a conceptual model. A system may store the parts differently, but it must preserve equivalent relationships and permission boundaries.
 
-### Những bất biến cần bảo vệ
+### Invariants to protect
 
-1. Tenant của endpoint không do client tùy ý thay đổi. Các thao tác quản lý phải kiểm tra quyền theo tenant và endpoint thực tế.
-2. Bằng chứng xác minh gắn với đúng endpoint, revision và đích nhận mà nó đã kiểm tra.
-3. Kiểm soát tên miền hoặc URL không tự cấp quyền nhận dữ liệu nghiệp vụ.
-4. Chỉ cấu hình đã đáp ứng điều kiện xác minh, phê duyệt và còn được phép sử dụng mới được cấp phép gửi.
-5. Một delivery không tự chuyển sang URL mới chỉ vì worker nạp “cấu hình mới nhất”.
-6. Thu hồi hoặc tạm ngừng endpoint phải ngăn các lần cấp phép gửi mới theo hợp đồng đã định.
-7. Retry không tạo thêm một hiệu ứng nghiệp vụ không được phép ở bên nhận.
-8. Không có bước đăng ký hoặc xác minh nào được dùng như một trình gửi HTTP tùy ý vào mạng nội bộ.
+1. An endpoint's tenant cannot be arbitrarily changed by the client. Management operations must check permissions against the actual tenant and endpoint.
+2. Verification evidence is bound to the exact endpoint, revision, and destination it checked.
+3. Controlling a domain name or URL does not automatically grant permission to receive business data.
+4. Only a configuration that satisfies verification, approval, and is still permitted for use may be authorized for sending.
+5. A delivery must not automatically switch to a new URL merely because a worker loads the "latest configuration".
+6. Revoking or suspending an endpoint must prevent new send authorizations in accordance with the defined contract.
+7. Retries must not create an additional unauthorized business effect on the recipient side.
+8. No registration or verification step may be used as an arbitrary HTTP sender into the internal network.
 
-Endpoint ID khó đoán không thay thế kiểm tra quyền. Một field `verified=true` từ client cũng không phải bằng chứng xác minh.
+An unguessable endpoint ID does not replace authorization checks. A `verified=true` field from the client is not verification evidence either.
 
-## 3. Quyền quản lý endpoint và quyền nhận dữ liệu
+## 3. Endpoint management permissions and data reception permissions
 
-### 3.1. Tách quyền theo hành động
+### 3.1. Separating permissions by action
 
-Các quyền có thể khác nhau:
+Permissions may differ across actions:
 
-- Tạo endpoint cho tenant.
-- Đề nghị thay URL hoặc tài khoản receiver.
-- Hoàn tất bằng chứng kiểm soát nơi nhận.
-- Chấp thuận loại sự kiện và mức dữ liệu được gửi.
-- Kích hoạt, tạm ngừng hoặc thu hồi endpoint.
-- Xoay khóa ký và yêu cầu gửi lại delivery.
+- Creating an endpoint for a tenant.
+- Proposing a change to the URL or receiver account.
+- Completing proof of destination control.
+- Approving event types and the level of data to be sent.
+- Activating, suspending, or revoking an endpoint.
+- Rotating signing keys and requesting delivery retries.
 
-Người được hỗ trợ vận hành có thể xem trạng thái delivery mà không được đọc secret hoặc thay đích nhận. Người được sửa tên hiển thị endpoint không nên vì thế được đổi URL chứa dữ liệu tài chính.
+An operations support user may view delivery status without being allowed to read secrets or change the destination. Someone allowed to edit the endpoint display name should not thereby be able to change a URL receiving financial data.
 
-Một quyết định kích hoạt có thể được mô tả:
+An activation decision can be expressed as:
 
 ```text
 mayActivate = actorAuthorizedForTenantAndEndpoint
@@ -97,11 +97,11 @@ mayActivate = actorAuthorizedForTenantAndEndpoint
               AND destinationAllowedByNetworkPolicy
 ```
 
-Không dùng một điều kiện duy nhất như “người tạo endpoint vẫn đăng nhập” để thay thế toàn bộ quyết định này.
+Do not use a single condition such as "the endpoint creator is still logged in" to replace this entire decision.
 
-### 3.2. BOLA và thay đổi tenant
+### 3.2. BOLA and tenant changes
 
-API minh họa:
+Illustrative API:
 
 ```text
 PATCH /webhook-endpoints/{endpointId}
@@ -109,142 +109,142 @@ POST  /webhook-endpoints/{endpointId}/verification-requests
 POST  /webhook-endpoints/{endpointId}/activation-requests
 ```
 
-Mỗi thao tác nạp endpoint trong phạm vi được phép và kiểm tra quyền trên tài nguyên đó. Không tin `tenantId` hoặc `ownerId` trong body để xác định ai có quyền sửa.
+Every operation loads the endpoint within the authorized scope and checks permissions on that resource. Do not trust `tenantId` or `ownerId` in the request body to determine who has permission to edit.
 
-Nếu client của `shop-b` gửi endpoint ID của `shop-a`, hệ thống không được cho phép thay URL, xác minh, xoay khóa hoặc đọc lịch sử delivery của endpoint đó.
+If a client of `shop-b` submits an endpoint ID belonging to `shop-a`, the system must not allow changing the URL, verifying, rotating keys, or reading the delivery history of that endpoint.
 
-Chuyển một endpoint từ tenant này sang tenant khác, nếu được hỗ trợ, là quy trình chuyển giao có kiểm soát. Nó không nên là một phép `PATCH tenantId` giữ nguyên mọi phê duyệt, khóa và dữ liệu đang chờ.
+Transferring an endpoint from one tenant to another, if supported, is a controlled handover workflow. It should not be a `PATCH tenantId` that preserves all existing approvals, keys, and pending data.
 
-### 3.3. Endpoint dùng chung là trường hợp hợp lệ nhưng cần ràng buộc tài khoản
+### 3.3. Shared endpoints are a valid case but require account binding
 
-Một nền tảng SaaS có thể dùng cùng host, thậm chí cùng URL, để nhận webhook cho nhiều khách hàng. Vì vậy, không nên mặc nhiên yêu cầu một domain hoặc URL chỉ thuộc một tenant trên toàn hệ thống.
+A SaaS platform may use the same host, or even the same URL, to receive webhooks for multiple customers. Therefore, a system should not assume by default that one domain or URL belongs to only one tenant system-wide.
 
-Thay vào đó, cần xác định tài khoản hoặc tuyến nhận ở phía SaaS được liên kết với tenant nào, bằng một quy trình có căn cứ. Bằng chứng kiểm soát domain của nhà cung cấp SaaS không chứng minh người đang cấu hình có quyền nhận dữ liệu trong một tài khoản khách hàng cụ thể.
+Instead, it must identify which SaaS-side account or receiving route is linked to which tenant through a grounded process. Proof of controlling the SaaS provider's domain does not prove that the configuring user is authorized to receive data in a specific customer account.
 
-Cùng logic áp dụng khi một host chứa nhiều ứng dụng hoặc nhiều đường dẫn do các nhóm khác nhau quản lý. Kiểm soát một phần của host không tự chứng minh kiểm soát mọi path trên host đó.
+The same logic applies when a single host contains multiple applications or multiple paths managed by different teams. Control over one part of a host does not automatically prove control over all paths on that host.
 
-## 4. Xác minh nơi nhận: chứng minh đúng điều cần chứng minh
+## 4. Destination verification: proving the right thing
 
-### 4.1. Các loại bằng chứng có phạm vi khác nhau
+### 4.1. Different types of evidence have different scopes
 
-| Cơ chế | Có thể hỗ trợ chứng minh | Giới hạn cần ghi rõ |
+| Mechanism | What it can help prove | Limitation to note |
 |---|---|---|
-| Công bố token qua DNS theo quy trình đã định | Khả năng cấu hình vùng tên miền liên quan | Không tự chứng minh quyền quản trị từng path hoặc tài khoản SaaS |
-| Cấu hình receiver trả bằng chứng tại tuyến xác minh | Khả năng cấu hình phần receiver tương ứng | Phải tránh endpoint chỉ phản chiếu dữ liệu nhận vào |
-| Liên kết tài khoản với nhà cung cấp receiver | Tài khoản bên nhận và phạm vi được cấp | Cần ràng buộc đúng tenant, đích và quyền của tài khoản đó |
-| Bằng chứng bằng khóa đã được đăng ký tin cậy | Bên có khóa tham gia xác nhận liên kết | Cần biết khóa thuộc ai và được cấp cho phạm vi nào |
+| Publishing a token via DNS according to a defined workflow | Ability to configure the relevant domain zone | Does not automatically prove administrative rights over individual paths or SaaS accounts |
+| Configuring the receiver to return proof at a verification route | Ability to configure the corresponding receiver component | Must avoid endpoints that merely echo back incoming data |
+| Account linking with the receiver provider | The recipient account and granted scope | Must bind the right tenant, destination, and permissions of that account |
+| Proof via a trusted registered key | The party holding the key participates in confirming the binding | Must know who owns the key and what scope it was issued for |
 
-Không có cơ chế nào tự thay thế quyền của actor ở nền tảng gửi và phê duyệt phạm vi dữ liệu.
+No single mechanism replaces the actor's permissions on the sending platform and approval of the data scope.
 
-### 4.2. Tránh nhầm một phản hồi HTTP với bằng chứng kiểm soát
+### 4.2. Avoid confusing an HTTP response with proof of control
 
-Gửi request rồi thấy HTTP thành công chỉ chứng minh một dịch vụ đã trả lời. Gửi một nonce và yêu cầu dịch vụ trả lại nguyên nonce có thể bị một endpoint phản chiếu đáp ứng mà không có hành động cấu hình của người quản trị receiver.
+Sending a request and seeing an HTTP success only proves that a service answered. Sending a nonce and asking the service to return the exact same nonce can be satisfied by an echoing endpoint without any configuration action by the receiver administrator.
 
-Một handshake như vậy có thể hữu ích để kiểm tra khả năng kết nối hoặc thực hiện một hợp đồng tích hợp đã có căn cứ khác. Không nên mặc nhiên coi nó là bằng chứng mạnh rằng người đăng ký có quyền cấu hình đích nhận.
+Such a handshake can be useful to check connectivity or execute an integration contract that is already grounded elsewhere. It should not by default be treated as strong proof that the registrant has permission to configure the destination.
 
-Nếu mô hình đe dọa yêu cầu chứng minh quyền cấu hình receiver, quy trình cần sự tham gia có thể kiểm chứng từ ranh giới quản trị của receiver.
+If the threat model requires proving permission to configure the receiver, the workflow needs verifiable participation from the receiver's administrative boundary.
 
-### 4.3. Ví dụ giao thức xác minh có cấu hình từ phía receiver
+### 4.3. Example verification protocol with receiver-side configuration
 
-Một thiết kế minh họa có thể thực hiện:
+An illustrative design may work as follows:
 
-1. Actor có quyền tạo revision đang chờ cho endpoint và đích nhận chính xác.
-2. Nền tảng sinh challenge ID và nonce ngẫu nhiên khó đoán, lưu liên kết với tenant, endpoint, revision, đích, mục đích và thời hạn.
-3. Nonce được cung cấp qua kênh cấu hình cho người có quyền. Người này cài nonce vào chế độ xác minh của receiver hoặc vào tuyến công bố bằng chứng đã được hợp đồng quy định.
-4. Nền tảng gửi một request kiểm tra chỉ mang challenge ID và thông tin không nhạy cảm cần thiết. **Nonce không được gửi trong request kiểm tra**, kể cả trong header, query hay body.
-5. Receiver trả bằng chứng có nonce đã được cấu hình. Nền tảng so khớp nó với challenge đang chờ, ràng buộc với đúng revision và đích đã kiểm tra.
-6. Kết quả được ghi nhận theo cơ chế chống dùng lại và thời hạn. Hoàn tất bằng chứng chưa tự kích hoạt quyền nhận dữ liệu.
+1. An authorized actor creates a pending revision for the endpoint and exact destination.
+2. The platform generates a challenge ID and an unpredictable random nonce, storing them bound to the tenant, endpoint, revision, destination, purpose, and expiration.
+3. The nonce is provided through the configuration channel to an authorized user. This user installs the nonce into the receiver's verification mode or onto a proof-publishing route defined by the contract.
+4. The platform sends a check request carrying only the challenge ID and necessary non-sensitive information. **The nonce must not be sent in the check request**, whether in headers, query, or body.
+5. The receiver returns proof containing the configured nonce. The platform matches it against the pending challenge, bound to the exact revision and checked destination.
+6. The result is recorded under replay-prevention and expiration controls. Completing the proof does not automatically activate data reception rights.
 
-Giao thức này đòi hỏi receiver hỗ trợ cách cấu hình tương ứng; nó không phải chuẩn webhook chung hoặc yêu cầu có thể áp dụng nguyên trạng cho mọi bên nhận.
+This protocol requires the receiver to support the corresponding configuration mechanism; it is not a universal webhook standard or a requirement that can be applied as-is to every recipient.
 
-Nếu dùng tuyến công bố riêng, phải chứng minh tuyến đó nằm trong cùng ranh giới quản trị cần xác minh. Với host hoặc SaaS nhiều tenant, không lấy bằng chứng ở một path người dùng kiểm soát để chứng nhận một path khác thuộc khách hàng khác.
+If a separate publishing route is used, it must be proven that the route lies within the same administrative boundary being verified. For a multi-tenant host or SaaS, do not accept proof on a user-controlled path to certify another path belonging to another customer.
 
-Request xác minh chỉ được gửi sau các kiểm tra đích và quyền cần thiết. Nó không mang payload nghiệp vụ thật, secret ký production hoặc dữ liệu khách hàng để “thử xem có nhận được không”.
+Verification requests must only be sent after necessary destination and permission checks. They must not carry real business payloads, production signing secrets, or customer data just to "test whether it can be received".
 
-### 4.4. Challenge phải có vòng đời riêng
+### 4.4. Challenges must have their own lifecycle
 
-- Có thời hạn, mục đích và phạm vi rõ ràng.
-- Không dùng lại cho endpoint hoặc revision khác.
-- Không ghi nonce vào log hoặc trả cho người không có quyền.
-- Giới hạn số lần thử và không cho xác minh chéo tenant.
-- Không cho client đặt `verifiedAt`, `verifiedBy` hoặc trạng thái thành công.
-- Khi đích đổi, bằng chứng cũ không tự chuyển sang đích mới.
+- Have a clear expiration, purpose, and scope.
+- Not be reused for another endpoint or revision.
+- Not log the raw nonce or return it to unauthorized users.
+- Limit retry attempts and disallow cross-tenant verification.
+- Not allow the client to set `verifiedAt`, `verifiedBy`, or a success state.
+- When the destination changes, old proof must not automatically carry over to the new destination.
 
-Bằng chứng xác minh là dữ liệu bảo mật. Nó cần tham chiếu và lịch sử đủ để kiểm tra nhưng không nên được biến thành một secret dùng vĩnh viễn cho mọi mục đích.
+Verification evidence is security data. It needs sufficient references and history for auditing, but should not be turned into a permanent secret for all purposes.
 
-## 5. Xác minh ownership không thay thế kiểm soát đích mạng
+## 5. Ownership verification does not replace network destination controls
 
-Một actor có quyền cấu hình endpoint vẫn không được dùng nền tảng như proxy tới mọi địa chỉ mạng. Chức năng kiểm tra kết nối và xác minh ownership cũng cần cùng chính sách đích với luồng gửi thật.
+An actor authorized to configure an endpoint must still not use the platform as a proxy to arbitrary network addresses. Connectivity tests and ownership verification must enforce the same destination policy as the real sending flow.
 
-### 5.1. Parse và giới hạn URL
+### 5.1. URL parsing and restrictions
 
-Một chính sách có thể yêu cầu:
+A policy may require:
 
-- Chỉ HTTPS, cổng được cho phép và URL được parser phân tích rõ ràng.
-- Không có phần thông tin đăng nhập trong URL; hạn chế secret trong query và không ghi lộ chúng vào log.
-- Không có fragment hoặc cách biểu diễn mơ hồ ngoài hợp đồng.
-- Host được đối chiếu theo quy tắc chính xác, không kiểm tra bằng việc chuỗi URL có chứa tên miền được cho phép.
-- Path và query có ý nghĩa định tuyến được giữ đúng theo cấu hình đã xác minh.
+- HTTPS only, allowed ports, and a URL unambiguously parsed by the parser.
+- No userinfo credentials in the URL; restrict secrets in query parameters and avoid exposing them in logs.
+- No fragments or ambiguous representations outside the contract.
+- Host matched by exact rules, not by checking whether the URL string contains an allowed domain name.
+- Path and routing-relevant query parameters preserved strictly according to the verified configuration.
 
-Ví dụ, chuỗi có dạng `https://trusted.example@other.example/hook` không có nghĩa host đích là `trusted.example`. Tương tự, `hooks.partner.example.other.example` không thuộc host `hooks.partner.example` chỉ vì tên đó xuất hiện ở đầu.
+For example, a string of the form `https://trusted.example@other.example/hook` does not mean the target host is `trusted.example`. Similarly, `hooks.partner.example.other.example` does not belong to host `hooks.partner.example` just because that name appears at the beginning.
 
-Không tự cắt, giải mã hoặc chuẩn hóa URL theo một cách ở bước kiểm tra rồi dùng cách khác khi gửi. Nếu hợp đồng chỉ hỗ trợ một dạng biểu diễn, từ chối dạng không rõ thay vì đoán.
+Do not truncate, decode, or normalize a URL one way at the validation step and use it another way when sending. If the contract only supports one representation, reject ambiguous forms instead of guessing.
 
-### 5.2. DNS, redirect và đích thực tế
+### 5.2. DNS, redirects, and the actual destination
 
-Kiểm tra hostname lúc đăng ký chưa đủ. DNS có thể đổi giữa lần kiểm tra và lần kết nối; redirect cũng có thể dẫn sang một đích chưa được duyệt.
+Checking the hostname at registration time is not enough. DNS can change between validation and connection time; redirects can also lead to an unapproved destination.
 
-Tại mỗi lần kết nối, cần bảo đảm địa chỉ thực tế phù hợp chính sách, ngăn truy cập loopback, mạng riêng, link-local và các đích nội bộ khác ngoài phạm vi được cho phép. Chính sách phải xét cả IPv4, IPv6 và các biểu diễn liên quan, thay vì chỉ chặn vài chuỗi quen thuộc.
+On every connection, ensure the actual resolved address complies with policy, blocking loopback, private networks, link-local, and other internal destinations outside the authorized scope. The policy must cover both IPv4, IPv6, and related representations, rather than merely blocking a few common strings.
 
-Một triển khai an toàn cần liên kết kết quả phân giải đã được kiểm tra với kết nối thật, đồng thời vẫn xác minh TLS cho hostname đúng. Chỉ tự phân giải rồi để HTTP client phân giải lại độc lập có thể để lại khoảng hở.
+A secure implementation needs to bind the validated resolution result to the actual connection while still verifying TLS for the right hostname. Resolving manually and then letting the HTTP client resolve independently again can leave a gap.
 
-Có thể tắt redirect theo mặc định cho xác minh và delivery. Nếu nghiệp vụ cho phép redirect, từng đích và ranh giới ownership phải được kiểm tra theo chính sách rõ ràng; không chuyển dữ liệu, token hoặc chữ ký sang nơi khác chỉ vì response yêu cầu.
+Redirects can be disabled by default for verification and delivery. If the business allows redirects, each target and ownership boundary must be checked against an explicit policy; do not forward data, tokens, or signatures elsewhere simply because the response asks for it.
 
-Các lớp egress được kiểm soát có thể bổ sung bảo vệ. Bằng chứng ownership không phải ngoại lệ để bỏ kiểm tra mạng ở lần gửi lại.
+Controlled egress layers can provide additional protection. Ownership evidence is not an exception for skipping network checks on subsequent deliveries.
 
-### 5.3. Không coi mọi thay đổi IP là đổi chủ
+### 5.3. Do not treat every IP change as a change of owner
 
-Hạ tầng receiver có thể đổi IP hợp lệ. Không nhất thiết phải cố định một IP vĩnh viễn hoặc xác minh ownership lại sau mọi thay đổi của CDN.
+Receiver infrastructure can legitimately change IPs. It is not always necessary to pin an IP permanently or re-verify ownership after every CDN change.
 
-Cần tách:
+Separate:
 
-- **An toàn mạng:** đích kết nối hiện tại có nằm trong phạm vi được phép không?
-- **Liên kết receiver:** URL, tài khoản và ranh giới quản trị có còn đúng với cấu hình đã được chứng nhận không?
-- **Chính sách duy trì bằng chứng:** khi nào cần kiểm tra lại do đổi cấu hình, đổi tài khoản, hết thời hạn hoặc có dấu hiệu takeover?
+- **Network safety:** is the current connection target within the allowed scope?
+- **Receiver binding:** do the URL, account, and administrative boundary still match the certified configuration?
+- **Evidence maintenance policy:** when is re-verification required due to configuration changes, account changes, expiration, or signs of takeover?
 
-TLS hợp lệ giúp xác minh kênh tới hostname theo thiết kế. Nó không chứng minh receiver được phép nhận dữ liệu của một tenant cụ thể.
+Valid TLS helps verify the channel to the hostname as designed. It does not prove the receiver is authorized to receive a specific tenant's data.
 
-## 6. Vòng đời endpoint và phiên bản cấu hình
+## 6. Endpoint lifecycle and configuration revisions
 
-Một vòng đời minh họa cho một revision:
+An illustrative lifecycle for a revision:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING_VERIFICATION
-    PENDING_VERIFICATION --> VERIFIED_PENDING_APPROVAL: Bằng chứng nơi nhận hợp lệ
-    VERIFIED_PENDING_APPROVAL --> ACTIVE: Đủ quyền và phê duyệt dữ liệu
-    ACTIVE --> SUSPENDED: Tạm ngừng cấp phép gửi
-    SUSPENDED --> ACTIVE: Kiểm tra lại đủ điều kiện
-    PENDING_VERIFICATION --> REVOKED: Hủy cấu hình
-    VERIFIED_PENDING_APPROVAL --> REVOKED: Thu hồi
-    ACTIVE --> REVOKED: Thu hồi
-    SUSPENDED --> REVOKED: Thu hồi
+    PENDING_VERIFICATION --> VERIFIED_PENDING_APPROVAL: Valid destination proof
+    VERIFIED_PENDING_APPROVAL --> ACTIVE: Sufficient permissions and data approval
+    ACTIVE --> SUSPENDED: Suspend send authorization
+    SUSPENDED --> ACTIVE: Re-verify conditions met
+    PENDING_VERIFICATION --> REVOKED: Cancel configuration
+    VERIFIED_PENDING_APPROVAL --> REVOKED: Revoke
+    ACTIVE --> REVOKED: Revoke
+    SUSPENDED --> REVOKED: Revoke
     REVOKED --> [*]
 ```
 
-Các trạng thái có ý nghĩa nghiệp vụ:
+The states carry business meaning:
 
-- `PENDING_VERIFICATION`: chưa được gửi dữ liệu thật; chỉ được thực hiện kiểm tra giới hạn theo chính sách.
-- `VERIFIED_PENDING_APPROVAL`: đã có bằng chứng kiểm soát nơi nhận, còn chờ quyền và phê duyệt phạm vi dữ liệu.
-- `ACTIVE`: đủ điều kiện cấp phép gửi trong phạm vi đã được chấp thuận.
-- `SUSPENDED`: ngăn cấp phép gửi mới, giữ lịch sử và quản lý công việc đang chạy.
-- `REVOKED`: revision không còn được sử dụng. Không tự bật lại vì một callback hoặc retry cũ.
+- `PENDING_VERIFICATION`: must not receive real data yet; only policy-restricted checks may be performed.
+- `VERIFIED_PENDING_APPROVAL`: proof of destination control exists, pending permissions and data scope approval.
+- `ACTIVE`: eligible for send authorization within the approved scope.
+- `SUSPENDED`: blocks new send authorizations, preserves history, and manages in-flight work.
+- `REVOKED`: the revision is no longer used. Must not be automatically re-enabled by an old callback or retry.
 
-Một hệ thống có thể gộp trạng thái nếu không có bước phê duyệt riêng, nhưng không được gộp các điều kiện cần kiểm tra thành một cờ do client tùy ý đặt.
+A system may merge states if there is no separate approval step, but it must not collapse the required checks into a flag arbitrarily set by the client.
 
-### 6.1. Đổi URL phải tạo ranh giới quyết định mới
+### 6.1. Changing the URL must create a new decision boundary
 
-Ví dụ:
+Example:
 
 ```text
 EP-21 revision 4:
@@ -256,29 +256,29 @@ EP-21 revision 5:
   pending verification
 ```
 
-Revision 5 không được hưởng trạng thái đã xác minh của revision 4. Điều này cũng cần xem xét khi đổi path, query có chức năng định tuyến, tài khoản receiver hoặc liên kết recipient, không chỉ khi đổi hostname.
+Revision 5 must not inherit the verified state of revision 4. This must also be considered when changing the path, routing query parameters, receiver account, or recipient binding—not only when changing the hostname.
 
-Trong khi revision mới đang chờ, hệ thống có thể giữ revision cũ hoạt động hoặc tạm ngừng toàn bộ theo chính sách. Lựa chọn phải tường minh. Nếu lý do thay đổi là nghi ngờ nơi nhận cũ bị chiếm quyền, không được âm thầm tiếp tục gửi tới đó chỉ vì nó từng được xác minh.
+While the new revision is pending, the system may keep the old revision active or suspend the entire endpoint according to policy. The choice must be explicit. If the reason for the change is suspected compromise of the old destination, do not silently keep sending to it merely because it was once verified.
 
-### 6.2. Tránh cuộc đua giữa xác minh và cập nhật URL
+### 6.2. Avoiding races between verification and URL updates
 
-Tình huống nguy hiểm:
+Dangerous scenario:
 
 ```text
-T1: Bắt đầu xác minh URL của revision 4.
-T2: Một request khác thay URL thành revision 5.
-T3: Kết quả xác minh cũ ghi verified = true lên endpoint hiện tại.
+T1: Start verifying the URL of revision 4.
+T2: Another request changes the URL to revision 5.
+T3: The old verification result writes verified = true onto the current endpoint.
 ```
 
-Kết quả ở T3 chỉ được cập nhật nếu challenge vẫn gắn với revision và đích đã kiểm tra. Dùng khóa hoặc cập nhật có điều kiện với revision dự kiến; không cập nhật một cờ chung không biết nó chứng nhận URL nào.
+The result at T3 may only update if the challenge is still bound to the checked revision and destination. Use locking or conditional updates against the expected revision; do not update a generic flag that does not know which URL it certified.
 
-Hai người sửa cùng cấu hình cũng không được âm thầm ghi đè. Một thay đổi làm tăng phạm vi dữ liệu hoặc thay recipient cần được kiểm tra quyền và phê duyệt riêng theo mức tác động.
+Two users editing the same configuration must also not silently overwrite each other. A change that expands the data scope or changes the recipient requires separate authorization and approval commensurate with the impact.
 
-## 7. Ràng buộc delivery với đúng recipient
+## 7. Binding deliveries to the right recipient
 
-### 7.1. Không tra URL mới nhất rồi gửi lại dữ liệu cũ
+### 7.1. Do not look up the latest URL and resend old data
 
-Thiết kế nguy hiểm:
+Dangerous design:
 
 ```text
 retryDelivery(delivery):
@@ -286,15 +286,15 @@ retryDelivery(delivery):
   send(endpoint.currentUrl, delivery.savedPayload)
 ```
 
-Nếu URL đã đổi, dữ liệu được tạo cho revision cũ có thể bị gửi sang recipient mới mà không có quyết định cấp quyền tương ứng.
+If the URL has changed, data generated for an old revision may be sent to a new recipient without a corresponding authorization decision.
 
-Delivery nên ghi endpoint revision và phạm vi chấp thuận mà nó dựa vào. Worker phải kiểm tra revision đó còn được phép gửi, cùng các lệnh thu hồi hoặc tạm ngừng hiện hành. Việc ghi nhớ phê duyệt cũ không được dùng để vượt qua quyết định thu hồi mới.
+A delivery should record the endpoint revision and approval scope it relies on. The worker must verify that the revision is still permitted to receive deliveries, along with current revocation or suspension orders. Remembering an old approval must not be used to bypass a new revocation decision.
 
-Nếu muốn chuyển các delivery còn chờ sang revision mới, cần một hành động migration có quyền, kiểm tra recipient, loại sự kiện, phạm vi dữ liệu và điều kiện replay. Không thay trường URL trong queue rồi coi đó là việc kỹ thuật không ảnh hưởng nghiệp vụ.
+If pending deliveries need to be moved to a new revision, an authorized migration action is required that checks the recipient, event type, data scope, and replay conditions. Do not change the URL field in a queue and treat it as a technical detail with no business impact.
 
-### 7.2. Kiểm tra tại điểm cấp phép gửi
+### 7.2. Checks at the send authorization point
 
-Giả mã minh họa:
+Illustrative pseudocode:
 
 ```text
 authorizeDelivery(deliveryId):
@@ -313,57 +313,57 @@ authorizeDelivery(deliveryId):
   send only to the authorized destination under the network policy
 ```
 
-Đây là thuật toán khái niệm, không phải cú pháp của một hệ quản trị. API thu hồi, thay đổi grant và worker phải dùng cơ chế đồng bộ tương ứng để mốc hiệu lực có ý nghĩa.
+This is a conceptual algorithm, not syntax for a specific database engine. Revocation APIs, grant modification APIs, and workers must use corresponding synchronization mechanisms so that the effective boundary is meaningful.
 
-Payload gửi đi phải được xây dựng từ sự kiện và phạm vi dữ liệu được phép. Một loại sự kiện được đăng ký không tự cho phép gửi toàn bộ entity, trường nội bộ hoặc thông tin của đối tượng liên quan thuộc tenant khác.
+Outgoing payloads must be constructed from the event and authorized data scope. Subscribing to an event type does not automatically allow sending the entire entity, internal fields, or information on related objects belonging to another tenant.
 
-### 7.3. Thu hồi có mốc hiệu lực và giới hạn
+### 7.3. Revocation with an effective boundary and clear limits
 
-Một hợp đồng có thể cam kết: sau khi lệnh tạm ngừng được commit tại điểm điều khiển có thẩm quyền, không cấp phép thêm attempt mới. Các attempt đã được cấp phép trước đó cần được theo dõi và xử lý theo chính sách đang chạy.
+A contract may commit that after a suspension command is committed at the authoritative control point, no further new attempts will be authorized. Attempts authorized prior to that point must be tracked and handled according to active policy.
 
-Khoảng hở giữa cấp phép nội bộ và gửi HTTP phải được mô tả trung thực. Tạm ngừng endpoint không thu hồi được dữ liệu đã tới receiver. Nếu cần bảo đảm chặn tại ranh giới mạng, phải có cơ chế tương ứng ở đường gửi và bằng chứng hiệu lực.
+The gap between internal authorization and HTTP transmission must be described honestly. Suspending an endpoint cannot recall data that has already reached the receiver. If blocking at the network boundary is required, corresponding mechanisms on the egress path and proof of enforcement must exist.
 
-Không báo “đã thu hồi hoàn toàn” chỉ vì cờ cấu hình đã đổi trong khi worker dùng cache cũ hoặc request đã được cấp phép vẫn đang bay.
+Do not report "fully revoked" merely because a configuration flag changed while workers still use stale caches or already-authorized requests are still in flight.
 
-### 7.4. Retry và tác động ở bên nhận
+### 7.4. Retries and receiver-side effects
 
-Webhook có thể được giao lại. Delivery ID và event ID nên ổn định theo hợp đồng để receiver có thể nhận diện trùng; attempt ID phục vụ theo dõi từng lần thử.
+Webhooks may be redelivered. Delivery ID and event ID should be stable per contract so the receiver can detect duplicates; attempt ID serves to track individual tries.
 
-Đổi endpoint revision hoặc gửi lại thủ công không nên vô tình biến cùng sự kiện thành một lệnh nghiệp vụ mới ở bên nhận. Nếu receiver dùng webhook để tạo đơn, ghi sổ hoặc hoàn tiền, nó cần idempotency và kiểm tra trạng thái của riêng mình.
+Changing an endpoint revision or manually retrying should not accidentally turn the same event into a new business command at the receiver. If the receiver uses webhooks to create orders, post ledger entries, or issue refunds, it needs its own idempotency and state checks.
 
-Bên gửi không thể bảo đảm receiver chỉ gây một hiệu ứng bằng cách chỉ lưu một dòng delivery. Timeout có thể xảy ra sau khi receiver đã xử lý.
+The sender cannot guarantee the receiver causes only one effect merely by storing one delivery row. A timeout may occur after the receiver has already processed the request.
 
-## 8. Khóa ký, quyền xem secret và thay đổi recipient
+## 8. Signing keys, secret viewing permissions, and recipient changes
 
-Khóa ký giúp receiver kiểm tra nguồn nội dung theo hợp đồng. Nó không chứng minh endpoint thuộc tenant hay actor được phép đổi đích nhận.
+A signing key helps the receiver verify the content source under the contract. It does not prove that the endpoint belongs to the tenant or that the actor is authorized to change the destination.
 
-Nên quản lý khóa bằng tham chiếu và phạm vi rõ ràng, tránh dùng một secret toàn hệ thống cho mọi tenant và endpoint. Quyền sửa URL không mặc nhiên bao gồm quyền đọc secret.
+Keys should be managed by reference with clear scope, avoiding a single system-wide secret across all tenants and endpoints. Permission to edit a URL does not implicitly include permission to read the secret.
 
-Khi thay recipient hoặc đổi ranh giới tài khoản nhận, cần đánh giá lại việc cấp khóa. Không tự chuyển secret của receiver cũ cho bên mới hoặc dùng mãi một secret chỉ vì endpoint ID không đổi.
+When changing the recipient or the receiving account boundary, re-evaluate key issuance. Do not automatically transfer the old receiver's secret to a new party or reuse one secret indefinitely just because the endpoint ID has not changed.
 
-Xoay khóa tại cùng một receiver đã được cho phép có thể cần thời gian chuyển tiếp có giới hạn. Hợp đồng phải chỉ rõ khóa nào được dùng cho delivery nào và receiver chấp nhận khóa cũ đến khi nào. Không kéo dài chuyển tiếp vô hạn để tránh lỗi giao nhận.
+Rotating a key for the same authorized receiver may require a bounded overlap period. The contract must specify which key is used for which delivery and until when the receiver accepts the old key. Do not extend the transition indefinitely to avoid delivery errors.
 
-Secret trong query URL có thể xuất hiện ở log, lịch sử cấu hình hoặc công cụ hỗ trợ. Nếu phải hỗ trợ theo hợp đồng đối tác, cần bảo vệ lưu trữ, hiển thị và ghi log tương ứng; không xem URL là dữ liệu công khai mặc định.
+A secret in a query URL may appear in logs, configuration history, or support tools. If it must be supported by a partner contract, protect storage, display, and logging accordingly; do not treat the URL as public data by default.
 
-### Chuyển giao quản trị
+### Administrative handover
 
-Khi thay người quản lý tenant hoặc chuyển tích hợp sang một nhà cung cấp mới, kiểm tra riêng:
+When changing tenant administrators or migrating an integration to a new provider, check specifically:
 
-- Ai còn quyền cấu hình, kích hoạt và replay.
-- Bằng chứng receiver và liên kết tài khoản còn phù hợp không.
-- Secret hoặc token nào cần thu hồi và cấp lại.
-- Delivery đang chờ, đang chạy và bản dữ liệu lưu lại được xử lý ra sao.
-- Revision nào còn được phép nhận dữ liệu trong thời gian chuyển tiếp.
+- Who still has permission to configure, activate, and replay.
+- Whether receiver evidence and account bindings are still appropriate.
+- Which secrets or tokens need to be revoked and reissued.
+- How pending deliveries, in-flight deliveries, and stored data copies are handled.
+- Which revision is still permitted to receive data during the transition.
 
-Xóa một tài khoản người dùng không tự chứng minh mọi tích hợp mà người đó tạo đã bị vô hiệu hóa. Endpoint là tài nguyên có vòng đời và chủ thể chịu trách nhiệm riêng.
+Deleting a user account does not automatically prove that all integrations created by that user have been disabled. An endpoint is a resource with its own lifecycle and accountable owner.
 
-## 9. Phía nhận webhook cũng cần ràng buộc ownership
+## 9. The webhook receiver also needs ownership binding
 
-Bài học tập trung vào nền tảng đăng ký và gửi tới endpoint, nhưng cùng nguyên tắc áp dụng khi ứng dụng của bạn là receiver.
+This lesson focuses on the platform registering and sending to endpoints, but the same principles apply when your application is the receiver.
 
-Một endpoint nhận webhook dùng chung cho nhiều tenant không được tin `tenantId` trong body hoặc query để ghi nhận thanh toán cho tenant bất kỳ. Cần liên kết danh tính nguồn đã xác thực, tài khoản nhà cung cấp, cấu hình tích hợp và đối tượng nghiệp vụ gốc.
+A shared multi-tenant webhook receiving endpoint must not trust `tenantId` in the body or query to record a payment for an arbitrary tenant. It must bind the authenticated source identity, provider account, integration configuration, and original business object.
 
-Ví dụ:
+Example:
 
 ```text
 Verified provider source
@@ -373,174 +373,174 @@ Verified provider source
     -> authoritative tenant
 ```
 
-Sau đó so khớp các khẳng định trong payload với liên kết có thẩm quyền. Nếu chúng mâu thuẫn, không ghi nhận vào tenant mà client tự chọn.
+Then compare the assertions in the payload against the authoritative binding. If they conflict, do not record it under a tenant chosen by the client.
 
-Một chữ ký hợp lệ cho biết nội dung đến từ bên có khóa theo mô hình đã thiết kế. Nó không tự cho phép áp một sự kiện của tài khoản nhà cung cấp A vào hóa đơn thuộc tenant B.
+A valid signature indicates that the content came from the party holding the key under the designed model. It does not by itself authorize applying an event from provider account A to an invoice belonging to tenant B.
 
-Nếu URL chứa token định tuyến, việc biết token có thể giúp tìm cấu hình nhưng không nên thay thế mọi kiểm tra nguồn và quyền. Không để người dùng thay token hoặc integration ID trong một request quản trị để chiếm tuyến nhận của tenant khác.
+If the URL contains a routing token, knowing the token may help look up the configuration, but it should not replace all source and authorization checks. Do not let users swap a token or integration ID in an administrative request to hijack another tenant's receiving route.
 
-## 10. Tình huống xuyên suốt: đổi nơi nhận sự kiện thanh toán
+## 10. End-to-end scenario: changing the payment event recipient
 
-### 10.1. Trạng thái ban đầu
+### 10.1. Initial state
 
-`shop-a` có endpoint `EP-21`, revision 4 đã được xác minh và phê duyệt nhận một tập trường của sự kiện thanh toán. Hai delivery đang tồn tại:
+`shop-a` has endpoint `EP-21`, where revision 4 has been verified and approved to receive a subset of payment event fields. Two deliveries exist:
 
-| Delivery | Revision | Trạng thái |
+| Delivery | Revision | State |
 |---|---:|---|
-| `D-70` | 4 | Chưa được cấp phép gửi |
-| `D-71` | 4 | Đã gửi, nhận timeout, chưa rõ receiver đã xử lý hay chưa |
+| `D-70` | 4 | Not yet authorized to send |
+| `D-71` | 4 | Sent, timed out, unknown whether the receiver processed it |
 
-Người quản lý muốn đổi sang một nhà cung cấp receiver khác.
+The manager wants to switch to a different receiver provider.
 
-### 10.2. Hành vi đúng
+### 10.2. Correct behavior
 
-1. API xác thực actor và kiểm tra quyền trên `EP-21` thuộc `shop-a`.
-2. URL và tài khoản receiver mới được lưu thành revision 5 đang chờ. Trạng thái xác minh của revision 4 không được sao chép sang.
-3. Revision 5 đi qua kiểm tra đích mạng, bằng chứng kiểm soát nơi nhận và phê duyệt phạm vi dữ liệu tương ứng.
-4. Worker nạp `D-70` không tự gửi tới URL của revision 5. Nó sử dụng ràng buộc đã ghi và kiểm tra chính sách hiện hành cho revision 4.
-5. Nếu cần chuyển `D-70`, một lệnh migration được cấp quyền kiểm tra lại recipient và payload rồi ghi lịch sử chuyển giao. Lệnh này không sửa ngầm toàn bộ queue.
-6. `D-71` chưa rõ kết quả ở nơi cũ. Hệ thống không mặc định chuyển sang nơi mới và coi đó là một lần gửi chưa từng xảy ra. Cần đối soát hoặc quy trình replay rõ ràng, xét cách receiver dùng sự kiện để gây tác động.
-7. Khi ngừng sử dụng revision 4, hệ thống thu hồi quyền cấp phép gửi mới, xử lý attempt đang chạy và quản lý khóa theo chính sách chuyển giao.
-8. Bằng chứng, quyền và cấu hình của revision 5 được lưu độc lập để giải thích dữ liệu đã đi tới đâu và dựa trên quyết định nào.
+1. The API authenticates the actor and checks permissions on `EP-21` belonging to `shop-a`.
+2. The new URL and receiver account are saved as pending revision 5. The verification status of revision 4 is not copied over.
+3. Revision 5 goes through network destination checks, proof of destination control, and corresponding data scope approval.
+4. A worker loading `D-70` does not automatically send to revision 5's URL. It uses the recorded binding and checks current policy for revision 4.
+5. If `D-70` needs to be moved, an authorized migration command re-checks the recipient and payload and records handover history. This command does not silently alter the entire queue.
+6. `D-71` has an unknown outcome at the old destination. The system does not by default shift it to the new destination and treat it as never having been sent. Reconciliation or an explicit replay workflow is needed, considering how the receiver uses the event to cause effects.
+7. When retiring revision 4, the system revokes new send authorization rights, handles in-flight attempts, and manages keys according to handover policy.
+8. Revision 5's evidence, permissions, and configuration are stored independently to explain where data went and based on which decision.
 
-### 10.3. Những biến thể tấn công
+### 10.3. Attack variants
 
-| Biến thể | Kiểm soát cần chặn |
+| Variant | Control that must block it |
 |---|---|
-| Actor của `shop-b` sửa `EP-21` | Quyền theo tenant và endpoint |
-| Actor được sửa nhãn endpoint nhưng tự đổi URL | Quyền riêng cho thay recipient và phạm vi dữ liệu |
-| Gửi `verified: true` trong body | Trạng thái bảo mật chỉ được hệ thống cập nhật từ quy trình xác minh |
-| Dùng challenge của revision 4 để chứng nhận revision 5 | Ràng buộc challenge với đích, revision và thời hạn |
-| Chọn một path của tài khoản SaaS khác trên cùng host | Kiểm tra liên kết tài khoản và ranh giới quản trị thực tế |
-| Đổi URL sau lúc kiểm tra nhưng trước lúc worker gửi | Delivery và quyền gửi gắn với revision, cập nhật có điều kiện |
-| Dùng URL nội bộ cho bước kiểm tra kết nối | Chính sách mạng áp dụng cả trước khi endpoint được kích hoạt |
-| Đổi URL rồi replay mọi delivery cũ | Migration có quyền, kiểm tra recipient và tình trạng attempt cũ |
-| Thu hồi xong nhưng worker dùng cache cũ | Kiểm tra hiệu lực tại điểm cấp phép gửi theo hợp đồng đã cam kết |
+| Actor of `shop-b` edits `EP-21` | Per-tenant and per-endpoint authorization |
+| Actor allowed to edit endpoint label tries to change URL | Separate permissions for changing recipient and data scope |
+| Sending `verified: true` in the body | Security state is updated only by the system from the verification workflow |
+| Using revision 4's challenge to certify revision 5 | Challenge bound to destination, revision, and expiration |
+| Picking a path belonging to another SaaS account on the same host | Checking account binding and actual administrative boundary |
+| Changing URL after check but before worker sends | Delivery and send authorization bound to revision, conditional updates |
+| Using an internal URL in the connectivity check step | Network policy applies even before the endpoint is activated |
+| Changing URL then replaying all old deliveries | Authorized migration checking recipient and old attempt state |
+| Revoked, yet worker uses stale cache | Validity check at send authorization point per committed contract |
 
-Nếu cùng một người có quyền cấu hình và có quyền phê duyệt toàn bộ phạm vi theo chính sách tổ chức, họ có thể hợp lệ chọn một receiver mới do mình quản lý. Hệ thống cần ghi đúng quyết định đó; không nên nhầm hành vi được cho phép với việc chứng minh mọi actor đều có quyền tương tự.
+If the same person has permission to configure and to approve the full scope under organizational policy, they may legitimately choose a new receiver they manage. The system must record that decision accurately; allowed behavior must not be confused with proving every actor has similar rights.
 
-## 11. Duy trì ownership khi tài khoản và hạ tầng thay đổi
+## 11. Maintaining ownership when accounts and infrastructure change
 
-### 11.1. Tên miền hoặc receiver có thể đổi quyền kiểm soát
+### 11.1. Domains or receivers can change control
 
-Một tên miền có thể hết hạn, một tài khoản SaaS có thể bị đóng hoặc một tuyến nhận có thể được gán lại. Bằng chứng thu được lúc đăng ký không bảo đảm quan hệ đó đúng mãi mãi.
+A domain can expire, a SaaS account can be closed, or a receiving route can be reassigned. Proof obtained at registration time does not guarantee that the relationship remains true forever.
 
-Chính sách duy trì có thể dựa trên thời hạn bằng chứng, thay đổi cấu hình, thông báo chuyển giao, tín hiệu bất thường và mức nhạy cảm của dữ liệu. Cần xác định khi nào yêu cầu xác minh lại, khi nào tạm ngừng và ai có quyền khôi phục.
+Maintenance policies may be based on evidence expiration, configuration changes, transfer notifications, anomalous signals, and data sensitivity. It must be defined when re-verification is required, when to suspend, and who is authorized to restore.
 
-Không khẳng định một tần suất xác minh cố định phù hợp cho mọi tích hợp. Điều quan trọng là hệ thống có chính sách rõ, chủ sở hữu chịu trách nhiệm và hành vi khi không xác minh lại được.
+Do not claim a single fixed verification frequency fits all integrations. What matters is that the system has clear policies, an accountable owner, and defined behavior when re-verification fails.
 
-Một endpoint trả lại HTTP thành công sau thời gian dài lỗi không tự chứng minh chủ kiểm soát vẫn là người cũ. Nếu lý do tạm ngừng liên quan takeover hoặc chuyển tài khoản, khôi phục cần đánh giá lại các bằng chứng liên quan.
+An endpoint returning HTTP success after a long period of failures does not automatically prove the controlling owner is still the same party. If the suspension reason relates to takeover or account transfer, restoration requires re-evaluating relevant evidence.
 
-### 11.2. Khóa tài khoản và thu hồi quyền
+### 11.2. Account lockouts and permission revocation
 
-Khi tenant bị khóa hoặc tích hợp bị thu hồi, quyết định đó phải được phản ánh trong việc cấp phép gửi, không chỉ trong giao diện quản trị.
+When a tenant is locked or an integration is revoked, that decision must be reflected in send authorization, not only in the management UI.
 
-Nếu quyền của một nhân viên bị thu hồi nhưng endpoint là tích hợp hợp lệ của tổ chức, hệ thống có thể tiếp tục cho endpoint hoạt động theo chính sách. Nếu endpoint dựa trên một ủy quyền cá nhân đã hết hiệu lực, cần xử lý khác.
+If an employee's permissions are revoked but the endpoint is a valid organizational integration, the system may keep the endpoint operating according to policy. If the endpoint relies on an expired personal delegation, it must be handled differently.
 
-Phải mô hình hóa rõ endpoint thuộc tổ chức, tài khoản tích hợp hay ủy quyền cá nhân. Không mặc định quyền của người tạo và vòng đời endpoint luôn giống nhau.
+Clearly model whether an endpoint belongs to the organization, an integration account, or a personal delegation. Do not assume the creator's permissions and the endpoint's lifecycle are always identical.
 
-### 11.3. Xóa endpoint không xóa nghĩa vụ truy vết
+### 11.3. Deleting an endpoint does not delete traceability obligations
 
-Xóa khỏi giao diện không nên làm mất quan hệ tenant, revision, delivery và bằng chứng đã gửi. Cần lưu dữ liệu hoặc dấu mốc đủ theo chính sách lưu giữ và quyền truy cập để xử lý callback, điều tra và khiếu nại.
+Removing from the UI must not erase relationships among tenant, revision, delivery, and sent evidence. Sufficient data or markers must be retained according to retention and access policies to handle callbacks, investigations, and disputes.
 
-Message cũ không được tự tạo lại một endpoint đã thu hồi. Không tái sử dụng định danh theo cách khiến delivery cũ trỏ vào một recipient mới.
+Old messages must not recreate a revoked endpoint. Do not reuse identifiers in a way that causes old deliveries to point to a new recipient.
 
-Dữ liệu còn lưu sau khi xóa cũng cần kiểm soát truy cập. Giữ lịch sử không có nghĩa cho mọi nhân viên xem payload và secret cũ.
+Data retained after deletion also requires access control. Retaining history does not mean letting every employee view old payloads and secrets.
 
-## 12. Audit và chỉ số giúp phát hiện chuyển hướng trái phép
+## 12. Audit and metrics to help detect unauthorized redirection
 
-### 12.1. Những quyết định cần truy vết
+### 12.1. Decisions requiring traceability
 
-Một hồ sơ thay đổi nên liên kết được:
+A change record should link:
 
-- Tenant, endpoint ID, revision trước và sau.
-- Actor, căn cứ quyền và người phê duyệt nếu có.
-- Loại thay đổi: URL, tài khoản receiver, event scope, khóa hoặc trạng thái.
-- Đích đã được kiểm tra, loại bằng chứng và thời điểm xác minh.
-- Challenge ID, kết quả và nguyên nhân thất bại; không ghi nonce thô không cần thiết.
-- Quyết định kích hoạt, tạm ngừng, thu hồi và mốc hiệu lực.
-- Delivery hoặc migration chịu tác động và các attempt đã được cấp phép.
+- Tenant, endpoint ID, before and after revisions.
+- Actor, authorization basis, and approver if applicable.
+- Change type: URL, receiver account, event scope, key, or state.
+- Checked destination, evidence type, and verification timestamp.
+- Challenge ID, outcome, and failure reason; do not unnecessarily log raw nonces.
+- Activation, suspension, revocation decisions, and effective timestamp.
+- Affected deliveries or migrations and authorized attempts.
 
-Với delivery, cần biết đích và revision đã được cho phép, không chỉ URL hiện tại của endpoint. Nếu cấu hình đã đổi nhiều lần, một dòng log ghi `endpointId` rồi tra cấu hình mới nhất sẽ không tái dựng đúng quá khứ.
+For deliveries, it is necessary to know the authorized destination and revision, not just the endpoint's current URL. If configuration has changed multiple times, a log line recording `endpointId` and looking up the latest configuration will not accurately reconstruct the past.
 
-Ghi thay đổi cấu hình và audit hoặc outbox bền vững trong giao dịch phù hợp. Quyền quản lý endpoint không nên bao gồm quyền sửa lịch sử phê duyệt hay xóa dấu vết chuyển hướng.
+Write configuration changes and audit or durable outbox records in the appropriate transaction. Endpoint management permissions should not include permission to alter approval history or delete redirection trails.
 
-### 12.2. Tránh biến log thành nguồn rò dữ liệu
+### 12.2. Avoid turning logs into a data leak source
 
-URL có thể chứa token hoặc định danh nhạy cảm. Payload webhook có thể có dữ liệu cá nhân. Cần giới hạn chi tiết được ghi, che secret và dùng tham chiếu khi đủ cho điều tra.
+URLs may contain tokens or sensitive identifiers. Webhook payloads may contain personal data. Limit logged details, mask secrets, and use references when sufficient for investigation.
 
-Log lỗi từ receiver cũng là dữ liệu không tin cậy: giới hạn độ dài và không đưa nguyên phản hồi vào giao diện quản trị theo cách có thể thực thi nội dung.
+Error logs from receivers are also untrusted data: bound their length and do not render raw responses in the admin UI in a way that could execute content.
 
-### 12.3. Chỉ số có ý nghĩa
+### 12.3. Meaningful metrics
 
-Có thể theo dõi:
+What can be tracked:
 
-- Số lần thay recipient hoặc event scope theo actor và tenant.
-- Số endpoint hoạt động với bằng chứng cần kiểm tra lại theo chính sách.
-- Số challenge bị dùng sai revision, quá hạn hoặc lặp lại.
-- Số request bị chặn bởi chính sách đích mạng, kể cả trong bước xác minh.
-- Số delivery đang chờ cho revision đã tạm ngừng hoặc thu hồi.
-- Số attempt được cấp phép sai sau mốc ngừng đã công bố.
-- Số lần replay hoặc migration và kết quả đối soát trước khi chuyển.
+- Number of recipient or event scope changes by actor and tenant.
+- Number of active endpoints with evidence needing re-verification per policy.
+- Number of challenges used on the wrong revision, expired, or replayed.
+- Number of requests blocked by network destination policy, including during verification.
+- Number of pending deliveries for suspended or revoked revisions.
+- Number of attempts erroneously authorized after a published stop boundary.
+- Number of replays or migrations and reconciliation results prior to transfer.
 
-Một tỷ lệ delivery thành công cao không chứng minh dữ liệu đã tới đúng người nhận. Ownership và phạm vi được phép cần có kiểm tra riêng.
+A high delivery success rate does not prove data reached the right recipient. Ownership and authorized scope require separate verification.
 
-## 13. Ma trận kiểm thử quyền, bằng chứng và cuộc đua
+## 13. Test matrix for permissions, evidence, and races
 
-Các tình huống sau là đề xuất kiểm thử khi xây dựng hệ thống, không phải báo cáo kiểm thử đã chạy trong tài liệu này.
+The following scenarios are suggested tests when building a system, not a report of tests already run in this document.
 
-| Tình huống | Kết quả cần kiểm chứng |
+| Scenario | Outcome to verify |
 |---|---|
-| Actor sửa endpoint của tenant khác | Từ chối ở mọi đường quản trị, xác minh, xoay khóa và replay |
-| Actor chỉ được xem trạng thái | Không thể đổi URL, đọc secret hoặc kích hoạt |
-| Client gửi trạng thái đã xác minh | Không chấp nhận thay cho bằng chứng hệ thống |
-| Challenge đúng nonce nhưng sai endpoint hoặc revision | Không chứng nhận cấu hình khác |
-| Challenge đã dùng hoặc hết hạn | Không kích hoạt lại quyền xác minh |
-| Receiver chỉ phản chiếu request | Không được coi là bằng chứng quyền cấu hình nếu không đáp ứng giao thức đã chọn |
-| Hai path thuộc hai tài khoản trên cùng host | Không suy từ kiểm soát một path ra quyền nhận ở path khác |
-| Hai tenant dùng cùng nhà cung cấp SaaS | Hỗ trợ liên kết hợp lệ mà không lẫn tài khoản, secret hoặc dữ liệu |
-| URL có userinfo hoặc host đánh lừa kiểm tra chuỗi | Parser và chính sách đích xác định đúng host thực tế |
-| Redirect tới đích khác | Không tự chuyển dữ liệu hoặc bằng chứng sang nơi chưa được cho phép |
-| DNS thay đổi sang đích nội bộ | Kết nối thực tế bị chặn theo chính sách, không chỉ kiểm tra lúc đăng ký |
-| Có đích IPv6 hoặc biểu diễn IP ngoài trường hợp quen thuộc | Chính sách mạng bao phủ đầy đủ các dạng được client hỗ trợ |
-| Sửa URL khi challenge cũ đang xử lý | Kết quả cũ không đánh dấu revision mới đã xác minh |
-| Hai người cùng thay event scope | Không ghi đè âm thầm hoặc tự mở rộng quyền nhận dữ liệu |
-| Retry sau khi URL đổi | Không tự dùng recipient mới cho delivery gắn với revision cũ |
-| Tạm ngừng đua với worker cấp phép gửi | Kết quả phù hợp thứ tự hiệu lực đã công bố |
-| Attempt đã được cấp phép trước thu hồi | Được theo dõi theo hợp đồng, không hứa thu hồi dữ liệu đã gửi |
-| Migration gặp delivery chưa rõ kết quả | Không mặc định gửi mới như thể nơi cũ chưa xử lý |
-| Xoay khóa hoặc chuyển receiver | Không lộ hoặc tự cấp secret của recipient cũ cho bên mới |
-| Message cũ đến sau khi xóa endpoint | Không hồi sinh endpoint hoặc trỏ vào recipient khác |
-| Webhook nhận có chữ ký đúng nhưng liên kết sai tenant | Không áp sự kiện vào đối tượng mà payload tự chọn |
+| Actor edits another tenant's endpoint | Rejected across all management, verification, key rotation, and replay paths |
+| Actor only allowed to view status | Cannot change URL, read secrets, or activate |
+| Client submits verified state | Not accepted in place of system evidence |
+| Challenge with right nonce but wrong endpoint or revision | Does not certify another configuration |
+| Used or expired challenge | Does not re-trigger verification approval |
+| Receiver merely echoes the request | Not treated as proof of configuration rights if it does not satisfy the chosen protocol |
+| Two paths belonging to two accounts on the same host | Do not infer permission to receive on one path from control of another |
+| Two tenants using the same SaaS provider | Supports valid linking without mixing accounts, secrets, or data |
+| URL with userinfo or host tricking string checks | Parser and destination policy identify the true target host |
+| Redirect to another destination | Does not automatically forward data or evidence to an unauthorized place |
+| DNS changes to an internal destination | Actual connection is blocked by policy, not only checked at registration |
+| IPv6 or unusual IP representations | Network policy covers all forms supported by the client |
+| Editing URL while old challenge is in progress | Old result does not mark the new revision as verified |
+| Two users edit event scope concurrently | No silent overwrite or unintended expansion of data reception rights |
+| Retry after URL change | Does not automatically use the new recipient for a delivery bound to an old revision |
+| Suspension racing with send-authorizing worker | Outcome matches the published effective order |
+| Attempt authorized before revocation | Tracked per contract; does not promise recalling already-sent data |
+| Migration encountering delivery with unknown outcome | Does not by default resend as if the old destination never processed it |
+| Key rotation or receiver transfer | Does not leak or automatically grant the old recipient's secret to the new party |
+| Old message arriving after endpoint deletion | Does not resurrect the endpoint or point to a different recipient |
+| Incoming webhook with valid signature but bound to wrong tenant | Does not apply event to an object arbitrarily chosen by the payload |
 
-Kiểm thử đua tranh cần chủ động điều khiển thứ tự, chẳng hạn giữ tiến trình xác minh sau khi đọc revision, đổi URL rồi cho kết quả cũ ghi về; hoặc giữ worker trước điểm cấp phép, thu hồi endpoint rồi cho worker tiếp tục.
+Concurrency tests need active ordering control—for example, pausing the verification process after reading the revision, changing the URL, and then letting the old result write back; or holding a worker before the authorization point, revoking the endpoint, and then letting the worker continue.
 
-Với mạng, dùng receiver giả lập và môi trường kiểm thử được kiểm soát để tạo redirect, thay đổi phân giải và phản hồi chậm. Không thử gửi dữ liệu khách hàng hoặc dò hệ thống nội bộ thật để kiểm tra một chính sách.
+For networking, use mock receivers and a controlled test environment to create redirects, resolution changes, and slow responses. Do not try sending real customer data or probing real internal systems to test a policy.
 
-Kết quả cần đánh giá là recipient, tenant, revision và phạm vi dữ liệu thực tế được cấp phép, không chỉ HTTP status hoặc việc nút xác minh chuyển màu xanh.
+The outcomes to evaluate are the actual recipient, tenant, revision, and data scope authorized—not merely the HTTP status or whether the verification button turned green.
 
-## 14. Các thiết kế thường làm sai ownership
+## 14. Designs that commonly get ownership wrong
 
-- **Lưu URL và một cờ `verified` dùng mãi:** không biết bằng chứng chứng nhận cấu hình nào.
-- **Tin người biết endpoint ID:** bỏ qua quyền theo đối tượng và tenant.
-- **Cho quyền sửa nhãn đồng nghĩa quyền thay recipient:** mở đường chuyển dữ liệu ngoài phạm vi được cấp.
-- **Coi HTTP thành công hoặc echo nonce là bằng chứng đủ cho mọi mô hình:** nhầm khả năng phản hồi với quyền cấu hình nơi nhận.
-- **Coi kiểm soát domain là kiểm soát mọi tài khoản và path:** sai với hạ tầng nhiều người quản trị hoặc SaaS nhiều tenant.
-- **Xác minh trước bằng request tới mọi URL rồi mới kiểm tra an toàn mạng:** bước xác minh đã trở thành tác nhân truy cập ngoài phạm vi.
-- **Tự dùng URL mới nhất khi retry:** đưa dữ liệu cũ tới recipient chưa được cấp quyền cho delivery đó.
-- **Mang phê duyệt và secret cũ sang recipient mới:** bỏ qua ranh giới chuyển giao.
-- **Chỉ thu hồi ở giao diện:** worker và queue vẫn có thể cấp phép gửi.
-- **Tin chữ ký webhook thay cho liên kết tài khoản và tenant:** xác thực nguồn nhưng áp sự kiện vào sai chủ thể.
-- **Xóa lịch sử khi xóa endpoint:** không còn cơ sở xác định dữ liệu đã tới đâu.
+- **Storing a URL and a perpetual `verified` flag:** unknown which configuration the evidence certified.
+- **Trusting anyone who knows the endpoint ID:** bypasses object-level and tenant-level authorization.
+- **Treating label-edit permission as recipient-change permission:** opens a path to divert data outside the granted scope.
+- **Treating HTTP success or nonce echo as sufficient proof for every model:** confuses responsiveness with permission to configure the destination.
+- **Treating domain control as control over every account and path:** fails with multi-admin infrastructure or multi-tenant SaaS.
+- **Verifying first by requesting any URL and checking network safety afterward:** the verification step itself becomes an out-of-scope access agent.
+- **Automatically using the latest URL on retry:** sends old data to a recipient not authorized for that delivery.
+- **Carrying over old approvals and secrets to a new recipient:** ignores transfer boundaries.
+- **Revoking only in the UI:** workers and queues can still authorize sending.
+- **Trusting a webhook signature in place of account and tenant binding:** authenticates the source but applies the event to the wrong subject.
+- **Deleting history when deleting an endpoint:** leaves no basis to determine where data went.
 
-## 15. Câu hỏi tự đánh giá
+## 15. Self-assessment questions
 
-1. Hệ thống của bạn tách quyền quản lý endpoint, bằng chứng kiểm soát receiver và quyền nhận dữ liệu như thế nào?
-2. Bằng chứng đang gắn với domain, path, tài khoản SaaS hay toàn bộ revision cấu hình? Có suy rộng quá phạm vi đã chứng minh không?
-3. Nếu URL đổi trong lúc xác minh hoặc retry, điều gì ngăn dữ liệu bị chuyển sang đích mới ngoài quyết định đã được cấp phép?
-4. Bước kiểm tra kết nối có cùng giới hạn đích mạng, redirect và dữ liệu với luồng gửi thật không?
-5. Tạm ngừng hoặc thu hồi có hiệu lực tại điểm cấp phép gửi nào? Những attempt đã được cấp phép được quản lý ra sao?
-6. Endpoint dùng chung nhiều tenant có liên kết tài khoản và secret độc lập, hoặc một mô hình tương đương bảo vệ được quyền của từng tenant không?
-7. Với webhook nhận vào, bạn xác định tenant từ liên kết có thẩm quyền hay từ một trường do bên gửi tự khai?
+1. How does your system separate endpoint management rights, proof of receiver control, and data reception authorization?
+2. Is evidence bound to a domain, path, SaaS account, or the entire configuration revision? Does it generalize beyond what was proven?
+3. If the URL changes during verification or retry, what prevents data from being diverted to the new destination outside an authorized decision?
+4. Does the connectivity check step share the same network destination, redirect, and data restrictions as the real sending flow?
+5. At which send-authorization point does suspension or revocation take effect? How are already-authorized attempts managed?
+6. Do multi-tenant shared endpoints have independent account bindings and secrets, or an equivalent model that protects each tenant's rights?
+7. For incoming webhooks, do you determine the tenant from an authoritative binding or from a self-declared field sent by the caller?
 
-Một endpoint được quản lý đúng cần có chuỗi liên kết rõ ràng từ tenant, actor và quyền dữ liệu tới receiver, revision và từng lần cấp phép gửi. Ownership phải được duy trì trong suốt vòng đời, kể cả khi đổi người quản trị, đổi nơi nhận, retry hoặc thu hồi tích hợp.
+A properly managed endpoint needs a clear chain of links from tenant, actor, and data permissions to receiver, revision, and each send authorization. Ownership must be maintained throughout the lifecycle, including across administrator changes, destination changes, retries, or integration revocations.

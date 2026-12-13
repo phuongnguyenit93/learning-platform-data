@@ -1,93 +1,93 @@
-# Support escalation: chuyển cấp hỗ trợ an toàn cho thao tác nghiệp vụ
+# Support escalation: Safe Support Escalation for Business Operations
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Support escalation là quá trình chuyển một yêu cầu hỗ trợ đến người hoặc nhóm có đủ chuyên môn, trách nhiệm và quyền hạn để xử lý. Trong chương **Support Operations**, chủ đề này tập trung vào việc ngăn quy trình hỗ trợ trở thành đường vòng để bỏ qua phê duyệt, sửa giá, thao tác sai quyền hoặc thực hiện một giao dịch nhiều lần.
+Support escalation is the process of routing a support request to a person or team with the required expertise, accountability, and authority to handle it. Within the **Support Operations** chapter, this topic focuses on preventing support workflows from becoming a bypass to skip approvals, alter prices, act without proper authorization, or execute a transaction multiple times.
 
-Bài học thuộc module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`. Trọng tâm là bảo vệ quy tắc nghiệp vụ khi con người can thiệp qua công cụ nội bộ: business invariants, state machine, quyền theo đối tượng, transaction, idempotency và kiểm thử tình huống tấn công logic.
+This lesson belongs to the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module. The focus is on protecting business rules when humans intervene via internal tools: business invariants, state machines, object-level authorization, transactions, idempotency, and logic-attack scenario testing.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt chuyển cấp chuyên môn, chuyển cấp quyền phê duyệt và chuyển cấp sự cố bảo mật.
-- Thiết kế hồ sơ chuyển cấp có bằng chứng, phạm vi đối tượng và người chịu trách nhiệm rõ ràng.
-- Ràng buộc phê duyệt với đúng hành động và dữ liệu đã được xem xét.
-- Giữ các bất biến nghiệp vụ khi nhân viên hỗ trợ thao tác đồng thời hoặc gửi lại yêu cầu.
-- Xử lý timeout, quyền khẩn cấp và đóng hồ sơ mà vẫn giữ được khả năng đối soát.
+- Distinguish specialist escalation, approval-authority escalation, and security incident escalation.
+- Design escalation records with clear evidence, object scope, and accountable owners.
+- Bind approvals to the exact action and reviewed data.
+- Preserve business invariants when support staff act concurrently or resubmit requests.
+- Handle timeouts, emergency access, and case closure while retaining reconcilability.
 
-Các vai trò, hạn mức và thời hạn dưới đây là thiết kế minh họa cho một hệ thống thương mại điện tử. Khi áp dụng, tổ chức phải xác định chính sách của mình; không coi các con số trong bài là chuẩn bắt buộc.
+The roles, limits, and timelines below are illustrative designs for an e-commerce system. In practice, each organization must define its own policies; do not treat the numbers in this lesson as mandatory standards.
 
-## 2. Vì sao chuyển cấp hỗ trợ có thể tạo ra lỗ hổng logic?
+## 2. Why Can Support Escalation Create Logic Vulnerabilities?
 
-Một khách hàng báo rằng đơn hàng đã hủy nhưng chưa nhận được tiền hoàn. Nhân viên tuyến đầu nhìn thấy trạng thái “đang xử lý”, còn khách hàng gửi ảnh ứng dụng ngân hàng để khẳng định chưa nhận tiền. Nhân viên đề nghị cấp trên “hoàn lại cho nhanh”.
+A customer reports that a cancelled order has not been refunded. Frontline staff see a "processing" status, while the customer sends a banking app screenshot asserting they have not received the funds. The agent asks a supervisor to "re-issue the refund quickly."
 
-Có ít nhất ba khả năng khác nhau:
+There are at least three distinct possibilities:
 
-1. Lệnh hoàn chưa được tạo, nên có thể cần tạo một lệnh hợp lệ.
-2. Lệnh hoàn đã gửi nhưng hệ thống chưa nhận kết quả, nên cần tra cứu và đối soát.
-3. Lệnh hoàn đã thành công, còn giao diện hoặc kỳ sao kê chưa phản ánh kết quả, nên tạo thêm lệnh sẽ gây thiệt hại.
+1. The refund command was never created, so creating a valid command may be needed.
+2. The refund command was sent, but the system has not received the outcome yet, so lookup and reconciliation are needed.
+3. The refund already succeeded, while the UI or statement cycle has not reflected it yet, so creating another command will cause financial loss.
 
-Nếu người tiếp nhận chỉ dựa vào lời kể hoặc ảnh chụp, quy trình hỗ trợ có thể biến một tình huống chưa rõ kết quả thành khoản hoàn thứ hai. Việc người thao tác có tài khoản nội bộ không chứng minh rằng hành động đó hợp lệ.
+If the handler relies solely on verbal claims or screenshots, the support workflow can turn an undetermined outcome into a duplicate refund. The fact that the operator holds an internal account does not prove the action is valid.
 
-| Tình huống gây sức ép | Sai lầm dễ xảy ra | Điều cần bảo vệ |
+| Pressure Situation | Common Mistake | What Must Be Protected |
 | --- | --- | --- |
-| Khách hàng nói quản lý đã đồng ý | Bỏ qua bản ghi phê duyệt | Phê duyệt phải được xác minh trong hệ thống |
-| Nhân viên tuyến đầu nhờ người có quyền cao thao tác hộ | Mượn quyền của người nhận chuyển cấp | Quyền phải gắn với hành động, đối tượng và trách nhiệm thực tế |
-| Hai nhân viên nhận hai ticket của cùng một đơn | Mỗi người tạo một khoản hoàn | Hạn mức và trạng thái phải được kiểm tra đồng thời ở backend |
-| Khách hàng đổi tài khoản nhận tiền trong lúc chờ duyệt | Dùng phê duyệt cũ cho đích nhận mới | Thay dữ liệu quan trọng phải làm mất hiệu lực phê duyệt cũ |
-| Khách hàng liên tục yêu cầu gặp cấp cao hơn | Tìm người sẵn sàng bỏ qua quy trình | Lịch sử và quyết định phải theo cùng hồ sơ nghiệp vụ |
-| Sự cố diện rộng làm tăng số yêu cầu | Cấp quyền rộng hoặc dùng script tùy ý | Thu hẹp thao tác, kiểm soát tác động và đối soát theo lô |
+| Customer claims a manager already agreed | Skipping the approval record | Approvals must be verified inside the system |
+| Frontline staff asks a higher-privileged person to act on their behalf | Borrowing the escalation recipient's authority | Permissions must bind to the action, object, and actual accountability |
+| Two agents pick up two tickets for the same order | Each agent creates a refund | Limits and state must be checked concurrently on the backend |
+| Customer changes payout account while awaiting approval | Reusing the old approval for the new destination | Changing critical data must invalidate prior approvals |
+| Customer repeatedly demands a higher manager | Hunting for someone willing to bypass process | History and decisions must follow the same business case |
+| Widespread incident increases request volume | Granting broad permissions or running ad-hoc scripts | Narrow operations, control impact, and reconcile in batches |
 
-Một ranh giới cần giữ rõ: mức độ khẩn cấp quyết định tốc độ phối hợp; nó không tự tạo ra quyền thay đổi tiền, trạng thái hay người nhận.
+One boundary must stay clear: urgency determines coordination speed; it does not grant authority to alter money, state, or recipients.
 
-## 3. Chọn đúng loại chuyển cấp và người nhận
+## 3. Choosing the Right Escalation Type and Recipient
 
-### 3.1. Ba hướng chuyển cấp
+### 3.1. Three Escalation Paths
 
-**Chuyển cấp chuyên môn** áp dụng khi tuyến đầu không đủ khả năng chẩn đoán. Ví dụ, nhóm thanh toán kiểm tra vì sao webhook chưa được ghi nhận. Chuyển cấp này có thể chỉ cần quyền xem dữ liệu đã che thông tin nhạy cảm.
+**Specialist escalation** applies when frontline staff lack diagnostic capability. For example, the payments team checks why a webhook was not recorded. This escalation may require only permission to view masked data.
 
-**Chuyển cấp phê duyệt nghiệp vụ** áp dụng khi hành động hợp lệ nhưng vượt phạm vi quyết định của người tiếp nhận. Ví dụ, một khoản bồi hoàn cần người có thẩm quyền xác nhận. Người duyệt chịu trách nhiệm cho quyết định trong phạm vi được giao.
+**Business-approval escalation** applies when the action is valid but exceeds the intake handler's decision authority. For instance, a goodwill reimbursement needs confirmation from an authorized person. The approver is accountable for the decision within their granted scope.
 
-**Chuyển cấp bảo mật hoặc gian lận** áp dụng khi có dấu hiệu giả mạo, chiếm tài khoản, đổi người thụ hưởng bất thường, nhiều tài khoản cùng yêu cầu lợi ích hoặc nhân viên nội bộ có hành vi đáng ngờ. Nhóm bảo mật/gian lận quyết định biện pháp kiểm soát tương ứng; nhóm hỗ trợ không tự kết luận dựa trên cảm tính.
+**Security or fraud escalation** applies when there are signs of impersonation, account takeover, anomalous beneficiary changes, multiple accounts claiming benefits together, or suspicious insider behavior. The security/fraud team decides appropriate controls; support staff do not make ad-hoc conclusions by intuition.
 
-Một hồ sơ có thể cần cả ba hướng. Khi đó phải có một người điều phối chính, còn từng nhóm nhận nhiệm vụ cụ thể. Chuyển ticket qua nhiều hàng đợi mà không có người nhận trách nhiệm sẽ làm mất thời gian và dễ phát sinh thao tác chồng chéo.
+A single case may need all three paths. In that situation, there must be one primary coordinator while each team accepts specific tasks. Bouncing a ticket across queues without an accountable owner wastes time and easily triggers overlapping actions.
 
-### 3.2. Ma trận trách nhiệm minh họa
+### 3.2. Illustrative Responsibility Matrix
 
-| Vai trò | Trách nhiệm chính | Phạm vi thao tác minh họa |
+| Role | Primary Responsibility | Illustrative Operation Scope |
 | --- | --- | --- |
-| Hỗ trợ L1 | Tiếp nhận, xác minh theo quy trình, thu thập bằng chứng | Xem trạng thái đã che dữ liệu; tạo đề nghị |
-| Hỗ trợ L2 | Phân tích luồng và đối chiếu hồ sơ | Đề xuất hành động trong tenant và nhóm hồ sơ được giao |
-| Người duyệt nghiệp vụ | Đánh giá tính hợp lệ và hạn mức | Duyệt hoặc từ chối một đề nghị cụ thể |
-| Nhóm thanh toán | Xác minh kết quả tiền và xử lý đối soát | Tra cứu nhà cung cấp; thực hiện lệnh qua dịch vụ được kiểm soát |
-| Kỹ thuật trực | Chẩn đoán lỗi ứng dụng và phục hồi luồng | Sửa lỗi hoặc chạy tác vụ phục hồi đã định nghĩa |
-| Bảo mật/gian lận | Đánh giá dấu hiệu lạm dụng | Áp dụng biện pháp hạn chế trong phạm vi được cấp |
-| Người điều phối hồ sơ | Theo dõi chủ sở hữu, thời hạn và kết quả | Điều phối; quyền điều phối không tự bao gồm quyền duyệt tiền |
+| L1 Support | Intake, verify per procedure, gather evidence | View masked status; create proposals |
+| L2 Support | Analyze flows and cross-check records | Propose actions within assigned tenant and case group |
+| Business Approver | Evaluate validity and limits | Approve or reject a specific proposal |
+| Payments Team | Verify money outcomes and handle reconciliation | Query provider; execute commands via controlled service |
+| On-Call Engineering | Diagnose app bugs and recover flows | Fix bugs or run defined recovery jobs |
+| Security/Fraud | Assess abuse signals | Apply restrictions within granted scope |
+| Case Coordinator | Track owner, deadlines, and outcomes | Coordinate; coordination permission does not include money approval |
 
-Tên nhóm không đủ để cấp quyền. Một kỹ sư có khả năng truy cập hệ thống vẫn phải có quyền phù hợp nếu muốn tạo giao dịch hoàn tiền. Một quản lý ngoài tenant hoặc ngoài hạn mức cũng không trở thành người duyệt hợp lệ chỉ nhờ chức danh.
+Team names alone are insufficient to grant permissions. An engineer with system access must still hold appropriate authorization to create a refund transaction. Likewise, a manager outside the tenant or above their limit does not become a valid approver merely by title.
 
-Backend cần kiểm tra quyền đối với từng yêu cầu và từng đối tượng, áp dụng quyền tối thiểu và từ chối khi không có chính sách cho phép. Đây là các nguyên tắc nền được nêu trong [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+The backend must check permissions on every request and every object, apply least privilege, and deny when no allowing policy exists. These foundational principles are stated in the [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-## 4. Hồ sơ chuyển cấp: dữ liệu đủ dùng và có nguồn tin cậy
+## 4. Escalation Record: Sufficient, Trustworthy Data
 
-Một hồ sơ tốt phải giúp người nhận trả lời được: ai yêu cầu, liên quan đến đối tượng nào, muốn thay đổi gì, bằng chứng nào đã được xác minh và ai đang chịu trách nhiệm.
+A good record must let the recipient answer: who requested, which object is involved, what change is desired, which evidence has been verified, and who is currently accountable.
 
-| Nhóm dữ liệu | Nội dung nên có | Yêu cầu kiểm soát |
+| Data Group | Recommended Contents | Control Requirements |
 | --- | --- | --- |
-| Định danh hồ sơ | `caseId`, mã yêu cầu liên quan, người phụ trách | Có thể liên kết các ticket cùng vấn đề |
-| Phạm vi | Tenant, khách hàng, đơn hàng, giao dịch thanh toán | Lấy từ dữ liệu được backend kiểm tra quyền |
-| Xác minh người yêu cầu | Phương thức, thời điểm, mức bảo đảm, kết quả | Tách quyền sở hữu tài khoản khỏi quyền quyết định giao dịch |
-| Mô tả vấn đề | Hành vi quan sát, thời điểm, trạng thái kỳ vọng | Phân biệt dữ kiện đã kiểm chứng với lời khai |
-| Lịch sử | Lệnh đã tạo, lần thử trước, kết quả bên ngoài | Tra cứu trước khi tạo hành động mới |
-| Hành động đề nghị | Loại thao tác, số tiền, tiền tệ, đối tượng, lý do | Có cấu trúc; không chỉ là mô tả tự do |
-| Rủi ro và định tuyến | Dấu hiệu gian lận, tác động, nhóm nhận | Không để khách hàng tự quyết định mức rủi ro |
-| Quyết định | Người duyệt, phiên bản đề nghị, thời hạn, lý do | Lưu trong hệ thống; có thể thu hồi |
-| Bằng chứng | Tham chiếu log, chứng từ, mã đối soát | Phân quyền riêng và giới hạn dữ liệu nhạy cảm |
+| Case identity | `caseId`, related request IDs, assignee | Can link tickets sharing the same issue |
+| Scope | Tenant, customer, order, payment transaction | Derived from backend-authorized data |
+| Requester verification | Method, timestamp, assurance level, outcome | Separate account ownership from transaction decision authority |
+| Issue description | Observed behavior, timestamp, expected state | Distinguish verified facts from statements |
+| History | Created commands, prior attempts, external outcomes | Look up before creating any new action |
+| Proposed action | Operation type, amount, currency, target, reason | Structured; not merely free-form text |
+| Risk and routing | Fraud signals, impact, receiving team | Never let customers self-determine risk level |
+| Decision | Approver, proposal version, expiration, reason | Persisted in system; revocable |
+| Evidence | Log references, documents, reconciliation IDs | Separate access control and limit sensitive data |
 
-Ảnh chụp do khách hàng gửi là dữ liệu đầu vào cần đánh giá. Kết quả thanh toán nên được đối chiếu với sổ giao dịch và kênh xác thực của nhà cung cấp. Một số điện thoại ghi trong ticket cũng không tự trở thành kênh xác minh tin cậy.
+Customer-submitted screenshots are input data to evaluate. Payment outcomes should be checked against the transaction ledger and authenticated provider channels. A phone number typed in a ticket does not automatically become a trusted verification channel.
 
-Khi nghi ngờ chiếm tài khoản, chuyển sang quy trình khôi phục hoặc điều tra được thiết kế riêng. Không yêu cầu khách hàng gửi mật khẩu, OTP hoặc token cho nhân viên hỗ trợ. Nếu cần xác minh tăng cường, khách hàng thực hiện trên giao diện chính thức; nhân viên chỉ nhận kết quả phù hợp với quyền của mình.
+When account takeover is suspected, route to a dedicated recovery or investigation workflow. Never ask customers to send passwords, OTPs, or tokens to support staff. If step-up verification is required, the customer completes it on an official interface; staff receive only the outcome permitted by their role.
 
-Thông tin chuyển cấp có thể được tóm tắt như sau; các mã định danh đều là giả lập:
+Escalation info can be summarized as follows; all identifiers are synthetic:
 
 ```json
 {
@@ -111,107 +111,107 @@ Thông tin chuyển cấp có thể được tóm tắt như sau; các mã đị
 }
 ```
 
-Ví dụ này chọn đối soát khoản đang chờ. Nó chưa đề nghị một khoản hoàn mới. Giá trị tenant và payment trong hồ sơ phải được backend xác thực quan hệ; việc chúng xuất hiện trong JSON không tạo ra sự tin cậy.
+This example chooses to reconcile the pending item. It does not yet propose a new refund. Tenant and payment values in the record must have their relationships validated by the backend; their presence in JSON creates no trust.
 
-## 5. Phân loại mức độ khẩn cấp và điều kiện chuyển cấp
+## 5. Classifying Urgency and Escalation Conditions
 
-Cần phân biệt **tác động vận hành** với **rủi ro của hành động**. Một sự cố khiến nhiều khách hàng không xem được trạng thái có tác động lớn, trong khi một yêu cầu duy nhất đổi người nhận tiền vẫn có thể có rủi ro cao.
+Distinguish **operational impact** from **action risk**. An outage preventing many customers from viewing status has high operational impact, whereas a single request changing a payout beneficiary can still carry high risk.
 
-| Trường hợp minh họa | Định tuyến | Hành động trước mắt |
+| Illustrative Case | Routing | Immediate Action |
 | --- | --- | --- |
-| Câu hỏi trạng thái, dữ liệu nhất quán | L1 hoặc L2 | Giải thích trạng thái trong phạm vi được phép |
-| Trạng thái nội bộ lệch với nhà cung cấp | Thanh toán và kỹ thuật | Đối soát; ngăn lệnh bù trùng nếu kết quả chưa rõ |
-| Đề nghị vượt hạn mức người tiếp nhận | Người duyệt phù hợp | Giữ đề nghị ở trạng thái chờ duyệt |
-| Đổi người thụ hưởng hoặc nghi ngờ chiếm tài khoản | Bảo mật/gian lận và nghiệp vụ | Xác minh tăng cường; hạn chế hành động nhạy cảm theo chính sách |
-| Nhiều hồ sơ có cùng lỗi hoàn tiền | Điều phối sự cố, thanh toán và kỹ thuật | Gom dấu hiệu thành sự cố chung; bảo toàn lịch sử từng giao dịch |
-| Nghi ngờ nhân viên lạm dụng | Kênh điều tra nội bộ được phân quyền | Hạn chế tiết lộ; bảo toàn bằng chứng và đánh giá quyền truy cập |
+| Status question, consistent data | L1 or L2 | Explain status within permitted scope |
+| Internal state diverges from provider | Payments and engineering | Reconcile; block duplicate compensating commands while outcome is unknown |
+| Proposal exceeds handler's limit | Appropriate approver | Keep proposal in pending-approval state |
+| Beneficiary change or suspected takeover | Security/fraud and business | Step-up verification; restrict sensitive actions per policy |
+| Multiple cases sharing same refund bug | Incident coordinator, payments, engineering | Group signals into shared incident; preserve per-transaction history |
+| Suspected staff abuse | Authorized internal investigation channel | Restrict disclosure; preserve evidence and review access rights |
 
-Điều kiện chuyển cấp nên là quy tắc có thể quan sát: vượt hạn mức, thiếu bằng chứng tin cậy, trạng thái không xác định, có tranh chấp hoặc phát hiện mâu thuẫn quyền sở hữu. Không nên chỉ dựa vào việc khách hàng nhắc đến một người có chức vụ.
+Escalation conditions should be observable rules: exceeding limits, lacking trusted evidence, unknown state, disputes, or conflicting ownership. They should not be triggered simply because a customer name-drops a titled executive.
 
-SLA cần xác định thời hạn phản hồi, thời hạn người nhận xác nhận tiếp quản và tuyến dự phòng khi quá hạn. Nếu chưa có người đủ quyền, hồ sơ tiếp tục chờ hoặc áp dụng biện pháp hạn chế đã được phép. Tự động duyệt vì sắp quá SLA sẽ tạo một đường khai thác có thể dự đoán.
+SLAs must define response deadlines, recipient takeover deadlines, and fallback routes on breach. If no authorized person is available, the case continues waiting or applies permitted containment measures. Auto-approving because an SLA is about to breach creates a predictable exploitation path.
 
-## 6. Các bất biến phải giữ qua mọi cấp hỗ trợ
+## 6. Invariants to Maintain Across All Support Tiers
 
-Business invariant là điều kiện phải luôn đúng sau mỗi thay đổi hợp lệ. Với hệ thống hoàn tiền trong bài, có thể định nghĩa:
+A business invariant is a condition that must always hold after every valid mutation. For the refund system in this lesson, we can define:
 
-### 6.1. Đúng đối tượng và đúng phạm vi
+### 6.1. Right Object and Right Scope
 
-Người thao tác phải được phép thực hiện hành động trên đúng tenant, hồ sơ và giao dịch. Backend phải kiểm tra quan hệ giữa các đối tượng, thay vì chỉ kiểm tra rằng từng mã định danh tồn tại.
+The operator must be authorized to perform the action on the exact tenant, case, and transaction. The backend must verify relationships among objects rather than merely checking that each ID exists.
 
-Ví dụ, quyền xem `CASE-205` không cho phép gắn một giao dịch của tenant khác vào hồ sơ đó. Quyền xem giao dịch cũng không tự bao gồm quyền hoàn tiền.
+For example, permission to view `CASE-205` does not allow attaching a transaction from another tenant to that case. Permission to view a transaction also does not implicitly include permission to refund it.
 
-### 6.2. Không vượt số tiền có thể hoàn
+### 6.2. Never Exceed Refundable Amount
 
-Trong mô hình đơn giản chưa có tranh chấp hoặc điều chỉnh khác:
-
-```text
-đã hoàn thành công + đang giữ chỗ cho các lệnh chưa kết thúc
-    + số tiền hoàn mới <= số tiền đã thu
-```
-
-Với số liệu ở phần trước, số tiền còn có thể đặt chỗ là:
+In a simplified model without disputes or other adjustments:
 
 ```text
-1.200.000 - 300.000 - 200.000 = 700.000 VND
+confirmed refunds + reserved for unfinished commands
+    + new refund amount <= captured amount
 ```
 
-Khoản 200.000 VND đang chờ vẫn chiếm hạn mức. Không tự giải phóng nó chỉ vì một lần gọi bị timeout. Trong hệ thống thực tế, công thức phải bao gồm các khoản tranh chấp, điều chỉnh và hạn chế khác theo mô hình sổ cái của sản phẩm.
+Using the earlier figures, the remaining reservable amount is:
 
-Tiền phải có tiền tệ đi kèm và được biểu diễn bằng kiểu số phù hợp, chẳng hạn số nguyên theo đơn vị nhỏ nhất hoặc kiểu decimal có quy tắc rõ ràng. Không cộng hoặc so sánh tiền khác tiền tệ; không dùng số thực nhị phân cho quyết định hạn mức.
+```text
+1,200,000 - 300,000 - 200,000 = 700,000 VND
+```
 
-### 6.3. Phê duyệt độc lập theo chính sách
+The pending 200,000 VND still consumes capacity. Never release it automatically just because one call timed out. In real systems, the formula must include disputes, adjustments, and other holds per the product's ledger model.
 
-Trong thiết kế minh họa, người tạo đề nghị không được duyệt đề nghị của mình. Hai tài khoản thuộc cùng một nhân viên vẫn phải được xem là cùng người cho quy tắc này. Backend kiểm tra định danh nhân sự ổn định và quan hệ phân công, thay vì chỉ so sánh tên đăng nhập.
+Money must carry its currency and be represented by an appropriate numeric type, such as integers in the smallest unit or decimal types with explicit rules. Never add or compare amounts across currencies; never use binary floating-point numbers for limit decisions.
 
-Người thực thi có thể là người tạo đề nghị nếu chính sách cho phép, nhưng phải có quyền thực thi còn hiệu lực. Tách người đề nghị và người duyệt không đồng nghĩa mọi hệ thống luôn cần ba người khác nhau.
+### 6.3. Independent Approval Per Policy
 
-### 6.4. Phê duyệt gắn với dữ liệu cụ thể
+In the illustrative design, the proposal creator cannot approve their own proposal. Two accounts belonging to the same employee must still count as the same person for this rule. The backend checks stable personnel identity and assignment relationships rather than merely comparing usernames.
 
-Một phê duyệt phải tham chiếu ít nhất đến:
+The executor may be the proposer if policy allows, provided they hold valid execution authority. Separating proposer and approver does not mean every system always needs three distinct people.
+
+### 6.4. Approvals Bind to Specific Data
+
+An approval must reference at least:
 
 ```text
 commandId + commandVersion + tenantId + targetId + action
-+ amount + currency + destination + điều kiện áp dụng + thời hạn
++ amount + currency + destination + applicable conditions + expiration
 ```
 
-Đổi số tiền, đích nhận hoặc hành động phải tạo phiên bản mới và yêu cầu xem xét lại. Nếu dùng digest để kiểm tra nội dung, backend phải tự xây dựng digest từ biểu diễn chuẩn hóa và xác thực bản ghi phê duyệt; một chuỗi hash do client gửi không chứng minh điều gì.
+Changing the amount, destination, or action must create a new version and require re-review. If using a digest to verify content, the backend must build the digest itself from a canonical representation and validate the approval record; a hash string sent by the client proves nothing.
 
-### 6.5. Một hành động nghiệp vụ không tạo nhiều hiệu ứng do gửi lại
+### 6.5. One Business Action Does Not Produce Multiple Effects on Retry
 
-Một lệnh hoàn có định danh ổn định xuyên suốt từ công cụ hỗ trợ đến hệ thống thanh toán. Gửi lại cùng lệnh chỉ trả về tiến độ hoặc kết quả đã có. Đồng thời, quy tắc nghiệp vụ phải ngăn việc tạo hai lệnh khác nhau cho cùng một nghĩa vụ hoàn duy nhất.
+A refund command carries a stable identifier all the way from the support tool to the payment system. Resending the same command returns only existing progress or outcomes. Simultaneously, business rules must prevent creating two distinct commands for the same single refund obligation.
 
-Tính duy nhất của nghĩa vụ phải được định nghĩa rõ, ví dụ theo mã hạng mục hoàn của một yêu cầu trả hàng. Chỉ đặt unique theo `paymentId` sẽ quá chặt nếu hệ thống cho phép nhiều lần hoàn một phần hợp lệ.
+Uniqueness of the obligation must be clearly defined, e.g., by return-request line item ID. Putting a unique constraint solely on `paymentId` would be too strict if the system allows multiple valid partial refunds.
 
-### 6.6. Có thể truy nguyên quyết định và kết quả
+### 6.6. Decisions and Outcomes Are Traceable
 
-Mỗi thay đổi nhạy cảm phải liên kết được với người đề nghị, người duyệt, người thực thi, quyền đã dùng, phiên bản chính sách và kết quả thực tế. Đóng ticket không làm mất hiệu lực yêu cầu lưu vết hoặc xóa lịch sử tài chính.
+Every sensitive mutation must link to the proposer, approver, executor, permissions used, policy version, and actual outcome. Closing a ticket does not invalidate retention requirements or erase financial history.
 
-Có thể cho phép ngoại lệ đối với một chính sách sản phẩm nếu đã định nghĩa một hành động ngoại lệ riêng, chẳng hạn cấp tín dụng thiện chí từ ngân sách được duyệt. Hành động đó vẫn cần hạn mức và hạch toán riêng; không sửa giá cũ hoặc làm sai tổng tiền để biểu diễn ngoại lệ.
+Exceptions to a product policy may be allowed if a dedicated exception action is defined, such as issuing goodwill credit from an approved budget. That action still needs its own limits and separate accounting; never edit old prices or corrupt totals to represent an exception.
 
-## 7. State machine: tách hồ sơ hỗ trợ khỏi lệnh nghiệp vụ
+## 7. State Machine: Separating Support Cases from Business Commands
 
-Hồ sơ hỗ trợ mô tả công việc của con người. Lệnh nghiệp vụ mô tả một thay đổi có hiệu ứng trên hệ thống. Hai đối tượng này cần vòng đời riêng.
+A support case describes human work. A business command describes a state-changing effect in the system. These two objects require separate lifecycles.
 
-Một hồ sơ có thể đi qua `OPEN → TRIAGED → ESCALATED → IN_PROGRESS → RESOLVED → CLOSED`. Việc mở lại hồ sơ cho phép tiếp tục trao đổi, không tự tạo lại lệnh hoàn tiền đã thực hiện.
+A case can move through `OPEN → TRIAGED → ESCALATED → IN_PROGRESS → RESOLVED → CLOSED`. Reopening a case allows continued communication; it does not automatically re-execute an already completed refund command.
 
-State machine minh họa cho lệnh nhạy cảm:
+Illustrative state machine for a sensitive command:
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PENDING_APPROVAL: Xác minh và gửi đề nghị
-    PENDING_APPROVAL --> APPROVED: Người có thẩm quyền duyệt
-    PENDING_APPROVAL --> REJECTED: Từ chối có lý do
-    APPROVED --> NEEDS_REVIEW: Đổi dữ liệu hoặc tiền điều kiện
-    NEEDS_REVIEW --> PENDING_APPROVAL: Gửi phiên bản mới
-    APPROVED --> EXPIRED: Hết thời hạn trước thực thi
-    APPROVED --> REVOKED: Thu hồi trước thực thi
-    APPROVED --> EXECUTING: Kiểm tra và giữ chỗ thành công
-    EXECUTING --> SUCCEEDED: Xác nhận thành công
-    EXECUTING --> FAILED_CONFIRMED: Xác nhận không có hiệu ứng
-    EXECUTING --> RECONCILING: Chưa xác định kết quả
-    RECONCILING --> SUCCEEDED: Đối soát thành công
-    RECONCILING --> FAILED_CONFIRMED: Đối soát xác nhận thất bại
+    DRAFT --> PENDING_APPROVAL: Verify and submit proposal
+    PENDING_APPROVAL --> APPROVED: Authorized approver approves
+    PENDING_APPROVAL --> REJECTED: Rejected with reason
+    APPROVED --> NEEDS_REVIEW: Data or preconditions changed
+    NEEDS_REVIEW --> PENDING_APPROVAL: Submit new version
+    APPROVED --> EXPIRED: Expired before execution
+    APPROVED --> REVOKED: Revoked before execution
+    APPROVED --> EXECUTING: Checked and reserved successfully
+    EXECUTING --> SUCCEEDED: Confirmed succeeded
+    EXECUTING --> FAILED_CONFIRMED: Confirmed no effect
+    EXECUTING --> RECONCILING: Outcome undetermined
+    RECONCILING --> SUCCEEDED: Reconciled succeeded
+    RECONCILING --> FAILED_CONFIRMED: Reconciled confirmed failed
     SUCCEEDED --> [*]
     FAILED_CONFIRMED --> [*]
     REJECTED --> [*]
@@ -219,31 +219,31 @@ stateDiagram-v2
     REVOKED --> [*]
 ```
 
-Điều kiện chuyển trạng thái phải được thực thi phía server. Giao diện chỉ hiển thị lựa chọn phù hợp; việc ẩn nút không bảo vệ được API. OWASP cũng khuyến nghị giữ đúng thứ tự các bước, bảo vệ dữ liệu đã được cấp phép và kiểm tra quyền giao dịch ngay trước thực thi trong [Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
+Transition conditions must be enforced server-side. The UI only displays eligible options; hiding buttons does not protect the API. OWASP likewise recommends preserving step ordering, protecting authorized data, and checking transaction authorization right before execution in the [Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
 
-Cần định nghĩa rõ các chuyển trạng thái có tranh chấp:
+Contested state transitions must be explicitly defined:
 
-- Nếu đề nghị bị sửa trước khi bắt đầu thực thi, phê duyệt cũ mất hiệu lực.
-- Nếu quyền bị thu hồi trước điểm kiểm tra thực thi, hệ thống từ chối lệnh.
-- Nếu việc thu hồi đến sau khi lệnh đã được chấp nhận và gửi ra ngoài, không thể giả định rằng hiệu ứng bên ngoài đã dừng. Phải theo dõi kết quả và dùng nghiệp vụ hủy hoặc bù trừ nếu có.
-- `FAILED_CONFIRMED` chỉ dùng khi có bằng chứng không phát sinh hiệu ứng. Timeout hoặc mất kết nối chưa đủ để kết luận như vậy.
+- If a proposal is modified before execution starts, prior approval becomes invalid.
+- If permissions are revoked before the execution check point, the system rejects the command.
+- If revocation arrives after the command has been accepted and dispatched externally, it cannot be assumed the external effect stopped. Track the outcome and use cancellation or compensation flows if available.
+- `FAILED_CONFIRMED` is used only with proof that no effect occurred. Timeouts or dropped connections are insufficient for that conclusion.
 
-Mốc chấp nhận thực thi là quyết định kỹ thuật cần được tài liệu hóa. Các dịch vụ phải thống nhất mốc đó để tránh việc một màn hình hiển thị “đã thu hồi” trong khi một hệ thống khác vẫn âm thầm gửi giao dịch.
+The execution acceptance boundary is an engineering decision that must be documented. Services must agree on that boundary to avoid one screen showing "revoked" while another system silently dispatches the transaction.
 
-## 8. Thiết kế công cụ hỗ trợ và quyền tạm thời
+## 8. Designing Support Tools and Temporary Grants
 
-Công cụ hỗ trợ nên cung cấp các hành động có ý nghĩa nghiệp vụ rõ ràng, ví dụ `requestRefund`, `approveRefund`, `reconcileRefund` hoặc `freezeSensitiveChanges`. Tránh một chức năng sửa tùy ý mọi trường của đơn hàng hoặc một tham số chung như `skipValidation=true`.
+Support tools should expose clear business-meaningful actions, such as `requestRefund`, `approveRefund`, `reconcileRefund`, or `freezeSensitiveChanges`. Avoid an endpoint that edits arbitrary order fields or a generic `skipValidation=true` parameter.
 
-Mỗi hành động cần kiểm tra đồng thời:
+Every action must simultaneously check:
 
 ```text
-người thao tác + hành động + tenant + đối tượng + trạng thái hiện tại
-+ hạn mức + phân công + phê duyệt + thời hạn quyền
+actor + action + tenant + object + current state
++ limits + assignment + approval + permission expiration
 ```
 
-Backend lấy danh tính nhân viên từ phiên xác thực hoặc ngữ cảnh dịch vụ đáng tin cậy. Không dùng `actorId`, `approvedBy` hay vai trò do client gửi làm căn cứ cấp quyền. Nếu dịch vụ nội bộ gọi thay, cần giữ được cả danh tính dịch vụ và nhân viên khởi tạo.
+The backend obtains the staff identity from the authenticated session or trusted service context. Never use `actorId`, `approvedBy`, or roles sent by the client as authorization grounds. If an internal service calls on someone's behalf, preserve both the service identity and the initiating staff member.
 
-Với quyền cấp tạm thời, một grant có thể chứa phạm vi như sau:
+For temporary privileges, a grant might carry scope such as:
 
 ```json
 {
@@ -259,33 +259,33 @@ Với quyền cấp tạm thời, một grant có thể chứa phạm vi như sa
 }
 ```
 
-Grant này chỉ minh họa cấu trúc. Quyền cuối cùng vẫn phụ thuộc trạng thái hiện tại, phê duyệt và số tiền còn có thể hoàn. Cơ chế hết hạn phải được kiểm tra ở backend; đóng tab trình duyệt hoặc ẩn nút không thu hồi được quyền đã phát hành.
+This grant merely illustrates structure. Final authorization still depends on current state, approvals, and remaining refundable amount. Expiration must be checked on the backend; closing a browser tab or hiding a button does not revoke issued authority.
 
-Nếu hệ thống dùng cache quyền, cần xác định độ trễ thu hồi được chấp nhận. Với hành động tiền có rủi ro cao, thiết kế này yêu cầu kiểm tra trạng thái grant có thẩm quyền ngay tại điểm chấp nhận lệnh, thay vì chỉ tin vào một token còn hạn nhưng quyền đã bị thu hồi.
+If the system caches permissions, define acceptable revocation latency. For high-risk monetary actions, this design requires checking authoritative grant status right at the command acceptance point rather than trusting a non-expired token whose underlying grant was revoked.
 
-## 9. Thực thi an toàn: transaction, giữ chỗ và idempotency
+## 9. Safe Execution: Transactions, Reservations, and Idempotency
 
-### 9.1. Một ticket không phải là một giao dịch cơ sở dữ liệu
+### 9.1. A Ticket Is Not a Database Transaction
 
-Quy trình chuyển cấp có thể kéo dài hàng giờ. Không giữ transaction hoặc khóa cơ sở dữ liệu trong suốt thời gian chờ duyệt. Lưu đề nghị và phê duyệt thành các bản ghi bền vững, sau đó mở transaction ngắn khi chấp nhận thực thi.
+An escalation workflow can span hours. Do not hold database transactions or locks open while waiting for approval. Persist proposals and approvals as durable records, then open a short transaction when accepting execution.
 
-Trong transaction đó, hệ thống cần kiểm tra lại các dữ liệu có thể thay đổi, giữ chỗ hạn mức, tạo bản ghi thực thi và ghi sự kiện chờ gửi. Kiểm tra số dư lúc tạo ticket không thay thế được kiểm tra ở thời điểm này.
+Inside that transaction, the system must re-check mutable data, reserve limits, create the execution record, and write the outbox event. Balance checks made when creating the ticket do not substitute for checking at this moment.
 
-### 9.2. Mã giả Java cho điểm chấp nhận lệnh
+### 9.2. Java Pseudocode for the Command Acceptance Point
 
-Đoạn sau minh họa ranh giới trách nhiệm, không phải mã có thể chạy độc lập. Các repository phải thực hiện khóa hoặc cập nhật có điều kiện và ràng buộc uniqueness thật trong cơ sở dữ liệu.
+The snippet below illustrates responsibility boundaries, not standalone runnable code. Repositories must implement real database locking or conditional updates and uniqueness constraints.
 
 ```java
 ExecutionReceipt executeApprovedRefund(UUID commandId, StaffPrincipal actor) {
     return transactions.required(() -> {
-        // Nạp các đối tượng liên quan từ quan hệ đã lưu phía server.
-        // Khóa theo cùng một thứ tự trong mọi luồng thay đổi liên quan.
+        // Load related objects from server-stored relationships.
+        // Lock in the exact same order across all related mutation flows.
         ExecutionContext ctx = repository.lockContextInFixedOrder(commandId);
         Instant now = clock.instant();
 
         authorization.requireScopedExecution(actor, ctx, now);
 
-        // Gửi lại cùng command không tạo thêm giao dịch.
+        // Resending the same command does not create an extra transaction.
         if (ctx.command().hasExecution()) {
             return executions.currentReceipt(ctx.command().executionId());
         }
@@ -295,11 +295,11 @@ ExecutionReceipt executeApprovedRefund(UUID commandId, StaffPrincipal actor) {
         approvals.requireIndependentRequesterAndApprover(ctx);
         businessRules.requireRefundAllowed(ctx);
 
-        // Bao gồm các reservation chưa kết thúc khi tính hạn mức.
+        // Include unfinished reservations when calculating limits.
         Reservation reservation = ledger.reserveRefundWithinLimit(ctx);
         Execution execution = executions.createUniqueForCommand(ctx);
 
-        // Cùng transaction với reservation và bản ghi execution.
+        // Same transaction as reservation and execution record.
         outbox.appendRefundRequested(execution, reservation, ctx);
         ctx.command().markExecuting(execution.id());
         audit.appendAcceptedExecution(actor, ctx, execution, now);
@@ -309,81 +309,81 @@ ExecutionReceipt executeApprovedRefund(UUID commandId, StaffPrincipal actor) {
 }
 ```
 
-`authorization.requireScopedExecution` phải kiểm tra cả quyền hiện tại và liên kết hồ sơ–tenant–giao dịch. `requireValidForCurrentVersion` kiểm tra trạng thái duyệt, người duyệt, phạm vi thẩm quyền, thời hạn và dữ liệu được duyệt. `requireRefundAllowed` kiểm tra các điều kiện nghiệp vụ như tranh chấp hoặc trạng thái thanh toán.
+`authorization.requireScopedExecution` must check both current permissions and the case–tenant–transaction linkage. `requireValidForCurrentVersion` checks approval status, approver, authority scope, expiration, and approved data. `requireRefundAllowed` checks business conditions such as disputes or payment state.
 
-Mọi luồng làm thay đổi số tiền có thể hoàn phải tham gia cùng cơ chế đồng bộ hóa. Khóa mỗi bản ghi lệnh là chưa đủ khi hai lệnh khác nhau cùng tác động lên một khoản thanh toán. Có thể dùng khóa bản ghi tổng hợp, cập nhật có điều kiện hoặc mức cô lập phù hợp, nhưng phải chứng minh được bất biến dưới thao tác đồng thời.
+All flows that alter refundable amounts must participate in the same synchronization mechanism. Locking only the command record is insufficient when two different commands affect the same payment. Aggregate record locks, conditional updates, or appropriate isolation levels may be used, provided the invariant is proven under concurrency.
 
-Nếu ràng buộc duy nhất bị tranh chấp, transaction thất bại phải được rollback. Khi thử lại, chạy lại toàn bộ quyết định bằng trạng thái mới; không tiếp tục dùng các giá trị đã đọc từ transaction thất bại.
+If a unique constraint faces contention, the failed transaction must roll back. On retry, re-run the entire decision using fresh state; never continue using values read from a failed transaction.
 
-### 9.3. Giao tiếp với nhà cung cấp và trạng thái chưa rõ
+### 9.3. Provider Communication and Unknown States
 
-Không giữ transaction nội bộ trong lúc gọi mạng đến nhà cung cấp thanh toán. Transaction đầu tiên ghi reservation, execution và outbox. Worker đọc outbox rồi gửi lệnh ra ngoài.
+Never hold internal transactions open during network calls to a payment provider. The first transaction records the reservation, execution, and outbox. A worker reads the outbox and dispatches externally.
 
-Worker cần:
+The worker must:
 
-1. Dùng định danh thực thi ổn định làm cơ sở cho khóa idempotency phía nhà cung cấp, nếu nhà cung cấp hỗ trợ.
-2. Dùng lại khóa đó cho các lần thử của cùng một thực thi; không tạo khóa mới theo mỗi lần nhấn nút hoặc mỗi ticket.
-3. Xử lý việc outbox được giao lại nhiều lần và nhiều worker cùng hoạt động.
-4. Xác minh callback, đối chiếu giao dịch và chống ghi nhận lại cùng một kết quả.
-5. Trong transaction cập nhật kết quả, chuyển reservation sang khoản đã hoàn hoặc giải phóng khi đã xác nhận không có hiệu ứng.
+1. Use a stable execution identifier as the basis for the provider-side idempotency key, if supported by the provider.
+2. Reuse that same key across attempts for the same execution; never generate new keys per button click or per ticket.
+3. Handle duplicate outbox deliveries and multiple concurrent workers.
+4. Verify callbacks, reconcile transactions, and prevent recording the same outcome twice.
+5. In an outcome-update transaction, convert the reservation to a refunded amount or release it once confirmed no effect occurred.
 
-Outbox giúp giữ nhất quán giữa thay đổi nội bộ và ý định gửi sự kiện. Nó không tự bảo đảm rằng hệ thống bên ngoài chỉ tạo đúng một hiệu ứng. Phải xem hợp đồng idempotency của nhà cung cấp, phạm vi khóa và thời gian họ lưu khóa.
+An outbox preserves consistency between internal mutations and the intent to emit an event. It does not by itself guarantee the external system creates only one effect. Review the provider's idempotency contract, key scope, and key retention duration.
 
-Nếu đã vượt thời gian lưu khóa, gửi lại cùng chuỗi khóa có thể không còn được nhà cung cấp coi là trùng. Khi chưa xác định kết quả, ưu tiên tra cứu theo tham chiếu giao dịch và đối soát. Với nhà cung cấp thiếu cả khả năng chống trùng lẫn tra cứu đáng tin cậy, cần một quy trình xử lý riêng; không hứa bảo đảm “exactly once” chỉ nhờ backend nội bộ.
+Once the key retention window expires, resending the same key string may no longer be treated as duplicate by the provider. When outcomes are uncertain, prioritize lookup by transaction reference and reconciliation. For providers lacking both deduplication and reliable lookup, a dedicated handling procedure is needed; do not promise "exactly once" solely from the internal backend.
 
-### 9.4. Hai lớp chống trùng
+### 9.4. Two Layers of Deduplication
 
-| Lớp | Ngăn điều gì? | Ví dụ |
+| Layer | What Does It Prevent? | Example |
 | --- | --- | --- |
-| Trùng truyền tải hoặc gửi lại lệnh | Một lệnh được thực hiện nhiều lần | Gửi lại `commandId` đã có execution trả về kết quả hiện tại |
-| Trùng nghĩa vụ nghiệp vụ | Nhiều lệnh khác nhau đòi cùng một quyền lợi | Hai ticket cùng tham chiếu một hạng mục hoàn chỉ được tiêu thụ nghĩa vụ đó một lần |
+| Transport or command retry duplicates | One command executed multiple times | Resending a `commandId` that already has an execution returns the current outcome |
+| Business obligation duplicates | Multiple distinct commands claiming the same entitlement | Two tickets referencing one refund line item can consume that obligation only once |
 
-Nếu API nhận khóa idempotency từ client, khóa phải có phạm vi rõ và gắn với nội dung yêu cầu đã chuẩn hóa. Cùng khóa nhưng khác nội dung phải bị từ chối. Client đổi khóa không được phép vượt qua bất biến tiền hoặc ràng buộc của nghĩa vụ hoàn.
+If the API accepts an idempotency key from clients, the key must have explicit scope and bind to canonicalized request content. Same key with different content must be rejected. Clients rotating keys must never bypass monetary invariants or refund-obligation constraints.
 
-## 10. Quy trình xử lý xuyên suốt một hồ sơ
+## 10. End-to-End Case Handling Workflow
 
-Giả sử khách hàng của `TENANT-A` đề nghị hoàn thêm 700.000 VND cho khoản thanh toán 1.200.000 VND. Sổ nội bộ ghi 300.000 VND đã hoàn và 200.000 VND đang chờ.
+Suppose a customer in `TENANT-A` requests an additional 700,000 VND refund on a 1,200,000 VND payment. The internal ledger records 300,000 VND refunded and 200,000 VND pending.
 
-**Bước 1 — Tiếp nhận và xác minh.** L1 xác minh qua kênh hỗ trợ chính thức, xác định đúng payment và gắn các ticket liên quan vào một hồ sơ điều phối. Nhân viên ghi rõ 200.000 VND chưa có kết luận, không ghi thành “thất bại” chỉ dựa trên phản ánh của khách hàng.
+**Step 1 — Intake and Verification.** L1 verifies via the official support channel, identifies the right payment, and links related tickets to one coordination case. Staff clearly record the 200,000 VND as inconclusive, never marking it "failed" based solely on customer claims.
 
-**Bước 2 — Chuyển cấp chẩn đoán.** Nhóm thanh toán tra cứu lệnh đang chờ. Nếu giao dịch đó đã thành công, hệ thống ghi nhận kết quả đúng một lần. Nếu xác nhận thất bại không có hiệu ứng, giải phóng reservation theo quy tắc đã thiết kế.
+**Step 2 — Diagnostic Escalation.** The payments team looks up the pending command. If that transaction succeeded, the system records the outcome once. If confirmed failed with no effect, release the reservation per designed rules.
 
-**Bước 3 — Xác định hành động mới.** Nếu nhu cầu hoàn thêm vẫn hợp lệ, L2 tạo một đề nghị có số tiền, tiền tệ, nghĩa vụ hoàn và đích nhận cụ thể. Backend tính lại hạn mức. Nếu còn yếu tố chưa rõ có thể ảnh hưởng đến quyền hoàn, đề nghị phải chờ làm rõ theo chính sách.
+**Step 3 — Define New Action.** If additional refund need remains valid, L2 drafts a proposal with specific amount, currency, refund obligation, and destination. The backend recalculates limits. If unresolved factors could affect refund eligibility, the proposal must wait for clarification per policy.
 
-**Bước 4 — Phê duyệt.** Người có thẩm quyền xem dữ liệu được chụp cho phiên bản đề nghị, kiểm tra bằng chứng và quyết định. Phê duyệt ghi rõ phiên bản, thời hạn và điều kiện. Khách hàng đổi yêu cầu sau bước này sẽ dẫn đến xem xét lại.
+**Step 4 — Approval.** An authorized person reviews the captured snapshot for the proposal version, inspects evidence, and decides. Approval records the version, expiration, and conditions. If the customer changes the request afterward, re-review is triggered.
 
-**Bước 5 — Chấp nhận thực thi.** Backend kiểm tra quyền hiện tại và bất biến trong transaction ngắn, giữ chỗ hạn mức rồi tạo execution duy nhất. Nếu nhân viên khác vừa tiêu thụ hạn mức, đề nghị phải được đánh giá lại; không thực thi bằng số dư cũ.
+**Step 5 — Execution Acceptance.** The backend checks current permissions and invariants in a short transaction, reserves limits, and creates a unique execution. If another agent just consumed the limit, the proposal must be re-evaluated; never execute using stale balances.
 
-**Bước 6 — Theo dõi kết quả.** Worker gửi lệnh, nhận kết quả hoặc đưa sang đối soát. Nhân viên hỗ trợ xem tiến độ của execution đã có, thay vì tạo execution mới để “thử cho chắc”.
+**Step 6 — Outcome Tracking.** A worker sends the command, receives the outcome, or routes to reconciliation. Support staff view the progress of the existing execution rather than creating a new execution "just to be safe."
 
-**Bước 7 — Giải quyết và đóng hồ sơ.** Chỉ thông báo kết quả đã được xác minh. Nếu còn giao dịch chưa rõ, hồ sơ cần tiếp tục theo dõi hoặc liên kết rõ với hồ sơ đối soát có người nhận trách nhiệm. Tiêu chí đóng phải tránh để khoản chờ bị mất theo dõi.
+**Step 7 — Resolution and Case Closure.** Communicate only verified outcomes. If an undetermined transaction remains, the case must continue tracking or explicitly link to a reconciliation case with an accountable owner. Closure criteria must ensure pending items are never dropped from tracking.
 
-Một thông báo phù hợp khi kết quả chưa rõ có thể là: “Yêu cầu hoàn của giao dịch này đang được đối soát. Nhóm thanh toán đã tiếp nhận hồ sơ CASE-205. Chúng tôi sẽ cập nhật khi xác minh được kết quả.” Nội dung gửi ra ngoài không cần tiết lộ quy tắc phát hiện gian lận hoặc dữ liệu của nhân viên khác.
+An appropriate message when the outcome is unknown might be: "Your refund request for this transaction is under reconciliation. Our payments team has received case CASE-205. We will update you once the result is verified." External messages need not disclose fraud detection rules or other staff members' details.
 
-## 11. Break-glass: quyền khẩn cấp có phạm vi
+## 11. Break-Glass: Scoped Emergency Access
 
-Break-glass là cơ chế cấp quyền khẩn cấp được thiết kế trước cho tình huống đặc biệt. Với bài này, cơ chế đó chỉ cấp các hành động đã xác định, theo hồ sơ hoặc sự cố cụ thể và trong thời gian ngắn.
+Break-glass is a pre-designed emergency privilege mechanism for exceptional situations. For this lesson, it grants only defined actions, scoped to specific cases or incidents, for a short duration.
 
-Ví dụ, sự cố hoàn tiền trùng có thể cần cho người trực quyền tạm dừng worker của một luồng thanh toán hoặc chặn tạo lệnh mới trong phạm vi bị ảnh hưởng. Quyền tạm dừng không đồng nghĩa được sửa sổ cái, đổi người thụ hưởng hoặc xóa audit.
+For example, a duplicate-refund incident might require granting the on-call engineer authority to pause a payment-flow worker or block new command creation within the affected scope. Pause authority does not mean editing the ledger, changing beneficiaries, or deleting audit logs.
 
-Một yêu cầu break-glass cần ghi:
+A break-glass request must record:
 
-- Tình huống, ảnh hưởng và lý do cần quyền khẩn cấp.
-- Người sử dụng, phạm vi tài nguyên, hành động được phép và thời điểm hết hạn.
-- Cơ chế xác thực tăng cường theo chính sách và bên chịu trách nhiệm cho phép.
-- Kế hoạch theo dõi kết quả, thu hồi và rà soát sau sự cố.
+- Situation, impact, and reason emergency access is required.
+- User, resource scope, permitted actions, and expiration timestamp.
+- Strengthened authentication mechanism per policy and the authorizing party.
+- Plan for outcome monitoring, revocation, and post-incident review.
 
-Trong thiết kế minh họa, hoàn tiền vẫn cần phê duyệt độc lập; có thể định tuyến nhanh đến người duyệt trực thay vì bỏ bước duyệt. Nếu tổ chức cho phép một số hành động bảo vệ được thực hiện trước rồi rà soát sau, cần liệt kê chính xác các hành động đó và điều kiện áp dụng. Quyền ngoại lệ không được suy rộng sang thao tác tiền.
+In the illustrative design, refunds still require independent approval; route rapidly to an on-call approver rather than dropping approval. If an organization allows certain protective actions to run first and be reviewed afterward, list those exact actions and conditions explicitly. Exception privileges must never generalize to monetary mutations.
 
-Khi không có người đủ thẩm quyền, có thể tiếp tục thu thập bằng chứng hoặc dùng biện pháp hạn chế đã được cho phép. Một tài khoản dùng chung, mật khẩu chia sẻ hoặc truy cập database tùy ý sẽ làm mất khả năng quy trách nhiệm và không phải là thiết kế break-glass phù hợp cho quy trình này.
+When no authorized person is available, continue collecting evidence or apply already-permitted containment measures. Shared accounts, shared passwords, or arbitrary database access destroy accountability and are not suitable break-glass designs for this workflow.
 
-Sau sự cố, thu hồi quyền ở hệ thống cấp quyền, xác minh quyền thực tế đã hết hiệu lực, kiểm kê các hành động đã thực hiện và đối soát tác động. Đóng ticket sự cố không thay thế được các bước này.
+After the incident, revoke access in the authorization system, verify effective permissions have expired, inventory actions taken, and reconcile impact. Closing the incident ticket does not substitute for these steps.
 
-## 12. Audit và bằng chứng để truy nguyên quyết định
+## 12. Audits and Evidence to Trace Decisions
 
-Lịch sử chat và ghi chú ticket giải thích ngữ cảnh, nhưng backend cần audit có cấu trúc cho các quyết định nhạy cảm. Các sự kiện quan trọng gồm tạo hoặc sửa đề nghị, phê duyệt, từ chối, thu hồi quyền, chấp nhận thực thi, đối soát và ghi nhận kết quả.
+Chat transcripts and ticket notes explain context, while the backend needs structured audits for sensitive decisions. Key events include creating or editing proposals, approvals, rejections, permission revocations, execution acceptance, reconciliation, and outcome recording.
 
-Ví dụ một sự kiện giả lập:
+Illustrative synthetic event:
 
 ```json
 {
@@ -408,60 +408,60 @@ Ví dụ một sự kiện giả lập:
 }
 ```
 
-`ACCEPTED` cho biết hệ thống đã nhận thực thi; nó chưa khẳng định tiền đã hoàn. Kết quả thành công cần một sự kiện riêng dựa trên xác nhận có thẩm quyền.
+`ACCEPTED` indicates the system accepted execution; it does not confirm the money was refunded. Confirmed success requires a separate event based on authoritative confirmation.
 
-OWASP khuyến nghị log đủ thông tin về thời điểm, nơi phát sinh, chủ thể và hành động, đồng thời loại bỏ hoặc bảo vệ thông tin nhạy cảm như mật khẩu, token và dữ liệu thanh toán trong [Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+OWASP recommends logging sufficient details on when, where, who, and what happened, while stripping or protecting sensitive info such as passwords, tokens, and payment details in the [Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
 
-Áp dụng vào quy trình này:
+Applying this to our workflow:
 
-- Lưu các mã tham chiếu cần thiết; giới hạn quyền xem dữ liệu theo tenant và chức trách.
-- Không sao chép toàn bộ hội thoại hoặc chứng từ nhạy cảm vào mọi sự kiện.
-- Chuẩn hóa trường lý do và xử lý dữ liệu đầu vào để tránh giả mạo dòng log.
-- Bảo vệ kho audit trước sửa/xóa trái phép, đồng bộ thời gian và giữ liên kết giữa các hệ thống.
-- Ghi nhận cả hành động bị từ chối, đặc biệt khi cố đổi đối tượng hoặc bỏ qua thứ tự.
+- Store necessary reference IDs; restrict data viewing by tenant and role.
+- Do not copy entire conversations or sensitive documents into every event.
+- Normalize reason fields and sanitize inputs to prevent log-line forging.
+- Protect the audit store against unauthorized modification/deletion, synchronize clocks, and maintain cross-system correlation.
+- Log denied actions as well, especially attempts to swap objects or bypass ordering.
 
-Bản ghi từ chối nằm trong transaction bị rollback sẽ bị mất nếu không có cơ chế ghi riêng. Thiết kế audit cần phân biệt sự kiện đi cùng thay đổi đã commit với sự kiện từ chối không có thay đổi nghiệp vụ.
+Denial records inside a rolled-back transaction are lost without a separate write mechanism. Audit design must distinguish events tied to committed mutations from denial events without business mutations.
 
-Đối với thao tác tiền trong ví dụ, nếu không thể lưu bền vững bản ghi audit bắt buộc cùng quyết định chấp nhận, transaction phải thất bại. Nếu chỉ hệ thống phân tích log tập trung tạm ngừng nhưng audit/outbox nội bộ vẫn bền vững, có thể tiếp tục và đồng bộ lại theo chính sách. Cần quyết định rõ hành vi cho từng loại lỗi thay vì coi mọi lỗi log là tương đương.
+For monetary operations in the example, if the mandatory audit record cannot be durably stored alongside the acceptance decision, the transaction must fail. If only a centralized log analytics pipeline is temporarily down while the local audit/outbox remains durable, execution may continue and resync per policy. Explicitly define behavior for each failure type rather than treating all logging failures identically.
 
-## 13. Các tình huống kiểm thử tấn công logic
+## 13. Testing Logic Attack Scenarios
 
-Kiểm thử phải đi trực tiếp qua API hoặc dịch vụ ứng dụng được phép kiểm thử, sử dụng dữ liệu giả lập trong môi trường kiểm soát. Một giao diện hiển thị đúng chưa chứng minh backend giữ được các bất biến.
+Tests must go directly through the API or authorized application services using synthetic data in a controlled environment. A UI displaying correctly does not prove the backend upholds invariants.
 
-| Tình huống kiểm thử | Kết quả cần quan sát |
+| Test Scenario | Observable Expected Outcome |
 | --- | --- |
-| Nhân viên chỉ có quyền ở tenant A gửi payment của tenant B | Bị từ chối; không thay đổi dữ liệu; audit không làm lộ dữ liệu B cho A |
-| Gắn một payment khác vào case có quyền xem | Kiểm tra quan hệ thất bại nếu payment không thuộc phạm vi hồ sơ được phép |
-| Gọi thực thi khi đề nghị chưa duyệt | Không có reservation, execution hoặc lệnh gửi ngoài |
-| Người tạo dùng tài khoản khác của cùng nhân viên để duyệt | Quy tắc độc lập theo định danh nhân sự vẫn chặn |
-| Đổi số tiền hoặc đích nhận sau khi được duyệt | Phiên bản cũ không được thực thi; phải duyệt lại |
-| Gọi thực thi sau khi grant hoặc phê duyệt hết hạn | Backend từ chối tại điểm chấp nhận lệnh |
-| Thu hồi quyền đồng thời với thực thi | Kết quả tuân theo mốc chấp nhận đã công bố; không có trạng thái mâu thuẫn |
-| Gửi lại cùng command nhiều lần | Chỉ một execution và một hiệu ứng hợp lệ; các lần sau nhận kết quả đã có |
-| Dùng cùng khóa idempotency với nội dung khác | Bị từ chối vì xung đột nội dung |
-| Tạo hai command với khóa khác nhau cho cùng nghĩa vụ hoàn | Ràng buộc nghĩa vụ ngăn tiêu thụ hai lần |
-| Hai khoản hoàn khác nhau cùng tranh phần hạn mức còn lại | Tổng đã hoàn và đang giữ chỗ không vượt hạn mức |
-| Nhà cung cấp xử lý thành công nhưng response bị mất | Chuyển sang theo dõi/đối soát; không tự tạo khoản hoàn bù |
-| Callback hoặc outbox được giao lại | Kết quả và bút toán chỉ ghi nhận một lần |
-| Kho audit bắt buộc không ghi được | Không commit thao tác tiền trong thiết kế này |
-| Đóng rồi mở lại ticket | Không tái thực thi command đã hoàn thành |
-| Quyền break-glass hết hạn nhưng phiên đăng nhập còn mở | Backend từ chối các thao tác tiếp theo ngoài quyền còn hiệu lực |
+| Staff authorized only in tenant A submits payment from tenant B | Rejected; no data modified; audit does not leak B's data to A |
+| Attach a different payment to a viewable case | Relationship check fails if payment is outside permitted case scope |
+| Call execute while proposal is unapproved | No reservation, execution, or external command created |
+| Creator uses another account of the same employee to approve | Independence rule by personnel identity still blocks |
+| Change amount or destination after approval | Old version cannot be executed; requires re-approval |
+| Call execute after grant or approval expired | Backend rejects at command acceptance point |
+| Revoke permissions concurrently with execution | Outcome follows published acceptance boundary; no contradictory state |
+| Resend the same command multiple times | Only one execution and one valid effect; subsequent calls receive existing result |
+| Reuse same idempotency key with different content | Rejected due to content conflict |
+| Create two commands with different keys for same refund obligation | Obligation constraint prevents double consumption |
+| Two different refunds compete for remaining limit | Total refunded and reserved never exceeds limit |
+| Provider processes successfully, but response is lost | Transitions to tracking/reconciliation; does not auto-create compensating refund |
+| Callback or outbox redelivered | Outcome and ledger entry recorded only once |
+| Mandatory audit store fails to write | Monetary operation does not commit in this design |
+| Close and reopen ticket | Does not re-execute completed commands |
+| Break-glass expires while login session remains open | Backend rejects subsequent actions outside active permissions |
 
-Với kiểm thử đồng thời, dùng điểm đồng bộ để hai yêu cầu cùng tranh một tài nguyên và kiểm tra dữ liệu sau commit. Không chỉ đếm mã HTTP: cần đối chiếu reservation, execution, sổ giao dịch, outbox và hiệu ứng giả lập phía nhà cung cấp.
+For concurrency tests, use synchronization points so two requests genuinely contend for the same resource and verify post-commit data. Do not just count HTTP codes: cross-check reservations, executions, ledger entries, outbox, and simulated provider-side effects.
 
-Với kiểm thử timeout, mô phỏng tình huống nhà cung cấp đã nhận lệnh nhưng phản hồi bị mất. Đây là tình huống khác với kết nối thất bại trước khi gửi lệnh; cả hai cần được xử lý theo khả năng xác định kết quả thực tế.
+For timeout tests, simulate the case where the provider received the command but the response was lost. This differs from a connection failure before sending the command; both must be handled according to the ability to determine the actual outcome.
 
-## 14. Runbook ngắn cho người trực
+## 14. Short Runbook for On-Call Responders
 
-1. Xác định người điều phối, tenant, đối tượng nghiệp vụ và các ticket liên quan.
-2. Kiểm tra mức xác minh người yêu cầu; tách thông tin chưa kiểm chứng khỏi dữ kiện đã xác nhận.
-3. Tra cứu các command, reservation và kết quả bên ngoài trước khi tạo hành động mới.
-4. Phân loại hướng chuyển cấp: chuyên môn, phê duyệt, bảo mật hoặc nhiều hướng phối hợp.
-5. Tạo đề nghị có cấu trúc và phiên bản; chỉ cho phép quyết định từ người đúng thẩm quyền.
-6. Thực thi qua dịch vụ giữ bất biến, transaction ngắn và cơ chế chống trùng.
-7. Khi chưa rõ kết quả, theo dõi execution hiện có và đối soát; chỉ giải phóng giữ chỗ khi có cơ sở.
-8. Xác nhận kết quả, thu hồi quyền tạm, kiểm tra audit và đóng hồ sơ theo tiêu chí đã định nghĩa.
+1. Identify coordinator, tenant, business object, and related tickets.
+2. Check requester verification level; separate unverified claims from confirmed facts.
+3. Look up existing commands, reservations, and external outcomes before creating new actions.
+4. Classify escalation path: specialist, approval, security, or multi-path coordination.
+5. Create a structured, versioned proposal; allow decisions only from properly authorized personnel.
+6. Execute through services enforcing invariants, short transactions, and deduplication.
+7. When outcomes are unknown, monitor the existing execution and reconcile; release reservations only with basis.
+8. Confirm outcome, revoke temporary grants, verify audit logs, and close the case per defined criteria.
 
-Các chỉ số hữu ích để cải thiện quy trình gồm thời gian có người tiếp quản, số hồ sơ bị chuyển qua nhiều nhóm, tuổi của giao dịch đang đối soát, số lần hệ thống chặn hành động trùng, số grant quá hạn chưa được xác minh thu hồi và số hành động break-glass chưa được rà soát.
+Useful metrics for process improvement include takeover time, count of cases bounced across multiple teams, age of transactions under reconciliation, count of duplicate actions blocked, expired grants not yet verified revoked, and unreviewed break-glass actions.
 
-Không đánh giá hiệu quả hỗ trợ chỉ bằng tốc độ đóng ticket. Nếu tốc độ tăng nhưng khoản chưa đối soát bị bỏ quên hoặc số ngoại lệ quyền tăng, hệ thống đang tích lũy rủi ro vận hành và rủi ro nghiệp vụ.
+Never evaluate support effectiveness solely by ticket-closure speed. If speed rises while unreconciled items are forgotten or permission exceptions multiply, the system is accumulating operational and business risk.

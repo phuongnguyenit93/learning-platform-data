@@ -1,41 +1,41 @@
-# Impersonation audit
+# Impersonation Audit
 
-## 1. Audit impersonation cần trả lời điều gì?
+## 1. What Must Impersonation Audit Answer?
 
-Impersonation là cơ chế cho phép một người đã được xác thực thao tác trong ngữ cảnh của người dùng khác. Ví dụ, nhân viên hỗ trợ mở một phiên để tái hiện lỗi mà khách hàng gặp. **Impersonation audit** là dấu vết có cấu trúc giúp giải thích ai đã khởi tạo phiên, đang hành động thay ai, được phép làm gì, và mỗi thao tác thực sự tạo ra kết quả nào.
+Impersonation is a mechanism that allows an authenticated person to operate within the context of another user. For example, a support agent opens a session to reproduce a bug encountered by a customer. **Impersonation audit** is a structured trail that helps explain who initiated the session, on whose behalf they are acting, what they were permitted to do, and what outcome each operation actually produced.
 
-Trong bảo mật logic nghiệp vụ, chỉ biết “tài khoản khách hàng đã đổi địa chỉ nhận hàng” là chưa đủ. Cần biết thay đổi đó do khách hàng tự thực hiện hay do nhân viên hỗ trợ thực hiện trong một phiên impersonation. Nếu gán toàn bộ hành động cho khách hàng, hệ thống có thể che khuất việc sửa giá, vượt bước phê duyệt, đọc dữ liệu sai phạm vi hoặc gửi lại yêu cầu gây tác động trùng.
+In business logic security, knowing only that "the customer account changed the delivery address" is not enough. It is necessary to know whether that change was performed by the customer themselves or by a support agent during an impersonation session. Attributing all actions to the customer can conceal price tampering, bypassing approval steps, reading out-of-scope data, or resending requests that cause duplicate effects.
 
-Một dấu vết đủ dùng phải trả lời được các câu hỏi:
+An adequate trail must answer these questions:
 
-- **Ai thao tác thật?** Danh tính đã được xác thực của nhân viên hoặc dịch vụ chịu trách nhiệm.
-- **Hành động thay ai?** Người dùng được chọn làm ngữ cảnh hiệu lực.
-- **Vì sao và dựa trên quyền nào?** Mục đích, yêu cầu hỗ trợ, chính sách, phạm vi được cấp và thông tin phê duyệt nếu quy trình yêu cầu.
-- **Trên đối tượng nào?** Tenant, loại tài nguyên, mã tài nguyên và hành động nghiệp vụ.
-- **Đã xảy ra điều gì?** Bị từ chối, được chấp nhận xử lý, đã commit, bị rollback hay còn chờ xử lý bất đồng bộ.
-- **Có bằng chứng nào liên kết các bước?** Phiên impersonation, quyết định phân quyền, thao tác nghiệp vụ và giao dịch tương ứng.
+- **Who actually acted?** The authenticated identity of the responsible employee or service.
+- **On whose behalf?** The user selected as the effective context.
+- **Why and under what authority?** The purpose, support request, policy, granted scope, and approval information if required by workflow.
+- **On what object?** Tenant, resource type, resource ID, and business action.
+- **What happened?** Rejected, accepted for processing, committed, rolled back, or pending asynchronous processing.
+- **What evidence links the steps?** The impersonation session, authorization decision, business operation, and corresponding transaction.
 
-Audit phục vụ điều tra và kiểm chứng các quy tắc nghiệp vụ. Nó phải đi cùng cơ chế kiểm soát quyền và transaction; việc ghi log không tự ngăn được hành vi vượt quyền.
+Audit serves investigation and verification of business rules. It must accompany access controls and transaction mechanisms; logging alone does not prevent privilege abuse.
 
-## 2. Mô hình danh tính: giữ riêng người thao tác và người bị impersonate
+## 2. Identity Model: Keeping Operator and Impersonated User Separate
 
-### 2.1. Các danh tính cần phân biệt
+### 2.1. Identities to Distinguish
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| Actor | Người thao tác thật, đã qua xác thực | Nhân viên hỗ trợ `support-42` |
-| Effective subject | Người dùng có ngữ cảnh đang được sử dụng | Khách hàng `customer-891` |
-| Execution principal | Thành phần kỹ thuật thực thi thao tác | API hỗ trợ hoặc worker xử lý lệnh |
-| Approver | Người phê duyệt yêu cầu nếu có | Trưởng nhóm `lead-12` |
-| Target resource | Đối tượng nghiệp vụ chịu tác động | Đơn hàng `order-581` |
+| Actor | The real operator, authenticated | Support agent `support-42` |
+| Effective subject | The user whose context is being used | Customer `customer-891` |
+| Execution principal | The technical component executing the operation | Support API or command-processing worker |
+| Approver | The person approving the request, if any | Team lead `lead-12` |
+| Target resource | The business object affected | Order `order-581` |
 
-Một phiên đăng nhập thông thường có actor trùng effective subject. Trong phiên impersonation, hai giá trị khác nhau và phải cùng xuất hiện trong ngữ cảnh bảo mật lẫn dấu vết audit.
+A normal login session has the actor equal to the effective subject. In an impersonation session, the two values differ and must both appear in both the security context and the audit trail.
 
-Execution principal không thay thế actor. Khi một worker xử lý yêu cầu do nhân viên khởi tạo, cần giữ cả danh tính nhân viên và danh tính worker. Tương tự, không được điền approver bằng actor chỉ để đủ trường dữ liệu.
+The execution principal does not replace the actor. When a worker processes a request initiated by an employee, both the employee's identity and the worker's identity must be preserved. Similarly, never populate approver with the actor just to fill a field.
 
-### 2.2. Không lấy danh tính audit từ đầu vào do client quyết định
+### 2.2. Do Not Source Audit Identities from Client-Controlled Inputs
 
-Một request như sau không chứng minh được người thao tác thật:
+A request like the following does not prove the real operator:
 
 ~~~http
 POST /orders/order-581/change-delivery-address
@@ -48,121 +48,121 @@ Content-Type: application/json
 }
 ~~~
 
-Các header trên có thể bị người gọi tự sửa. Actor phải đến từ thông tin xác thực đã được server kiểm chứng. Effective subject và phạm vi impersonation phải được tra cứu hoặc xác minh từ phiên do server quản lý, rồi ràng buộc với actor, tenant và trạng thái hiện tại của phiên.
+Those headers can be freely modified by the caller. The actor must come from server-verified authentication credentials. The effective subject and impersonation scope must be looked up or verified from a server-managed session, then bound to the actor, tenant, and current session state.
 
-Trong hệ thống có gateway truyền ngữ cảnh danh tính, cần xác thực gateway, kiểm tra tính toàn vẹn ngữ cảnh và ngăn client đi vòng qua gateway hoặc tự chèn header nội bộ. Một giá trị có tên “internal” không tự trở thành dữ liệu đáng tin.
+In systems where a gateway propagates identity context, authenticate the gateway, verify context integrity, and prevent clients from bypassing the gateway or injecting internal headers. A value labeled "internal" does not automatically become trustworthy data.
 
-Không chuyển ngữ cảnh impersonation thành một phiên đăng nhập khách hàng thông thường làm mất actor gốc. Có thể thiết kế credential riêng cho impersonation, nhưng credential đó phải giữ được quan hệ actor–subject và không mở rộng quyền sang luồng đăng nhập thông thường.
+Do not convert an impersonation context into a regular customer login session that loses the original actor. Dedicated impersonation credentials may be designed, but they must preserve the actor–subject relationship and must not escalate into regular login flows.
 
-### 2.3. Quyền hiệu lực không phải phép cộng quyền
+### 2.3. Effective Permission Is Not Permission Union
 
-Một quy tắc minh họa:
+An illustrative rule:
 
 ~~~text
-Cho phép hành động khi đồng thời thỏa:
-  actor được phép hỗ trợ tenant này;
-  phiên impersonation đang ACTIVE và còn hạn;
-  actor, subject và tenant khớp ràng buộc của phiên;
-  hành động thuộc scope đã cấp cho phiên;
-  subject có quyền với đối tượng theo chính sách của thao tác;
-  trạng thái đối tượng cho phép hành động;
-  không vi phạm quy tắc nghiệp vụ cấm trong impersonation.
+Allow action when all hold simultaneously:
+  actor is authorized to support this tenant;
+  impersonation session is ACTIVE and not expired;
+  actor, subject, and tenant match session bindings;
+  action belongs to the scope granted to the session;
+  subject has permission on the object per the operation's policy;
+  object state permits the action;
+  no business rule prohibits the action during impersonation.
 ~~~
 
-Không lấy quyền quản trị của actor cộng với quyền của subject để tạo một “siêu người dùng”. Với thao tác hỗ trợ đặc biệt không thuộc quyền của subject, nên có capability hoặc luồng quản trị riêng, chính sách rõ ràng và audit tương ứng; không ngầm cho phép chỉ vì đang impersonate.
+Do not add the actor's administrative permissions to the subject's permissions to create a "superuser." For special support operations not belonging to the subject's permissions, there should be a dedicated capability or administrative flow with clear policy and corresponding audit; never implicitly allow them merely because impersonation is active.
 
-Ví dụ, hỗ trợ có thể được xem trạng thái đơn hàng nhưng bị cấm đổi tài khoản nhận tiền, chỉnh giá đã chốt hoặc tự phê duyệt yêu cầu hoàn tiền. Audit cần lưu kết quả kiểm tra và mã lý do như `IMPERSONATION_SCOPE_DENIED`, thay vì một dòng “access denied” khó giải thích.
+For example, support may be allowed to view order status but prohibited from changing payout accounts, editing finalized prices, or self-approving refund requests. Audit logs must record check outcomes and reason codes like `IMPERSONATION_SCOPE_DENIED`, rather than a hard-to-explain "access denied" line.
 
-## 3. Những bất biến audit phải duy trì
+## 3. Audit Invariants That Must Be Maintained
 
-Bất biến là điều kiện phải đúng trên mọi đường thực thi, bao gồm retry, lỗi giữa chừng và xử lý bất đồng bộ.
+An invariant is a condition that must hold across all execution paths, including retries, mid-flight failures, and asynchronous processing.
 
-| Bất biến | Ý nghĩa đối với thiết kế |
+| Invariant | Design Implication |
 | --- | --- |
-| Mỗi thao tác impersonation truy về được actor thật | Không ghi subject vào trường actor chỉ vì giao diện đang hiển thị tài khoản khách hàng |
-| Phiên và thao tác cùng tenant hợp lệ | Không dựa riêng vào tenant do request gửi lên |
-| Mỗi thay đổi đã commit có bằng chứng audit bền vững | Ghi bản ghi audit/outbox trong cùng transaction với thay đổi nghiệp vụ |
-| Không báo thành công trước khi giao dịch hoàn tất | Phân biệt `REQUESTED`, `COMMITTED`, `ROLLED_BACK` và trạng thái của tác vụ bất đồng bộ |
-| Retry không tạo tác động nghiệp vụ trùng | Ràng buộc khóa idempotency, payload và kết quả với đúng ngữ cảnh được phép |
-| Thay đổi scope, hết hạn và thu hồi có thể giải thích | Ghi sự kiện vòng đời và quyết định thực thi chính sách |
-| Audit không trở thành kênh rò dữ liệu | Không lưu credential, nội dung nhạy cảm hoặc toàn bộ payload một cách mặc định |
+| Every impersonated operation traces back to the real actor | Do not write the subject into the actor field just because the UI shows the customer account |
+| Session and operation share the valid tenant | Do not rely solely on the tenant sent in the request |
+| Every committed change has durable audit evidence | Write the audit/outbox record in the same transaction as the business change |
+| Do not report success before the transaction completes | Distinguish `REQUESTED`, `COMMITTED`, `ROLLED_BACK`, and asynchronous task states |
+| Retries do not create duplicate business effects | Bind idempotency keys, payloads, and results to the right authorized context |
+| Scope changes, expirations, and revocations are explainable | Record lifecycle events and policy enforcement decisions |
+| Audit does not become a data leak channel | Do not store credentials, sensitive contents, or full payloads by default |
 
-Ví dụ, một yêu cầu hoàn tiền đã commit nhưng không có dấu vết ai thực hiện là vi phạm bất biến audit. Một sự kiện “refund succeeded” được gửi trước commit, sau đó giao dịch bị rollback, cũng làm mất độ tin cậy của bằng chứng.
+For example, a committed refund request with no trace of who performed it violates the audit invariant. A "refund succeeded" event emitted before commit, followed by a transaction rollback, also destroys evidence reliability.
 
-Audit không thay thế các bất biến của đơn hàng hay thanh toán: không hoàn vượt số tiền còn lại, không tự phê duyệt, không sửa đơn đã khóa, không thao tác trên đơn của tenant khác. Cần kiểm tra các điều kiện này tại nơi quyết định thay đổi dữ liệu.
+Audit does not replace order or payment invariants: no refunding past the remaining amount, no self-approval, no editing locked orders, no acting on another tenant's orders. Check these conditions at the point where data changes are decided.
 
-## 4. Theo dõi toàn bộ vòng đời phiên impersonation
+## 4. Tracking the Full Impersonation Session Lifecycle
 
-### 4.1. Trạng thái phiên và sự kiện audit là hai khái niệm khác nhau
+### 4.1. Session State and Audit Events Are Distinct Concepts
 
-Một mô hình minh họa cho hệ thống có phê duyệt:
+An illustrative model for a system with approvals:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> APPROVED: Đủ điều kiện phê duyệt
-    REQUESTED --> REJECTED: Từ chối
-    REQUESTED --> CANCELLED: Hủy yêu cầu
-    REQUESTED --> EXPIRED: Hết hạn yêu cầu
-    APPROVED --> ACTIVE: Xác thực tăng cường và kích hoạt
-    APPROVED --> CANCELLED: Hủy trước kích hoạt
-    APPROVED --> REVOKED: Thu hồi quyền đã cấp
-    APPROVED --> EXPIRED: Quá hạn kích hoạt
-    ACTIVE --> ENDED: Chủ động kết thúc
-    ACTIVE --> EXPIRED: Hết hạn phiên
-    ACTIVE --> REVOKED: Thu hồi
+    REQUESTED --> APPROVED: Approval criteria met
+    REQUESTED --> REJECTED: Rejected
+    REQUESTED --> CANCELLED: Request cancelled
+    REQUESTED --> EXPIRED: Request expired
+    APPROVED --> ACTIVE: Step-up auth and activation
+    APPROVED --> CANCELLED: Cancelled before activation
+    APPROVED --> REVOKED: Granted access revoked
+    APPROVED --> EXPIRED: Activation expired
+    ACTIVE --> ENDED: Manually ended
+    ACTIVE --> EXPIRED: Session expired
+    ACTIVE --> REVOKED: Revoked
 ~~~
 
-Không phải sản phẩm nào cũng cần phê duyệt thủ công. Có thể cấp quyền theo chính sách tự động, nhưng vẫn cần ghi chính sách nào cho phép, scope nào được cấp, thời hạn và các ràng buộc liên quan. Không tạo một “người phê duyệt” giả cho quyết định tự động.
+Not every product requires manual approval. Access may be granted by automated policy, yet it must still record which policy allowed it, which scope was granted, the duration, and related constraints. Do not fabricate an "approver" for automated decisions.
 
-Trạng thái hết hạn có thể được suy ra từ thời gian server ngay cả khi tác vụ nền chưa ghi sự kiện `EXPIRED`. Kiểm tra quyền không được tiếp tục chấp nhận phiên chỉ vì cột trạng thái chưa kịp cập nhật.
+Expiration status can be derived from server time even before a background task records the `EXPIRED` event. Permission checks must not keep accepting a session merely because the status column has not been updated yet.
 
-### 4.2. Các sự kiện nên có
+### 4.2. Recommended Events
 
-| Sự kiện | Nội dung cần giải thích |
+| Event | What Needs Explaining |
 | --- | --- |
-| `impersonation.requested` | Actor, subject, tenant, mục đích, ticket và scope yêu cầu |
-| `impersonation.approved` hoặc `impersonation.rejected` | Người hoặc chính sách quyết định, scope cấp thực tế, lý do và thời hạn |
-| `impersonation.started` | Phiên nào được kích hoạt, actor nào, thời điểm và phương thức xác thực tăng cường nếu có |
-| `impersonation.action.allowed` | Quyết định cho phép tại một thời điểm; chưa khẳng định giao dịch đã commit |
-| `impersonation.action.denied` | Hành động bị chặn, đối tượng và mã lý do phù hợp |
-| Sự kiện nghiệp vụ như `order.delivery_address.changed` | Kết quả thay đổi đã commit và liên kết đến phiên, actor, quyết định quyền |
-| `impersonation.ended`, `impersonation.expired`, `impersonation.revoked` | Phiên kết thúc thế nào, ai chủ động kết thúc/thu hồi nếu có |
+| `impersonation.requested` | Actor, subject, tenant, purpose, ticket, and requested scope |
+| `impersonation.approved` or `impersonation.rejected` | Deciding person or policy, actual granted scope, reason, and duration |
+| `impersonation.started` | Which session was activated, which actor, timestamp, and step-up auth method if any |
+| `impersonation.action.allowed` | Allow decision at a point in time; does not yet assert transaction commit |
+| `impersonation.action.denied` | Blocked action, object, and appropriate reason code |
+| Business event like `order.delivery_address.changed` | Committed change outcome linked to session, actor, and authorization decision |
+| `impersonation.ended`, `impersonation.expired`, `impersonation.revoked` | How the session ended, and who initiated the end/revocation if applicable |
 
-Nếu cho phép đổi subject hoặc mở rộng scope, nên tạo phiên mới hoặc thực hiện một chuyển trạng thái được cấp quyền và audit rõ ràng. Không sửa âm thầm các ràng buộc cũ, vì thao tác trước và sau khi sửa sẽ khó phân biệt.
+If switching subjects or expanding scope is permitted, create a new session or perform an explicitly authorized and audited state transition. Do not silently mutate old bindings, as operations before and after the change will become hard to distinguish.
 
-### 4.3. Xử lý thu hồi khi có yêu cầu đang chạy
+### 4.3. Handling Revocation While Requests Are In-Flight
 
-Cần định nghĩa rõ mốc có hiệu lực của thu hồi. Ví dụ:
+The effective boundary of revocation must be clearly defined. For example:
 
-- Nếu thao tác nghiệp vụ và thao tác thu hồi cùng khóa bản ghi phiên, bên nào lấy khóa trước sẽ xác lập thứ tự. Giao dịch nghiệp vụ đã lấy khóa và kiểm tra hợp lệ có thể commit trước khi việc thu hồi hoàn tất.
-- Nếu chính sách yêu cầu một mốc kiểm tra sát commit, phải có cơ chế transaction, khóa hoặc fencing tương ứng để tránh khoảng hở giữa “kiểm tra” và “sử dụng quyền”.
-- Một quyết định đã kiểm tra quyền từ trước không được dùng để mở đầu một thao tác mới sau khi thu hồi đã có hiệu lực.
+- If business operations and revocation both lock the session record, whichever acquires the lock first establishes the order. A business transaction that already acquired the lock and passed validation may commit before revocation completes.
+- If policy requires a check boundary close to commit, corresponding transaction, locking, or fencing mechanisms are needed to avoid a gap between "check" and "use of privilege."
+- A previously checked authorization decision must not be used to initiate a new operation after revocation has taken effect.
 
-Không hứa rằng “bấm thu hồi sẽ hủy mọi tác động đang chạy” nếu hệ thống chỉ kiểm tra trạng thái phiên ở đầu request. Audit nên cho thấy thứ tự quyết định, commit và thu hồi để có thể đánh giá đúng hành vi.
+Do not promise that "clicking revoke cancels all in-flight effects" if the system only checks session status at the beginning of a request. Audit logs should show the ordering of decisions, commits, and revocations so behavior can be accurately evaluated.
 
-## 5. Thiết kế bản ghi audit có thể truy vết
+## 5. Designing Traceable Audit Records
 
-### 5.1. Các trường dữ liệu quan trọng
+### 5.1. Key Data Fields
 
-| Nhóm | Trường minh họa | Mục đích |
+| Group | Illustrative Fields | Purpose |
 | --- | --- | --- |
-| Định danh sự kiện | `event_id`, `event_type`, `schema_version` | Khử trùng khi chuyển phát, phân loại và đọc được schema cũ |
-| Thời gian | `occurred_at`, `recorded_at`, `ingested_at` | Phân biệt lúc xảy ra theo nguồn, lúc ghi bền vững và lúc kho tập trung nhận |
-| Nguồn | `source_service`, `execution_principal_id` | Biết thành phần nào phát sinh và thực thi |
-| Danh tính | `actor_id`, `effective_subject_id`, `tenant_id` | Giữ trách nhiệm của người thao tác thật và phạm vi dữ liệu |
-| Phiên | `impersonation_session_id`, `session_version` | Liên kết vòng đời, scope và phiên bản quyền tại thời điểm xét |
-| Căn cứ | `purpose_code`, `ticket_ref`, `approval_ref` nếu có | Giải thích lý do và quyết định cấp quyền |
-| Phân quyền | `policy_version`, `authorization_decision_id`, `reason_code` | Tái dựng căn cứ cho phép hoặc từ chối |
-| Nghiệp vụ | `action`, `resource_type`, `resource_id`, `resource_version` | Xác định đối tượng và phiên bản chịu tác động |
-| Liên kết | `request_id`, `trace_id`, `operation_id`, `causation_id` | Nối request, nghiệp vụ nhiều bước và sự kiện phát sinh |
-| Kết quả | `outcome`, `changed_fields`, `error_code` khi thích hợp | Phân biệt quyết định quyền, thay đổi đã commit và lỗi |
+| Event identification | `event_id`, `event_type`, `schema_version` | Deduplication during delivery, classification, and reading older schemas |
+| Timestamps | `occurred_at`, `recorded_at`, `ingested_at` | Distinguishes source occurrence, durable write, and central store ingestion |
+| Source | `source_service`, `execution_principal_id` | Identifies which component emitted and executed |
+| Identity | `actor_id`, `effective_subject_id`, `tenant_id` | Preserves accountability of the real operator and data scope |
+| Session | `impersonation_session_id`, `session_version` | Links lifecycle, scope, and permission version at evaluation time |
+| Basis | `purpose_code`, `ticket_ref`, `approval_ref` if any | Explains reason and authorization decision |
+| Authorization | `policy_version`, `authorization_decision_id`, `reason_code` | Reconstructs basis for allow or deny |
+| Business | `action`, `resource_type`, `resource_id`, `resource_version` | Identifies affected object and version |
+| Correlation | `request_id`, `trace_id`, `operation_id`, `causation_id` | Connects requests, multi-step workflows, and emitted events |
+| Outcome | `outcome`, `changed_fields`, `error_code` as appropriate | Distinguishes authorization decision, committed change, and errors |
 
-Đây là mô hình tham khảo, không phải yêu cầu lưu mọi trường ở mọi sự kiện. Chẳng hạn, sự kiện yêu cầu bị từ chối trước khi tìm được phiên không có một `impersonation_session_id` hợp lệ. Giá trị actor không xác định phải được thể hiện trung thực, không lấy ID tự khai từ request để điền vào trường danh tính đã xác thực.
+This is a reference model, not a requirement to store every field on every event. For instance, an event for a request rejected before locating a session has no valid `impersonation_session_id`. Unauthenticated actor values must be represented honestly, never taking self-asserted IDs from the request to populate verified identity fields.
 
-`request_id` và `trace_id` hỗ trợ liên kết kỹ thuật, nhưng không thay thế danh tính hay khóa nghiệp vụ. Trace có thể bị sampling hoặc thiếu một đoạn. Một header trace do client gửi cũng không được coi là bằng chứng quyền hạn.
+`request_id` and `trace_id` aid technical correlation, but do not replace identity or business keys. Traces may be sampled or missing segments. A client-supplied trace header must also never be treated as proof of authorization.
 
-### 5.2. Ví dụ sự kiện cho thay đổi đã commit
+### 5.2. Example Event for a Committed Change
 
 ~~~json
 {
@@ -197,86 +197,86 @@ Không hứa rằng “bấm thu hồi sẽ hủy mọi tác động đang chạ
 }
 ~~~
 
-Trong ví dụ, bản ghi được chèn cùng transaction với thay đổi đơn hàng. Giá trị `COMMITTED` chỉ được quan sát qua luồng đọc các transaction đã commit; nếu transaction rollback, cả thay đổi và bản ghi này đều không tồn tại.
+In the example, the record is inserted in the same transaction as the order change. The `COMMITTED` value is only observed through reading committed transactions; if the transaction rolls back, neither the change nor this record exists.
 
-Thời gian ghi bên trong transaction không nhất thiết là thời gian commit chính xác. Không tự gán `committed_at` từ đồng hồ ứng dụng trước khi commit rồi diễn giải nó như thời điểm commit của cơ sở dữ liệu.
+The write timestamp inside a transaction is not necessarily the exact commit time. Do not assign `committed_at` from the application clock before committing and interpret it as the database commit timestamp.
 
-`changed_fields` giúp biết loại dữ liệu đã thay đổi. `change_ref` có thể trỏ đến lịch sử thay đổi được kiểm soát quyền riêng. Việc khôi phục giá trị cũ cần mô hình lưu trữ thích hợp; chỉ lưu hash của giá trị không cho phép phục hồi nội dung và cũng không mặc nhiên ẩn được dữ liệu có miền giá trị nhỏ.
+`changed_fields` indicates which type of data changed. `change_ref` can point to an access-controlled change history. Restoring old values requires an appropriate storage model; storing only hashes does not allow content recovery and does not inherently hide data from small value domains.
 
-### 5.3. Hạn chế dữ liệu nhạy cảm
+### 5.3. Restricting Sensitive Data
 
-Không ghi trực tiếp vào audit:
+Do not log directly into audit:
 
-- Password, access token, refresh token, cookie phiên, mã OTP hoặc khóa ký.
-- Toàn bộ header, request/response body hoặc thông tin thanh toán.
-- Địa chỉ, giấy tờ, nội dung trao đổi riêng tư nếu mục đích audit không đòi hỏi.
-- Lý do hỗ trợ dạng văn bản tự do không được giới hạn và xử lý.
+- Passwords, access tokens, refresh tokens, session cookies, OTP codes, or signing keys.
+- Full headers, request/response bodies, or payment details.
+- Addresses, identity documents, or private communications unless required by the audit purpose.
+- Unbounded and unsanitized free-text support reasons.
 
-Ưu tiên ID tham chiếu, tên trường thay đổi, mã lý do có danh mục và giá trị đã được giảm chi tiết. Nếu cần lưu giá trị trước/sau để điều tra, tách vùng dữ liệu được bảo vệ với quyền đọc và thời hạn lưu phù hợp.
+Prefer reference IDs, changed field names, enumerated reason codes, and minimized values. If before/after values must be stored for investigation, isolate them in a protected data store with appropriate read permissions and retention periods.
 
-Thông tin mạng như IP, thiết bị hoặc user agent chỉ là ngữ cảnh phụ. IP sau proxy phải được xử lý theo chuỗi proxy đáng tin; không dùng một header tùy ý làm bằng chứng chắc chắn về nguồn truy cập.
+Network metadata such as IP, device, or user agent is only secondary context. IPs behind proxies must be processed according to a trusted proxy chain; never use an arbitrary header as conclusive proof of access origin.
 
-Dùng sự kiện có cấu trúc, giới hạn độ dài chuỗi và escape đúng lúc hiển thị. Ticket hoặc user agent chứa ký tự xuống dòng không được biến thành các dòng log giả; dữ liệu hiển thị trong trang xem audit cũng cần được mã hóa theo ngữ cảnh để tránh chèn nội dung.
+Use structured events, enforce string length limits, and escape properly on display. Tickets or user agents containing newline characters must not turn into forged log lines; data rendered in audit viewer pages must also be contextually encoded to prevent content injection.
 
-## 6. Liên kết audit với transaction nghiệp vụ
+## 6. Coupling Audit with Business Transactions
 
-### 6.1. Lỗi thường gặp của cách ghi log trực tiếp
+### 6.1. Common Flaws of Direct Logging
 
 ~~~text
-1. Cập nhật đơn hàng.
+1. Update order.
 2. Commit transaction.
-3. Gửi audit qua HTTP sang hệ thống log.
-4. Tiến trình bị dừng trước khi bước 3 hoàn tất.
+3. Send audit via HTTP to the log system.
+4. Process stops before step 3 finishes.
 ~~~
 
-Kết quả: đơn hàng đã thay đổi nhưng dấu vết audit bị thiếu.
+Result: the order changed, but the audit trail is missing.
 
-Đảo thứ tự cũng có vấn đề:
+Reversing the order is also problematic:
 
 ~~~text
-1. Gửi sự kiện "đổi địa chỉ thành công".
-2. Cập nhật đơn hàng.
-3. Transaction gặp lỗi và rollback.
+1. Emit "address change succeeded" event.
+2. Update order.
+3. Transaction fails and rolls back.
 ~~~
 
-Kết quả: audit khẳng định một thay đổi chưa từng được commit. Đổi HTTP sang message broker không tự giải quyết khoảng hở giữa hai lần ghi vào hai hệ thống độc lập.
+Result: audit asserts a change that never committed. Swapping HTTP for a message broker does not resolve the gap between two writes to two independent systems.
 
-### 6.2. Ghi nhận bền vững bằng transaction và outbox
+### 6.2. Durable Recording via Transaction and Outbox
 
-Với thay đổi trong một cơ sở dữ liệu, có thể ghi bản ghi audit hoặc audit outbox cùng transaction với dữ liệu nghiệp vụ:
+For changes within a single database, the audit record or audit outbox entry can be written in the same transaction as the business data:
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Actor hỗ trợ
-    participant API as API nghiệp vụ
+    participant A as Support Actor
+    participant API as Business API
     participant DB as Database
-    participant R as Outbox relay
-    participant L as Kho audit
+    participant R as Outbox Relay
+    participant L as Audit Store
 
-    A->>API: Lệnh trong phiên impersonation
-    API->>API: Xác thực actor và giới hạn request
-    API->>DB: BEGIN, khóa và đọc phiên
-    API->>DB: Kiểm tra phiên, tenant, quyền, trạng thái đối tượng
-    API->>DB: Thay đổi nghiệp vụ
-    API->>DB: Ghi idempotency và audit outbox
+    A->>API: Command in impersonation session
+    API->>API: Authenticate actor and rate-limit request
+    API->>DB: BEGIN, lock and read session
+    API->>DB: Verify session, tenant, permissions, object state
+    API->>DB: Apply business change
+    API->>DB: Write idempotency and audit outbox
     API->>DB: COMMIT
-    DB-->>API: Đã commit
-    API-->>A: Kết quả nghiệp vụ
-    R->>DB: Đọc outbox đã commit
-    R->>L: Chuyển sự kiện cùng event_id
-    L-->>R: Xác nhận đã nhận bền vững
-    R->>DB: Đánh dấu đã chuyển
+    DB-->>API: Committed
+    API-->>A: Business result
+    R->>DB: Read committed outbox
+    R->>L: Deliver event with event_id
+    L-->>R: Confirm durable receipt
+    R->>DB: Mark delivered
 ~~~
 
-Nếu chèn audit/outbox thất bại, transaction nghiệp vụ phải rollback. Kho audit tập trung tạm thời không khả dụng vẫn có thể được xử lý bằng retry của relay, miễn là outbox bền vững còn hoạt động và chưa vượt chính sách về dung lượng, độ trễ hoặc thời hạn lưu.
+If inserting the audit/outbox record fails, the business transaction must roll back. Temporary unavailability of the central audit store can still be handled by relay retries, provided the durable outbox remains operational and within capacity, latency, and retention policies.
 
-Relay thường có thể chuyển lại một sự kiện sau lỗi. Kho nhận cần khử trùng theo `event_id`, trong một phạm vi ID được định nghĩa rõ. Không tuyên bố toàn hệ thống “exactly once” chỉ vì mỗi hàng outbox có một ID duy nhất.
+Relays can typically redeliver an event after a failure. The receiving store must deduplicate by `event_id` within a well-defined ID scope. Do not claim system-wide "exactly once" just because each outbox row has a unique ID.
 
-Một sự kiện nhiều lần chuyển phát và một nghiệp vụ bị thực hiện nhiều lần là hai vấn đề khác nhau. Khử trùng `event_id` xử lý bản sao chuyển phát; idempotency và ràng buộc dữ liệu bảo vệ tác động nghiệp vụ.
+An event delivered multiple times and a business operation executed multiple times are two different problems. `event_id` deduplication handles delivery duplicates; idempotency and data constraints protect business side effects.
 
-### 6.3. Pseudocode Java: thay đổi địa chỉ trong phiên hỗ trợ
+### 6.3. Java Pseudocode: Changing Address in a Support Session
 
-Đoạn dưới là mã giả về thứ tự xử lý, không gắn với API của một framework cụ thể. Giả định phiên, đơn hàng, lịch sử thay đổi, bảng idempotency và outbox dùng chung cơ sở dữ liệu và transaction. Quy tắc trong ví dụ chỉ cho phép đổi địa chỉ của đơn thuộc subject khi đơn còn ở trạng thái cho phép.
+Below is pseudocode illustrating processing order, independent of any specific framework API. It assumes the session, order, change history, idempotency table, and outbox share the same database and transaction. The rule in the example only allows changing the address of an order belonging to the subject while the order is still in an allowed state.
 
 ~~~java
 ChangeResult changeDeliveryAddress(
@@ -287,7 +287,7 @@ ChangeResult changeDeliveryAddress(
 
     ValidatedInput input = validateCommand(command, idempotencyKey);
 
-    // transaction() chỉ trả kết quả thành công sau khi commit hoàn tất.
+    // transaction() only returns a successful result after commit completes.
     return database.transaction(tx -> {
         ImpersonationSession session = sessions.lockForUpdate(tx, sessionId);
 
@@ -301,8 +301,8 @@ ChangeResult changeDeliveryAddress(
                 context,
                 "ORDER_CHANGE_DELIVERY_ADDRESS");
 
-        // Claim dựa trên unique constraint; cùng key nhưng khác fingerprint
-        // bị từ chối. Việc chờ transaction cạnh tranh phải được xử lý rõ.
+        // Claim relies on a unique constraint; same key with different fingerprint
+        // is rejected. Waiting on concurrent transactions must be explicitly handled.
         IdempotencyClaim claim = idempotency.claimOrLoad(
                 tx,
                 context.stableIdentity(),
@@ -310,7 +310,7 @@ ChangeResult changeDeliveryAddress(
                 fingerprint(input));
 
         if (claim.isCompleted()) {
-            // Kiểm tra quyền hiện tại trước khi trả kết quả đã lưu.
+            // Check current permission before returning the stored result.
             policy.requireCanReadStoredResult(tx, context, claim);
             audit.appendReplayAccess(tx, context, decision, claim);
             return claim.storedResult();
@@ -341,35 +341,35 @@ ChangeResult changeDeliveryAddress(
 }
 ~~~
 
-Các điều kiện cần giữ khi triển khai:
+Conditions to uphold during implementation:
 
-1. Actor được lấy từ principal đã xác thực. Session ID từ client chỉ là một tham chiếu để server kiểm chứng.
-2. Scope, subject, tenant và trạng thái phiên đều được kiểm tra ở server. Địa chỉ mới cũng phải thuộc phạm vi được phép, không chỉ đơn hàng.
-3. Quyền đọc kết quả idempotency phải được kiểm tra trước khi trả lại kết quả cũ. Nếu phiên bị thu hồi, không trả dữ liệu đã cache chỉ vì key tồn tại.
-4. Kiểm tra trạng thái và thay đổi đối tượng phải được bảo vệ trước cạnh tranh bằng khóa, version hoặc cơ chế tương đương.
-5. Claim idempotency có unique constraint và cùng transaction với tác động nghiệp vụ. Trình tự khóa phải thống nhất giữa các luồng để hạn chế deadlock.
-6. Actor–subject được tạo một lần thành ngữ cảnh đáng tin và truyền đến nơi ghi audit. Không đọc chúng lại từ payload của lệnh.
+1. Actor comes from the authenticated principal. Client-supplied Session ID is only a reference for server verification.
+2. Scope, subject, tenant, and session state are all checked on the server. The new address must also fall within permitted scope, not just the order.
+3. Permission to read idempotency results must be verified before returning an old result. If the session was revoked, do not return cached data just because the key exists.
+4. State checks and object mutations must be protected against concurrency using locks, versions, or equivalent mechanisms.
+5. Idempotency claim has a unique constraint and shares the transaction with the business effect. Lock ordering must be consistent across flows to minimize deadlocks.
+6. Actor–subject is established once as a trusted context and passed to audit writers. Do not re-read them from the command payload.
 
-Nếu phiên nằm ở một dịch vụ khác, không thể giả định việc đọc phiên qua HTTP tham gia transaction của đơn hàng. Khi đó cần một thiết kế rõ về hiệu lực quyền và thu hồi, chẳng hạn quyền ngắn hạn có phiên bản, kiểm tra quyền tập trung hoặc fencing phù hợp. Chỉ thêm annotation transaction trong một service không biến nhiều dịch vụ thành một giao dịch nguyên tử.
+If the session resides in another service, one cannot assume reading the session over HTTP participates in the order transaction. In that case, an explicit design for permission validity and revocation is needed—such as short-lived versioned grants, centralized permission checks, or appropriate fencing. Merely adding a transaction annotation in one service does not turn multiple services into an atomic transaction.
 
-### 6.4. Ghi nhận từ chối và rollback
+### 6.4. Recording Denials and Rollbacks
 
-Sự kiện `action.denied` hoặc `action.failed` ghi trong transaction bị rollback cũng sẽ biến mất. Cần một đường ghi độc lập cho các kết quả này, ví dụ sau khi transaction đã kết thúc hoặc qua kênh sự kiện bảo mật có độ bền phù hợp.
+`action.denied` or `action.failed` events written inside a rolled-back transaction will also disappear. An independent write path is needed for these outcomes, such as after the transaction finishes or via a security event channel with appropriate durability.
 
-Phân biệt hai yêu cầu:
+Distinguish two requirements:
 
-- Với thay đổi nghiệp vụ nhạy cảm, nếu không thể tạo bằng chứng bền vững cùng thay đổi, không cho phép commit.
-- Với yêu cầu đã bị từ chối, lỗi ghi audit không được làm nó trở thành được phép. Cần giữ kết quả từ chối và báo tình trạng mất khả năng ghi nhận qua cơ chế giám sát.
+- For sensitive business changes, if durable evidence cannot be created alongside the change, do not allow the commit.
+- For rejected requests, an audit-write failure must not turn them into allowed requests. Preserve the rejection outcome and report the loss of recording capability through monitoring.
 
-Không giả định mọi lần gọi đều sẽ có sự kiện lỗi: tiến trình có thể dừng đột ngột. Với quy trình cần chứng minh cả yêu cầu đầu vào, có thể ghi bền vững một sự kiện `REQUESTED` trước khi xử lý và đối chiếu các yêu cầu chưa có kết quả. Bản ghi còn treo chỉ cho biết chưa xác định được kết quả, không đủ căn cứ để kết luận thành công hay thất bại.
+Do not assume every invocation will emit a failure event: the process may crash abruptly. For workflows needing proof of incoming requests as well, a `REQUESTED` event can be durably written before processing and reconciled against requests lacking outcomes. A dangling record only indicates an undetermined outcome, which is insufficient to conclude success or failure.
 
-## 7. Idempotency, retry và xử lý bất đồng bộ
+## 7. Idempotency, Retries, and Asynchronous Processing
 
-### 7.1. Một nghiệp vụ, nhiều lần gửi request
+### 7.1. One Business Operation, Multiple Request Submissions
 
-Giả sử nhân viên nhấn nút đổi địa chỉ, nhận timeout rồi gửi lại cùng lệnh. Có thể giao dịch đầu đã commit nhưng response bị mất. Nếu lần hai dùng cùng khóa idempotency và cùng fingerprint, server trả kết quả đã lưu sau khi kiểm tra quyền truy cập hiện tại, thay vì lặp lại tác động nghiệp vụ.
+Suppose an employee clicks the change-address button, receives a timeout, and resends the same command. The first transaction may have committed while the response was lost. If the second attempt uses the same idempotency key and fingerprint, the server returns the stored result after checking current access permissions, instead of repeating the business side effect.
 
-Phạm vi idempotency cần được quy định tường minh. Trong ví dụ trên, có thể dùng:
+The idempotency scope must be explicitly specified. In the example above, you can use:
 
 ~~~text
 tenant_id
@@ -380,109 +380,109 @@ tenant_id
 + idempotency_key
 ~~~
 
-Fingerprint phải được tính từ các trường nghiệp vụ đã chuẩn hóa, gồm đối tượng đích và nội dung lệnh có ý nghĩa. Cùng key nhưng thay địa chỉ hoặc đổi đơn hàng phải bị từ chối, không tái sử dụng một kết quả không tương ứng.
+The fingerprint must be computed from normalized business fields, including the target object and meaningful command contents. Using the same key while changing the address or order must be rejected, never reusing an unrelated result.
 
-Đưa session vào khóa giúp cách ly các phiên, nhưng không ngăn một nghiệp vụ bị tạo lại từ phiên mới. Với nghiệp vụ như hoàn tiền, vẫn cần operation ID ổn định, unique constraint theo nghiệp vụ và bất biến về số tiền. Thời hạn giữ bản ghi idempotency cũng phải phù hợp với khoảng thời gian retry được chấp nhận; hết hạn cache không đồng nghĩa được phép bỏ qua ràng buộc nghiệp vụ.
+Including the session in the key isolates sessions, but does not prevent a business operation from being re-created from a new session. For operations like refunds, a stable operation ID, business-level unique constraints, and amount invariants are still required. Idempotency record retention must also match the acceptable retry window; cache expiration does not mean business constraints may be bypassed.
 
-Trong audit, có thể phân biệt:
+In audit logs, you can distinguish:
 
-| Tình huống | Cách ghi nhận |
+| Scenario | How to Record |
 | --- | --- |
-| Lần đầu tạo thay đổi | Một sự kiện nghiệp vụ đã commit, gắn `operation_id` |
-| Gửi lại cùng key và cùng lệnh | Sự kiện truy cập kết quả/replay nếu chính sách yêu cầu, liên kết đến operation cũ |
-| Cùng key nhưng khác lệnh | Sự kiện xung đột idempotency hoặc từ chối, không tạo tác động mới |
-| Relay chuyển lại cùng sự kiện | Kho nhận khử trùng theo `event_id` |
-| Lệnh mới nhưng gây vi phạm bất biến | Từ chối theo quy tắc nghiệp vụ, dù key khác |
+| First creation of change | One committed business event, tagged with `operation_id` |
+| Resubmitted with same key and command | Result/replay access event if policy requires, linked to old operation |
+| Same key with different command | Idempotency conflict or denial event, creating no new effect |
+| Relay redelivers same event | Receiving store deduplicates by `event_id` |
+| New command violating invariants | Rejected per business rules, even with a different key |
 
-Một operation có thể có nhiều lần gửi request hợp lệ. Mỗi attempt có request ID riêng; các lần chuyển phát của cùng một sự kiện giữ nguyên event ID. Không tạo thêm một sự kiện “nghiệp vụ đã thực hiện” cho mỗi lần replay kết quả.
+One operation may have multiple valid request submissions. Each attempt has its own request ID; redeliveries of the same event retain the same event ID. Do not create an additional "business operation executed" event for every result replay.
 
-### 7.2. Truyền ngữ cảnh sang worker
+### 7.2. Propagating Context to Workers
 
-Message cho worker cần mang hoặc tham chiếu được các thông tin đã được server xác lập:
+Messages for workers must carry or reference server-established information:
 
-- Actor gốc, effective subject và tenant.
-- Phiên impersonation, phiên bản quyền và phạm vi liên quan.
-- Operation ID, causation ID và tham chiếu quyết định phân quyền.
-- Căn cứ nghiệp vụ đã chấp nhận, thời hạn thực thi hoặc điều kiện cần kiểm tra lại.
+- Original actor, effective subject, and tenant.
+- Impersonation session, permission version, and relevant scope.
+- Operation ID, causation ID, and authorization decision reference.
+- Accepted business basis, execution deadline, or conditions requiring re-verification.
 
-Message phải đi qua kênh được xác thực, có quyền publish phù hợp và kiểm tra schema. Không coi một JSON từ nguồn bất kỳ là ngữ cảnh tin cậy chỉ vì có trường `actor_id`.
+Messages must traverse an authenticated channel with proper publish permissions and schema validation. Never treat JSON from an arbitrary source as trusted context just because it has an `actor_id` field.
 
-Khi worker xử lý, cần phân biệt hai kiểu công việc:
+When a worker processes work, distinguish two types of jobs:
 
-1. **Tiếp tục một operation đã được chấp nhận bền vững.** Ví dụ, một yêu cầu hoàn tiền hợp lệ đã được ghi vào hàng đợi lệnh trong transaction. Việc phiên hỗ trợ kết thúc sau đó không nhất thiết hủy cam kết đã được chấp nhận; điều này phụ thuộc chính sách nghiệp vụ và cơ chế hủy.
-2. **Mở đầu hành động mới dựa trên quyền hiện tại.** Worker phải xét lại quyền theo chính sách, thời hạn và trạng thái thu hồi, thay vì dùng quyền cũ vô thời hạn.
+1. **Continuing a durably accepted operation.** For example, a valid refund request was written to the command queue inside the transaction. The support session ending afterward does not necessarily cancel the accepted commitment; this depends on business policy and cancellation mechanisms.
+2. **Initiating a new action based on current permissions.** The worker must re-evaluate permissions against policy, expiration, and revocation status, rather than using old permissions indefinitely.
 
-Cả hai kiểu đều phải giữ actor gốc và ghi execution principal của worker. Không thay actor bằng `system` chỉ vì tác động cuối được thực hiện ngoài HTTP request.
+Both types must preserve the original actor and record the worker's execution principal. Never replace the actor with `system` just because the final effect executes outside an HTTP request.
 
-### 7.3. Tác động qua hệ thống bên ngoài
+### 7.3. Effects Across External Systems
 
-Outbox trong cơ sở dữ liệu nội bộ không làm một lời gọi hoàn tiền tới nhà cung cấp bên ngoài trở nên nguyên tử với transaction nội bộ. Với luồng này, cần trạng thái operation, khóa idempotency được nhà cung cấp hỗ trợ nếu có, quy trình đối chiếu và cách xử lý kết quả chưa xác định.
+An outbox in an internal database does not make a refund call to an external provider atomic with the internal transaction. For such flows, operation states, provider-supported idempotency keys if available, reconciliation procedures, and handling for undetermined outcomes are required.
 
-Ví dụ:
+For example:
 
 ~~~text
-refund.requested     -> Lệnh nội bộ được chấp nhận bền vững
-refund.dispatched    -> Đã thử gửi tới hệ thống thanh toán
-refund.confirmed     -> Có xác nhận đủ tin cậy rằng hoàn tiền thành công
-refund.failed        -> Có bằng chứng thất bại theo chính sách
-refund.unknown       -> Chưa xác định được kết quả, cần đối chiếu
+refund.requested     -> Internal command durably accepted
+refund.dispatched    -> Attempted sending to payment system
+refund.confirmed     -> Sufficiently reliable confirmation that refund succeeded
+refund.failed        -> Evidence of failure per policy
+refund.unknown       -> Outcome undetermined, requires reconciliation
 ~~~
 
-HTTP timeout chỉ cho biết bên gọi chưa nhận được kết quả đúng hạn. Không tự suy ra rằng hoàn tiền thất bại rồi gửi một lệnh mới không có cơ chế chống trùng.
+An HTTP timeout only indicates the caller did not receive a result in time. Do not assume the refund failed and send a new command without deduplication mechanisms.
 
-## 8. Bảo vệ tính toàn vẹn và quyền truy cập audit
+## 8. Protecting Audit Integrity and Access Control
 
-### 8.1. Append-only và phân tách quyền
+### 8.1. Append-Only and Separation of Duties
 
-Một thiết kế có thể áp dụng:
+An applicable design:
 
-- Ứng dụng có quyền tạo sự kiện qua API hoặc đường ghi chuyên biệt; không có quyền sửa, xóa tùy ý lịch sử.
-- Nhân viên hỗ trợ không được tự xóa dấu vết phiên mình đã dùng.
-- Người xem audit phải có quyền phù hợp với tenant và mục đích sử dụng.
-- Quyền đọc dữ liệu nhạy cảm, xuất báo cáo và quản lý chính sách lưu trữ được phân tách khi cần.
-- Các thao tác truy vấn nhạy cảm, xuất dữ liệu và thay đổi quyền quản trị audit cũng được ghi nhận.
+- Applications have permission to create events via an API or dedicated write path; they have no permission to arbitrarily edit or delete history.
+- Support agents cannot delete audit trails of sessions they used.
+- Audit viewers must hold permissions matching the tenant and usage purpose.
+- Permissions to read sensitive data, export reports, and manage retention policies are separated when needed.
+- Sensitive queries, data exports, and changes to audit administration permissions are also logged.
 
-Cần xét cả khả năng sửa/xóa outbox trước khi relay chuyển sự kiện. Có thể dùng phân quyền bảng, thủ tục ghi được giới hạn, lưu trữ riêng và giám sát thao tác bất thường. Chính sách cho relay đánh dấu “đã gửi” không nên trở thành quyền sửa nội dung sự kiện.
+Also consider potential modification or deletion of outbox rows before the relay delivers events. Table permissions, restricted write procedures, separate storage, and anomaly monitoring can be used. Allowing the relay to mark "delivered" must not become permission to alter event contents.
 
-Append-only là một thuộc tính phải được thực thi ở lớp lưu trữ và vận hành, không chỉ là quy ước trong code. Tài khoản quản trị cơ sở dữ liệu hoặc hệ điều hành có thể có khả năng vượt qua giới hạn thông thường; cần giảm quyền, giám sát và phân tách trách nhiệm phù hợp với mô hình đe dọa.
+Append-only is a property that must be enforced at the storage and operational layers, not merely a convention in code. Database or OS admin accounts may be able to bypass standard limits; reduce privileges, monitor, and segregate duties appropriately for the threat model.
 
-### 8.2. Phát hiện sửa đổi và giới hạn của hash
+### 8.2. Tamper Detection and Limitations of Hashing
 
-Hash từng sự kiện có thể hỗ trợ kiểm tra tính toàn vẹn, nhưng người sửa được cả dữ liệu và hash vẫn có thể tính lại hash. Chuỗi hash cũng chưa đủ chống người có thể viết lại toàn bộ chuỗi hoặc xóa phần cuối.
+Hashing individual events can assist integrity checks, yet someone able to modify both data and hashes can recompute the hashes. Hash chains alone are also insufficient against someone able to rewrite the entire chain or truncate the tail.
 
-Nếu cần bằng chứng mạnh hơn, có thể kết hợp chữ ký hoặc MAC được quản lý khóa độc lập, checkpoint được neo sang nơi có quyền quản trị tách biệt, và cơ chế lưu trữ chống sửa/xóa phù hợp. Cần bảo vệ khóa, xác định dữ liệu chuẩn hóa để ký và quản lý vòng đời khóa.
+If stronger evidence is required, combine signatures or MACs with independently managed keys, checkpoints anchored to a store with separate administrative authority, and tamper-evident/immutable storage mechanisms. Keys must be protected, canonical signing payloads defined, and key lifecycles managed.
 
-Các cơ chế này giúp phát hiện một số kiểu can thiệp trong một mô hình đe dọa cụ thể. Chúng không tự chứng minh rằng nội dung do ứng dụng phát ra là sự thật nếu chính ứng dụng hoặc danh tính người dùng đã bị chiếm quyền.
+These mechanisms help detect certain forms of tampering under a specific threat model. They do not prove that the content emitted by the application is truthful if the application itself or a user identity was compromised.
 
-### 8.3. Lưu trữ, thời gian và khả năng tìm kiếm
+### 8.3. Retention, Time, and Searchability
 
-- Xác định thời hạn lưu theo nhu cầu điều tra, vận hành và các yêu cầu áp dụng; không mặc định lưu vô hạn.
-- Đồng bộ đồng hồ hệ thống và ghi rõ múi giờ, thường bằng UTC. Không dùng timestamp làm tiêu chí duy nhất để kết luận thứ tự tuyệt đối giữa nhiều dịch vụ.
-- Dùng causation ID, sequence theo phiên/operation hoặc version đối tượng để hỗ trợ dựng thứ tự. Không giả định một ID tăng dần luôn phản ánh chính xác thứ tự commit.
-- Theo dõi schema version, quyền truy vấn, backup và khả năng khôi phục kho audit.
-- Cân nhắc index theo tenant, actor, subject, session, resource và operation để tìm được bằng chứng khi có sự cố.
+- Define retention periods according to investigation, operational, and applicable requirements; do not default to indefinite storage.
+- Synchronize system clocks and explicitly record time zones, typically in UTC. Do not use timestamps as the sole criterion to conclude absolute ordering across multiple services.
+- Use causation IDs, per-session/per-operation sequences, or object versions to help reconstruct ordering. Do not assume an auto-incrementing ID always reflects exact commit order.
+- Track schema versions, query permissions, backups, and audit store recoverability.
+- Consider indexing by tenant, actor, subject, session, resource, and operation so evidence can be found during incidents.
 
-Nếu có chính sách che hoặc xóa dữ liệu nhận dạng, cần thiết kế cách thực hiện mà vẫn giữ liên kết điều tra cần thiết trong phạm vi được phép. Không rải dữ liệu cá nhân dạng thô vào nhiều bản sao rồi kỳ vọng chỉ xóa một chỗ.
+If there are policies to mask or delete identifying data, design the implementation to still preserve necessary investigative links within permitted bounds. Do not scatter raw personal data across multiple copies and expect deleting one place to suffice.
 
-## 9. Giám sát và đối chiếu để phát hiện lỗ hổng logic
+## 9. Monitoring and Reconciliation to Detect Logic Vulnerabilities
 
-### 9.1. Những tín hiệu đáng quan tâm
+### 9.1. Signals of Interest
 
-| Tín hiệu | Rủi ro cần xem xét |
+| Signal | Risk to Examine |
 | --- | --- |
-| Actor mở nhiều phiên cho nhiều khách hàng trong thời gian ngắn | Lạm dụng chức năng hỗ trợ hoặc dò dữ liệu |
-| Nhiều lần đổi tenant, đổi resource ID rồi bị từ chối | Thử vượt quyền theo đối tượng |
-| Thao tác tài chính bị cấm lặp lại trong phiên hỗ trợ | Tìm đường sửa tiền, giá hoặc người nhận |
-| Phiên thiếu ticket hợp lệ hoặc dùng một lý do cho nhiều mục đích | Cơ chế kiểm soát mục đích đang yếu |
-| Thao tác mới được cho phép sau mốc thu hồi có hiệu lực | Kiểm tra phiên hoặc cache quyền có vấn đề |
-| Bản ghi thay đổi nhạy cảm không nối được đến audit/operation | Có đường ghi đi vòng kiểm soát hoặc mất dữ liệu |
-| Outbox tăng lâu, sự kiện lỗi schema hoặc mất liên tục | Kho audit đang không nhận đủ bằng chứng |
+| Actor opens many sessions for many customers in a short time | Abuse of support functionality or data scraping |
+| Repeatedly switching tenants or resource IDs followed by denials | Object-level authorization probing |
+| Repeated prohibited financial operations during support sessions | Attempting to find paths to alter money, prices, or payees |
+| Sessions lacking valid tickets or reusing one reason across many purposes | Weak purpose-control mechanisms |
+| New operations permitted after effective revocation point | Session checks or permission caching flaws |
+| Sensitive change records unlinked to audit/operations | Write paths bypassing controls or data loss |
+| Growing outbox backlog, schema errors, or gaps in continuity | Audit store is not receiving complete evidence |
 
-Ngưỡng cảnh báo phụ thuộc mô hình sử dụng thực tế. Cần tránh kết luận nhân viên lạm dụng chỉ từ một tín hiệu đơn lẻ; nên liên kết với ticket, lịch làm việc, chính sách và lịch sử sự kiện.
+Alert thresholds depend on actual usage patterns. Avoid concluding employee abuse from a single isolated signal; correlate with tickets, work schedules, policies, and event history.
 
-### 9.2. Đối chiếu thay đổi nghiệp vụ với audit
+### 9.2. Reconciling Business Changes with Audit
 
-Một truy vấn minh họa, giả định có lịch sử thay đổi nghiệp vụ độc lập và bảng audit chuẩn hóa:
+An illustrative query, assuming an independent business change history and a normalized audit table:
 
 ~~~sql
 SELECT
@@ -502,93 +502,93 @@ WHERE c.execution_mode = 'IMPERSONATION'
   AND a.event_id IS NULL;
 ~~~
 
-Bảng chuẩn hóa có thể lấy `change_id` từ `change_ref` trong envelope ở ví dụ trước. Tên bảng, cột và cách lưu thực tế tùy hệ thống.
+The normalized table may extract `change_id` from `change_ref` in the earlier envelope example. Actual table names, columns, and storage formats vary by system.
 
-Nếu truy vấn kho audit tập trung, phải tính đến độ trễ chuyển phát và chỉ đối chiếu các thay đổi đã qua cửa sổ độ trễ được chấp nhận. Một dòng chưa xuất hiện ngay sau commit chưa đủ để kết luận bị mất vĩnh viễn.
+When querying a central audit store, account for delivery latency and only reconcile changes past the acceptable latency window. A row not appearing immediately after commit is insufficient to conclude it was permanently lost.
 
-Lịch sử thay đổi dùng để đối chiếu cần bao phủ các đường ghi liên quan, kể cả quản trị và tác vụ nền. Nếu cả lịch sử và audit đều chỉ được tạo bởi một đoạn code mà đường ghi khác có thể bỏ qua, việc đối chiếu hai bảng đó không chứng minh mọi thay đổi đã được theo dõi.
+The change history used for reconciliation must cover all relevant write paths, including administrative and background tasks. If both the history and audit are generated only by one code path that another write path can bypass, reconciling those two tables does not prove all changes are tracked.
 
-### 9.3. Một trình tự điều tra thực tế
+### 9.3. A Practical Investigation Sequence
 
-Khi khách hàng báo địa chỉ đơn hàng bị đổi ngoài ý muốn:
+When a customer reports their order address was unexpectedly changed:
 
-1. Xác định đúng tenant, order ID và các version liên quan.
-2. Tìm operation/change và sự kiện nghiệp vụ đã commit; ghi nhận trường nào đổi.
-3. Truy theo session đến actor thật, mục đích, ticket, approval và scope đã cấp.
-4. Kiểm tra quyết định quyền, chính sách tại thời điểm thực hiện và trạng thái đơn hàng.
-5. So sánh thứ tự với sự kiện hết hạn hoặc thu hồi; kiểm tra request retry và công việc nền.
-6. Đối chiếu bản ghi nguồn, outbox và kho tập trung để phát hiện thiếu, trùng hoặc chậm chuyển phát.
-7. Bảo toàn bằng chứng cần thiết và xử lý theo quy trình của tổ chức.
+1. Identify the exact tenant, order ID, and relevant versions.
+2. Locate the operation/change and committed business event; note which fields changed.
+3. Trace the session back to the real actor, purpose, ticket, approval, and granted scope.
+4. Inspect the authorization decision, the policy at execution time, and the order state.
+5. Compare ordering against expiration or revocation events; check request retries and background work.
+6. Reconcile source records, outbox, and central store to detect missing, duplicate, or delayed deliveries.
+7. Preserve necessary evidence and follow organizational procedures.
 
-Không chỉ tìm bằng effective subject rồi kết luận khách hàng tự thay đổi. Không sửa lại lịch sử cũ để “làm sạch” kết quả điều tra; nếu cần đính chính, ghi một sự kiện mới liên kết với bằng chứng gốc.
+Do not search solely by effective subject and conclude the customer made the change themselves. Do not alter old history to "clean up" investigation findings; if a correction is needed, record a new event linked to the original evidence.
 
-## 10. Kiểm thử các tình huống tấn công logic
+## 10. Testing Logic Attack Scenarios
 
-Kiểm thử cần quan sát cả kết quả API, dữ liệu nghiệp vụ và bằng chứng audit bền vững. Một response đúng nhưng dữ liệu thay đổi sai, hoặc dữ liệu đúng nhưng mất actor, vẫn là lỗi.
+Testing must observe API outcomes, business data, and durable audit evidence. A correct response with wrong data mutations, or correct data with a missing actor, is still a bug.
 
-| Tình huống | Kỳ vọng về nghiệp vụ | Kỳ vọng về audit |
+| Scenario | Business Expectation | Audit Expectation |
 | --- | --- | --- |
-| Client tự đặt actor/subject header | Không thể thay đổi danh tính đáng tin | Actor phản ánh principal đã xác thực; giá trị tự khai không trở thành actor |
-| Actor A dùng session được cấp cho actor B | Từ chối | Có mã lý do ràng buộc phiên không hợp lệ, không rò thông tin vượt quyền |
-| Đổi order ID sang đơn của khách hàng khác | Từ chối theo quyền đối tượng | Ghi được lần thử và tenant/context đã xác minh |
-| Chọn địa chỉ của subject khác | Không đổi địa chỉ đơn hàng | Ghi từ chối ở bước kiểm tra đối tượng địa chỉ |
-| Gửi tenant khác trong request | Không truy cập hay thay đổi dữ liệu tenant đó | Phân biệt tenant đã xác thực và dữ liệu khai báo nếu cần lưu |
-| Phiên ACTIVE trong bảng nhưng đã quá expires_at | Từ chối thao tác mới | Lý do hết hạn đúng, không phụ thuộc tác vụ nền |
-| Thu hồi và thao tác chạy đồng thời | Kết quả tuân theo thứ tự hiệu lực đã định nghĩa | Có đủ version/causation để giải thích thứ tự |
-| Hai request đồng thời cùng key, cùng payload | Tối đa một tác động nghiệp vụ | Một sự kiện tác động; các attempt/replay liên kết operation |
-| Cùng key nhưng khác payload hoặc resource | Từ chối xung đột | Không ghi thêm một kết quả thành công sai đối tượng |
-| Retry sau khi phiên bị thu hồi | Không mở quyền hoặc lộ kết quả cũ trái phép | Kết quả từ chối/replay phản ánh kiểm tra quyền hiện tại |
-| Chèn outbox thất bại | Thay đổi nghiệp vụ rollback | Không có sự kiện thành công đã commit |
-| Tiến trình dừng sau commit trước khi trả response | Tác động vẫn được ghi nhận; retry an toàn | Outbox và kết quả idempotency còn bền vững |
-| Relay bị dừng sau khi kho nhận đã lưu | Có thể chuyển lại cùng event | Khử trùng theo event ID, không mất sự kiện |
-| Transaction rollback sau một bước kiểm tra | Không có thay đổi đã commit | Không tồn tại sự kiện nghiệp vụ thành công; lỗi/từ chối được ghi độc lập nếu ghi được |
-| Worker tiếp tục sau khi phiên kết thúc | Theo chính sách của operation đã nhận hoặc hành động mới | Giữ actor gốc, subject và execution principal của worker |
-| Actor thử tự phê duyệt hoặc sửa giá bị cấm | Bất biến nghiệp vụ được giữ | Lý do từ chối cụ thể, không chỉ ghi “logged in” |
-| Ticket chứa xuống dòng hoặc nội dung HTML | Không giả mạo log hay chạy nội dung trong trang audit | Dữ liệu có cấu trúc, giới hạn và hiển thị an toàn |
-| Nhân viên hỗ trợ thử xóa/xuất audit trái quyền | Từ chối theo quyền đọc/ghi | Có dấu vết thao tác quản trị/tra cứu theo chính sách |
+| Client sets actor/subject headers directly | Cannot alter trusted identity | Actor reflects authenticated principal; self-asserted values never become actor |
+| Actor A uses a session issued to actor B | Rejected | Includes invalid session-binding reason code without leaking privileged info |
+| Changing order ID to another customer's order | Rejected by object-level authorization | Records attempt and verified tenant/context |
+| Selecting another subject's address | Order address is not changed | Records denial at the address object check step |
+| Sending another tenant in the request | Cannot access or modify that tenant's data | Distinguishes verified tenant and claimed data if logged |
+| Session ACTIVE in table yet past `expires_at` | Rejects new operation | Accurate expiration reason, independent of background tasks |
+| Concurrent revocation and operation | Outcome follows defined effective order | Contains sufficient version/causation to explain ordering |
+| Two concurrent requests with same key and payload | At most one business effect | One effect event; attempts/replays link to operation |
+| Same key but different payload or resource | Rejected as conflict | Does not record an additional success for wrong object |
+| Retry after session revocation | Does not reopen access or leak stale result | Rejection/replay outcome reflects current permission check |
+| Outbox insertion fails | Business change rolls back | No committed success event exists |
+| Process stops after commit before returning response | Effect remains recorded; retry is safe | Outbox and idempotency result remain durable |
+| Relay stops after receiving store saved event | May redeliver same event | Deduplicates by event ID, no lost events |
+| Transaction rolls back after a check step | No committed change | No successful business event exists; error/denial logged independently if possible |
+| Worker continues after session ends | Follows policy of accepted operation or new action | Preserves original actor, subject, and worker execution principal |
+| Actor tries self-approval or prohibited price edit | Business invariants preserved | Specific denial reason, not merely "logged in" |
+| Ticket contains newlines or HTML content | Cannot forge logs or execute content in audit UI | Structured, bounded data with safe rendering |
+| Support agent tries unauthorized audit delete/export | Rejected per read/write permissions | Administrative/query action trail recorded per policy |
 
-Với race condition, nên dùng kiểm thử tích hợp có điểm đồng bộ rõ để điều khiển thứ tự khóa và commit. Chạy hai request “gần cùng lúc” mà không kiểm soát lịch thực thi có thể bỏ sót khoảng hở.
+For race conditions, use integration tests with explicit synchronization points to control lock and commit order. Firing two requests "nearly at the same time" without controlling execution scheduling may miss the gap.
 
-Với tính nguyên tử, chèn lỗi tại các ranh giới: trước thay đổi, sau thay đổi nhưng trước outbox, sau outbox nhưng trước commit, và sau commit nhưng trước response. Kiểm tra dữ liệu đã commit từ một kết nối/transaction độc lập để tránh chỉ nhìn thấy trạng thái tạm thời của chính test.
+For atomicity, inject faults at boundaries: before mutation, after mutation but before outbox, after outbox but before commit, and after commit but before response. Inspect committed data from an independent connection/transaction to avoid seeing only the test's own uncommitted state.
 
-Với bảo mật dữ liệu, kiểm tra nội dung audit thực tế thay vì chỉ kiểm tra tên event. Một logger ghi nguyên request body vẫn có thể làm lộ token dù business event đã được giảm dữ liệu.
+For data confidentiality, inspect actual audit contents rather than just event names. A logger dumping raw request bodies can still leak tokens even when business events are minimized.
 
-## 11. Ví dụ xuyên suốt: nhân viên hỗ trợ đổi địa chỉ giao hàng
+## 11. End-to-End Example: Support Agent Changing Delivery Address
 
-Giả sử chính sách cho phép hỗ trợ đổi địa chỉ trước khi đơn chuyển sang khâu xử lý giao hàng, nhưng cấm sửa giá, thay chủ đơn và tự phê duyệt hoàn tiền.
+Suppose policy allows support to change the address before an order moves to delivery fulfillment, while prohibiting price edits, order owner changes, and refund self-approval.
 
-Một luồng hợp lệ:
+A valid flow:
 
-1. `support-42` tạo yêu cầu cho `customer-891` trong `tenant-a`, gắn ticket `SUP-1042`.
-2. Hệ thống cấp scope xem đơn và đổi địa chỉ trong thời hạn quy định; nếu quy trình yêu cầu, `lead-12` phê duyệt.
-3. Server kích hoạt `imp-73`, lưu actor, subject, tenant, scope và thời hạn.
-4. Nhân viên gửi lệnh đổi địa chỉ của `order-581`, kèm khóa idempotency.
-5. Server xác minh phiên, quyền trên đơn, quyền dùng địa chỉ đích và trạng thái đơn trong cơ chế transaction thích hợp.
-6. Đơn, lịch sử thay đổi, kết quả idempotency và audit outbox cùng commit.
-7. Relay chuyển sự kiện; khi xem lịch sử, người có quyền thấy thay đổi do `support-42` thực hiện thay `customer-891`.
-8. Nhân viên kết thúc phiên. Các yêu cầu mới trong phiên đó bị từ chối.
+1. `support-42` creates a request for `customer-891` in `tenant-a`, linked to ticket `SUP-1042`.
+2. The system grants view-order and change-address scopes within the specified deadline; if required by workflow, `lead-12` approves.
+3. The server activates `imp-73`, storing actor, subject, tenant, scope, and deadline.
+4. The agent submits the change-address command for `order-581`, accompanied by an idempotency key.
+5. The server verifies session, order permission, permission to use the target address, and order state within an appropriate transaction mechanism.
+6. The order, change history, idempotency result, and audit outbox commit together.
+7. The relay delivers the event; when viewing history, authorized viewers see the change performed by `support-42` on behalf of `customer-891`.
+8. The agent ends the session. New requests in that session are rejected.
 
-Những nhánh tấn công cần bị chặn:
+Attack branches that must be blocked:
 
-- Thay ID đơn bằng đơn của một khách hàng khác, dù cùng tenant.
-- Dùng cùng phiên nhưng gọi endpoint sửa giá trực tiếp.
-- Gửi lại lệnh với khóa khác để gây thêm tác động mà quy tắc nghiệp vụ không cho phép.
-- Tiếp tục dùng credential impersonation sau khi phiên bị thu hồi.
-- Lợi dụng đường gọi worker để bỏ qua scope hoặc mất dấu actor.
+- Swapping the order ID with another customer's order, even in the same tenant.
+- Using the same session to call the price-editing endpoint directly.
+- Resending the command with a different key to cause additional effects disallowed by business rules.
+- Continuing to use impersonation credentials after the session is revoked.
+- Exploiting a worker path to bypass scope or lose the actor trail.
 
-Khi khách hàng hỏi “ai đã đổi địa chỉ của tôi?”, bằng chứng cần chỉ ra người thao tác thật, phiên hỗ trợ, căn cứ cấp quyền và thay đổi đã commit. Không trả lời bằng dòng log chỉ ghi tên khách hàng.
+When a customer asks "who changed my address?", the evidence must point to the real operator, support session, authorization basis, and committed change. Do not answer with a log line containing only the customer's name.
 
-## 12. Tiêu chí hoàn thành một thiết kế impersonation audit
+## 12. Completion Criteria for an Impersonation Audit Design
 
-Một thiết kế có thể được đánh giá qua các câu hỏi sau:
+A design can be evaluated through the following questions:
 
-- Mỗi thay đổi truy được đồng thời actor thật, effective subject, tenant và phiên impersonation không?
-- Phân quyền theo đối tượng, trạng thái nghiệp vụ và scope có được kiểm tra ở server không?
-- Audit có phân biệt quyết định cho phép với thay đổi đã commit không?
-- Thay đổi nghiệp vụ và bằng chứng bền vững có cùng transaction hoặc một thiết kế nhất quán được giải thích rõ không?
-- Thu hồi, hết hạn, retry và xử lý bất đồng bộ có ngữ nghĩa cụ thể không?
-- Kho audit có chống sửa/xóa trong mô hình quyền đã chọn, kiểm soát đọc và giảm dữ liệu nhạy cảm không?
-- Có phát hiện được sự kiện thiếu, chuyển phát trùng, độ trễ quá mức và đường ghi đi vòng không?
-- Các tình huống vượt quyền, thao tác trùng và lỗi giữa chừng đã có cách kiểm chứng không?
+- Can every change simultaneously trace the real actor, effective subject, tenant, and impersonation session?
+- Are object-level permissions, business state, and scope checked on the server?
+- Does the audit distinguish allow decisions from committed changes?
+- Do business changes and durable evidence share a transaction or a clearly explained consistency design?
+- Do revocation, expiration, retries, and asynchronous processing have concrete semantics?
+- Is the audit store protected against modification/deletion within the chosen permission model, with read controls and sensitive data minimization?
+- Can missing events, duplicate deliveries, excessive latency, and bypass write paths be detected?
+- Are there verification methods for privilege abuse, duplicate operations, and mid-flight failures?
 
-Giá trị của impersonation audit nằm ở khả năng gắn một tác động nghiệp vụ với đúng người thao tác thật và bằng chứng đáng tin về quyền, thời điểm và kết quả. Dấu vết đó chỉ hữu ích khi được thiết kế cùng state machine, quyền theo đối tượng, transaction và idempotency của nghiệp vụ.
+The value of impersonation audit lies in its ability to bind a business effect to the true operator along with trustworthy evidence of authority, timing, and outcome. That trail is only useful when designed alongside the business state machine, object-level permissions, transactions, and idempotency.

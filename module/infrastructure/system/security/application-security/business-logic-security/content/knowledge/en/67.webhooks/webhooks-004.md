@@ -1,66 +1,66 @@
-# Gửi lại webhook khi giao thất bại (Webhook delivery retries)
+# Webhook delivery retries
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Webhooks**, delivery retry là việc bên gửi thử giao lại một sự kiện khi chưa nhận được xác nhận hợp lệ từ endpoint đã đăng ký. Cơ chế này giúp chịu lỗi mạng và lỗi tạm thời, nhưng cũng có thể gây tác động trùng, gửi dữ liệu đến nơi không còn được phép hoặc khuếch đại tải lên hệ thống nhận.
+In the **Webhooks** chapter, delivery retry is the sender's act of re-attempting delivery of an event when no valid acknowledgment has been received from the registered endpoint. This mechanism provides resilience against network and transient errors, yet it can also cause duplicate effects, send data to destinations no longer authorized, or amplify load on the receiving system.
 
-Bảo mật logic nghiệp vụ yêu cầu retry giữ nguyên ý nghĩa của hành động và các giới hạn được cho phép. Một lần gửi thất bại không tạo ra quyền đổi người nhận, bỏ kiểm tra chữ ký hoặc thực hiện lại nghiệp vụ không giới hạn.
+Business logic security requires retries to preserve the original action's semantics and authorized boundaries. A failed delivery does not grant permission to change the recipient, skip signature validation, or re-execute business logic without bounds.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt sự kiện, delivery, attempt và operation nghiệp vụ.
-- Xác định ý nghĩa của timeout, mã HTTP và xác nhận tiếp nhận.
-- Thiết kế retry có backoff, jitter, thời hạn, ngân sách và trạng thái bền vững.
-- Kết hợp chữ ký, kiểm tra nguồn, inbox và idempotency ở phía nhận.
-- Kiểm soát thay đổi endpoint, thu hồi đăng ký, replay và tác vụ gửi đồng thời.
-- Kiểm thử lỗi và tình huống lạm dụng mà không tạo tác động trùng hoặc lộ dữ liệu.
+- Distinguish event, delivery, attempt, and business operation.
+- Determine the meaning of timeouts, HTTP codes, and intake acknowledgments.
+- Design retries with backoff, jitter, deadlines, budgets, and durable state.
+- Combine signatures, source checks, inbox, and idempotency on the receiving side.
+- Control endpoint changes, subscription revocation, replay, and concurrent sends.
+- Test failures and abuse scenarios without producing duplicate effects or leaking data.
 
-Các giao thức, trạng thái và giá trị thời gian trong bài là ví dụ thiết kế. Khi tích hợp nhà cung cấp cụ thể, phải dùng đúng hợp đồng retry, chữ ký và mã phản hồi của nhà cung cấp đó.
+Protocols, states, and time values in this lesson are design examples. When integrating a specific provider, follow that provider's exact retry, signature, and response-code contract.
 
-## 2. Timeout không cho biết bên nhận đã làm gì
+## 2. A timeout does not tell what the receiver did
 
-Giả sử hệ thống bán hàng gửi sự kiện đơn đã thanh toán cho hệ thống kho. Phía kho cần tạo một yêu cầu chuẩn bị giao hàng chính cho đơn đó.
+Suppose an e-commerce system sends a payment-confirmed event to a warehouse system. The warehouse needs to create one primary fulfillment request for that order.
 
 ```text
-1. Bên gửi POST webhook.
-2. Bên nhận xác minh và lưu sự kiện bền vững.
-3. Bên nhận gửi 200, nhưng response bị mất trên đường về.
-4. Bên gửi gặp timeout và gửi lại.
+1. Sender POSTs webhook.
+2. Receiver verifies and durably stores the event.
+3. Receiver sends 200, but the response is lost in transit.
+4. Sender hits a timeout and retries.
 ```
 
-Ở bước 4, bên gửi không biết chắc bên nhận chưa nhận request. Nếu bên nhận tạo thêm một yêu cầu giao hàng cho mỗi POST, một lỗi mạng có thể biến thành hai lần xử lý cùng đơn.
+At step 4, the sender cannot be sure the receiver did not get the request. If the receiver creates another fulfillment request per POST, a network glitch turns into double processing of the same order.
 
-AWS mô tả rằng timeout hoặc lỗi không nhất thiết có nghĩa tác động chưa xảy ra; retry cần đi cùng tính idempotent và cơ chế giảm tải như backoff, jitter. [Timeouts, retries, and backoff with jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/).
+AWS notes that a timeout or error does not necessarily mean the effect did not occur; retries must be paired with idempotency and load-shedding mechanisms such as backoff and jitter. [Timeouts, retries, and backoff with jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/).
 
-Webhook thường dùng POST. Không được suy ra POST tự an toàn để gửi lại chỉ vì đó là webhook. Sự an toàn cần đến từ hợp đồng định danh sự kiện, tiếp nhận bền vững và chống tác động trùng ở bên nhận.
+Webhooks typically use POST. One must not assume POST is automatically safe to retry merely because it is a webhook. Safety must come from the event identifier contract, durable intake, and duplicate-effect prevention on the receiver side.
 
-Hai phía có trách nhiệm khác nhau:
+Both sides have distinct responsibilities:
 
-| Phía gửi | Phía nhận |
+| Sender | Receiver |
 | --- | --- |
-| Lưu ý định giao, giữ định danh ổn định, phân loại lỗi và giới hạn retry. | Xác minh nguồn, lưu tiếp nhận bền vững và xử lý trùng. |
-| Chỉ gửi đến endpoint còn được cho phép theo hợp đồng. | Kiểm tra tenant, đối tượng và trạng thái nghiệp vụ. |
-| Ghi kết quả giao mà không suy diễn quá mức. | Phân biệt đã nhận sự kiện với đã hoàn tất nghiệp vụ. |
+| Persist delivery intent, keep identifiers stable, classify failures, and cap retries. | Verify source, durably persist intake, and handle duplicates. |
+| Send only to endpoints still authorized under the contract. | Verify tenant, object, and business state. |
+| Record delivery outcomes without over-inferring. | Distinguish event acceptance from business completion. |
 
-## 3. Sự kiện, delivery, attempt và tác động nghiệp vụ
+## 3. Event, delivery, attempt, and business effect
 
-| Định danh | Ý nghĩa | Có đổi khi retry không? |
+| Identifier | Meaning | Changes on retry? |
 | --- | --- | --- |
-| `eventId` | Sự kiện nghiệp vụ đã xảy ra. | Không. |
-| `subscriptionId` | Đăng ký nhận sự kiện trong một phạm vi được cho phép. | Không trong cùng delivery. |
-| `deliveryId` | Việc giao một sự kiện tới một đăng ký cụ thể. | Không. |
-| `attemptId` | Một lần thử HTTP của delivery. | Có. |
-| `operationId` phía nhận | Tác động nghiệp vụ mà bên nhận tạo ra. | Không được tạo thêm chỉ vì có attempt mới. |
+| `eventId` | The business event that occurred. | No. |
+| `subscriptionId` | Subscription to receive events within an authorized scope. | No within the same delivery. |
+| `deliveryId` | Delivery of an event to a specific subscription. | No. |
+| `attemptId` | One HTTP attempt of the delivery. | Yes. |
+| Receiver-side `operationId` | The business effect created by the receiver. | Must not be created anew merely because a new attempt occurred. |
 
-Trong ví dụ, một sự kiện có thể được gửi đến nhiều đăng ký hợp lệ. Phía gửi có thể dùng unique constraint:
+In this example, one event may be sent to multiple valid subscriptions. The sender can enforce a unique constraint:
 
 ```text
 UNIQUE(event_id, subscription_id)
 ```
 
-Phía nhận vẫn cần khóa nghiệp vụ, chẳng hạn tenant, đơn hàng và nhóm thực hiện giao hàng. Nếu nghiệp vụ cho phép giao tách nhiều đợt, phải có định danh nhóm/đợt phù hợp; không mặc định mọi hoạt động giao hàng của một đơn đều là một việc duy nhất.
+The receiver still needs a business lock, such as tenant, order, and fulfillment group. If the business allows splitting fulfillment into multiple shipments, an appropriate group/shipment identifier is needed; do not assume all fulfillment activity of an order is a single operation.
 
-Envelope minh họa cho một delivery:
+Illustrative envelope for a delivery:
 
 ```json
 {
@@ -77,23 +77,23 @@ Envelope minh họa cho một delivery:
 }
 ```
 
-Envelope của delivery được lưu bất biến. Mỗi lần thử không được sửa sự kiện, đổi đối tượng hoặc lấy payload mới nhất rồi vẫn dùng cùng `eventId` để che sự thay đổi.
+The delivery envelope is stored immutably. Attempts must not modify the event, swap the target object, or fetch the latest payload while keeping the same `eventId` to mask the change.
 
-Nếu đơn bị hủy sau khi thanh toán, sự kiện “đã từng thanh toán” vẫn là một sự kiện lịch sử. Không sửa nó thành “đã hủy” dưới cùng ID. Phía nhận cần kết hợp sự kiện mới, dữ liệu chuẩn và state machine để quyết định còn được chuẩn bị giao hàng hay không.
+If an order is cancelled after payment, the "was paid" event remains a historical fact. Do not mutate it into "cancelled" under the same ID. The receiver must combine new events, authoritative data, and the state machine to decide whether fulfillment is still permitted.
 
-## 4. Những bất biến cần giữ trong cơ chế retry
+## 4. Invariants to preserve in the retry mechanism
 
-| Bất biến | Điều kiện cần bảo đảm |
+| Invariant | Condition to guarantee |
 | --- | --- |
-| Đúng sự kiện | Các attempt của cùng delivery giữ nguyên event ID và nội dung có ý nghĩa. |
-| Đúng đăng ký | Endpoint, tenant và loại dữ liệu nằm trong quyền của subscription. |
-| Đúng cơ sở gửi | Mỗi attempt mới được cho phép theo trạng thái đăng ký và chính sách định tuyến hiện tại. |
-| Không tạo tác động trùng | Bên nhận dùng định danh tiếp nhận và khóa nghiệp vụ ổn định. |
-| Có giới hạn | Số lần thử, thời hạn, concurrency và tải theo tenant/endpoint được giới hạn. |
-| Xác nhận đúng ngữ nghĩa | Thành công giao nhận không bị ghi thành thành công nghiệp vụ chưa được kiểm chứng. |
-| Truy vết được | Mỗi attempt có thời điểm, tuyến gửi, kết quả và lý do quyết định tiếp theo. |
+| Right event | Attempts of the same delivery preserve the event ID and meaningful content. |
+| Right subscription | Endpoint, tenant, and data types fall within subscription permissions. |
+| Right send basis | Every new attempt is authorized under current subscription state and routing policy. |
+| No duplicate effects | Receiver uses stable intake identifiers and business locks. |
+| Bounded | Attempt count, deadline, concurrency, and per-tenant/endpoint load are bounded. |
+| Accurate acknowledgment semantics | Delivery success is not recorded as unverified business completion. |
+| Traceable | Each attempt records timestamp, route, outcome, and reason for the next decision. |
 
-Một điều kiện cho phép attempt mới có thể là:
+A condition permitting a new attempt may look like:
 
 ```text
 mayAttempt = deliveryStillPending
@@ -106,82 +106,82 @@ mayAttempt = deliveryStillPending
           AND validWorkerClaim
 ```
 
-Các giá trị trên được đọc từ nguồn có thẩm quyền của bên gửi. Không nhận `retryCount=0`, endpoint thay thế hoặc hạn mới từ response tùy ý của bên nhận làm quyết định cuối cùng.
+These values are read from the sender's authoritative sources. Do not accept `retryCount=0`, an alternate endpoint, or a new deadline from an arbitrary receiver response as the final decision.
 
-## 5. Phân loại kết quả HTTP và lỗi vận chuyển
+## 5. Classifying HTTP outcomes and transport errors
 
-Không nên retry mọi lỗi theo cùng một chính sách. Bảng sau là một hợp đồng minh họa, không thay thế tài liệu của từng nhà cung cấp:
+Not all errors should be retried under the same policy. The following table is an illustrative contract and does not replace each provider's documentation:
 
-| Kết quả | Diễn giải | Hướng xử lý minh họa |
+| Outcome | Interpretation | Illustrative handling |
 | --- | --- | --- |
-| `2xx` được hợp đồng chấp nhận | Bên nhận xác nhận tiếp nhận theo ngữ nghĩa đã thống nhất. | Dừng retry delivery; không tự kết luận nghiệp vụ đã hoàn tất. |
-| Timeout sau khi có thể đã gửi request | Không rõ bên nhận đã tiếp nhận hay chưa. | Retry cùng delivery/event ID, dựa vào idempotency phía nhận. |
-| Lỗi kết nối tạm thời | Có thể chưa gửi được, nhưng cần phân loại cụ thể. | Retry có backoff và giới hạn. |
-| `429` | Bên nhận yêu cầu giảm tốc. | Tôn trọng `Retry-After` hợp lệ và ngân sách giao. |
-| `500`, `502`, `503`, `504` theo hợp đồng | Có thể là lỗi tạm thời. | Retry có backoff; xử lý `Retry-After` khi được hỗ trợ. |
-| `400`, `422` | Payload/schema hoặc ngữ nghĩa có thể không phù hợp. | Dừng tự động hoặc chờ sửa cấu hình; không lặp vô hạn. |
-| `401`, `403` | Lỗi xác thực, khóa hoặc quyền. | Tạm dừng để xử lý cấu hình/quyền; không bỏ xác minh hoặc hạ cấp bảo mật. |
-| `404`, `410` | Endpoint không tồn tại hoặc đã kết thúc theo hợp đồng. | Đánh dấu cần xử lý hoặc dừng đăng ký theo chính sách rõ ràng. |
-| `3xx` | Có yêu cầu chuyển hướng. | Không tự theo redirect trong thiết kế minh họa. |
-| Lỗi chứng thư TLS hoặc đích mạng bị cấm | Không đáp ứng điều kiện an toàn gửi. | Chặn và báo cấu hình; không retry bằng cách tắt TLS hoặc bỏ kiểm tra đích. |
+| Contract-accepted `2xx` | Receiver confirmed intake per agreed semantics. | Stop delivery retries; do not assume business processing is finished. |
+| Timeout after request may have been sent | Unknown whether receiver accepted it. | Retry with same delivery/event ID, relying on receiver-side idempotency. |
+| Transient connection error | May not have been sent, though requires specific classification. | Retry with backoff and bounds. |
+| `429` | Receiver requests throttling. | Respect valid `Retry-After` and delivery budget. |
+| `500`, `502`, `503`, `504` per contract | May be transient failure. | Retry with backoff; honor `Retry-After` when supported. |
+| `400`, `422` | Payload/schema or semantics may be incompatible. | Stop automatic retries or await config fix; do not loop endlessly. |
+| `401`, `403` | Authentication, key, or permission failure. | Pause to fix config/permissions; do not disable verification or downgrade security. |
+| `404`, `410` | Endpoint does not exist or is gone per contract. | Mark for attention or halt subscription per explicit policy. |
+| `3xx` | Redirect requested. | Do not automatically follow redirects in the illustrative design. |
+| TLS certificate error or forbidden network target | Fails send safety conditions. | Block and alert on configuration; do not retry by disabling TLS or destination checks. |
 
-Các mã như `408`, `409`, `501` cần được phân loại theo hợp đồng cụ thể. Ví dụ một bên nhận có thể dùng `409` cho xung đột thật, trong khi một API khác có ngữ nghĩa riêng. Không suy diễn “mọi 4xx là cuối cùng” hoặc “mọi 5xx đều sẽ tự khỏi”.
+Codes such as `408`, `409`, and `501` must be classified per specific contract. For instance, one receiver may use `409` for a true conflict while another API gives it custom semantics. Do not assume "all 4xx are permanent" or "all 5xx will self-heal".
 
-Một webhook đã được tiếp nhận trước đó nên được bên nhận xác nhận lại theo hợp đồng khi nhận bản trùng hợp lệ. Trả lỗi cho mọi duplicate có thể khiến bên gửi tiếp tục retry dù không còn việc gì cần làm.
+A previously accepted webhook should be re-acknowledged by the receiver per contract upon receiving a valid duplicate. Returning an error for every duplicate can force the sender to keep retrying when nothing remains to be done.
 
-## 6. Backoff, jitter, Retry-After và ngân sách giao
+## 6. Backoff, jitter, Retry-After, and delivery budget
 
-### 6.1. Tránh gửi lại ngay và đồng loạt
+### 6.1. Avoiding immediate and synchronized retries
 
-Nếu hàng nghìn delivery cùng gặp lỗi rồi cùng retry sau đúng 30 giây, bên nhận có thể tiếp tục bị quá tải. Exponential backoff tăng khoảng cách giữa các lần thử; jitter phân tán thời điểm thực tế.
+If thousands of deliveries fail together and all retry after exactly 30 seconds, the receiver may stay overloaded. Exponential backoff widens intervals between attempts; jitter spreads out actual execution times.
 
-Một công thức minh họa sau lần thất bại thứ `n`, với `n >= 1`:
+An illustrative formula after the `n`-th failure, with `n >= 1`:
 
 ```text
-cap(n)       = min(maxBackoff, baseDelay * 2^(n - 1))
-jitterDelay  = randomUniform(0, cap(n))
-localDelay   = max(minAttemptSpacing, jitterDelay)
-nextDelay    = max(localDelay, validRetryAfterDelay)
+cap(n)        = min(maxBackoff, baseDelay * 2^(n - 1))
+jitterDelay   = randomUniform(0, cap(n))
+localDelay    = max(minAttemptSpacing, jitterDelay)
+nextDelay     = max(localDelay, validRetryAfterDelay)
 nextAttemptAt = decisionTime + nextDelay
 ```
 
-`validRetryAfterDelay` được xem là 0 nếu không có chỉ dẫn hợp lệ và hợp đồng cho phép bỏ qua giá trị đó. Phép tính phải tránh tràn số; `n` lấy từ số lần thử bền vững, không từ header người nhận tự khai.
+`validRetryAfterDelay` is treated as 0 if no valid directive is present and the contract permits ignoring it. Calculations must avoid numeric overflow; `n` comes from durable attempt count, not a receiver-supplied header.
 
-Ví dụ giả định `baseDelay=10 giây`, `maxBackoff=10 phút`, khoảng cách tối thiểu 1 giây, tối đa 8 attempt bao gồm lần đầu và deadline 2 giờ. Đây là các giá trị để minh họa cách phối hợp giới hạn, không phải cấu hình mặc định.
+Assumed example: `baseDelay=10 seconds`, `maxBackoff=10 minutes`, minimum spacing 1 second, max 8 attempts including the initial try, and a 2-hour deadline. These values illustrate how limits work together, not default settings.
 
-| Sau lần thất bại | Khoảng jitter trước khi áp dụng khoảng cách tối thiểu/Retry-After |
+| After failure | Jitter range before applying minimum spacing/Retry-After |
 | --- | --- |
-| 1 | Từ 0 đến 10 giây. |
-| 2 | Từ 0 đến 20 giây. |
-| 3 | Từ 0 đến 40 giây. |
-| Các lần tiếp theo | Tăng dần nhưng không vượt cap đã chọn. |
+| 1 | 0 to 10 seconds. |
+| 2 | 0 to 20 seconds. |
+| 3 | 0 to 40 seconds. |
+| Subsequent attempts | Increases gradually without exceeding the chosen cap. |
 
-Không giữ một thread ngủ suốt thời gian backoff. Lưu `nextAttemptAt` và để hàng đợi hoặc scheduler đánh thức công việc khi đến hạn.
+Do not sleep a thread across the backoff interval. Store `nextAttemptAt` and let the queue or scheduler wake the job when due.
 
-### 6.2. Xử lý Retry-After
+### 6.2. Handling Retry-After
 
-RFC 9110 định nghĩa `Retry-After` có thể là số giây không âm hoặc một HTTP-date. [RFC 9110, mục Retry-After](https://datatracker.ietf.org/doc/html/rfc9110#section-10.2.3).
+RFC 9110 defines `Retry-After` as either a non-negative number of seconds or an HTTP-date. [RFC 9110, Retry-After section](https://datatracker.ietf.org/doc/html/rfc9110#section-10.2.3).
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 429 Too Many Requests
 Retry-After: 120
 ```
 
-Khi hợp đồng áp dụng chỉ dẫn này, không gửi lại sớm hơn thời gian hợp lệ chỉ để tuân theo một cap backoff nhỏ hơn. Nếu chỉ dẫn vượt quá thời gian giao còn lại, chuyển sang trạng thái hết ngân sách/chờ xử lý theo chính sách thay vì tự rút ngắn nó.
+When the contract honors this directive, do not retry earlier than the valid delay just to stay under a smaller backoff cap. If the directive exceeds the remaining delivery time, transition to an out-of-budget/pending-review state per policy rather than shortening it unilaterally.
 
-Cần giới hạn độ dài header, kiểm tra định dạng, xử lý ngày quá khứ và giá trị quá lớn. Với giá trị bất thường, có thể tạm dừng để xử lý hoặc dùng chính sách fallback đã công bố; không tạo timer vô hạn hoặc vòng retry tức thì.
+Bound header length, validate format, and handle past dates and excessively large values. For abnormal values, pause for attention or apply a published fallback policy; do not create infinite timers or tight retry loops.
 
-### 6.3. Một lớp chịu trách nhiệm chính cho retry
+### 6.3. One layer holds primary responsibility for retries
 
-HTTP client, SDK, service mesh, queue và worker đều có thể có retry riêng. Nếu mỗi lớp thử 3 lần, tổng số request có thể lớn hơn nhiều so với `maxAttempts` mà ứng dụng ghi nhận.
+HTTP clients, SDKs, service meshes, queues, and workers can each have their own retries. If each layer tries 3 times, total requests can far exceed the `maxAttempts` recorded by the application.
 
-Trong thiết kế minh họa, worker quản lý attempt bền vững và HTTP client không tự retry POST bên dưới. Mỗi request thực tế cần được tính đúng vào ngân sách đã chọn. Timeout phải bao phủ các giai đoạn cần thiết như kết nối, TLS và đọc phản hồi; chỉ một timeout đọc socket không tự giới hạn toàn bộ attempt.
+In the illustrative design, the worker manages durable attempts and the HTTP client does not auto-retry POST underneath. Every actual request must count properly toward the chosen budget. Timeouts must cover required phases such as connection, TLS, and response read; a socket read timeout alone does not bound the entire attempt.
 
-## 7. Trạng thái bền vững của delivery và attempt
+## 7. Durable state of delivery and attempt
 
-Một delivery có thể lưu:
+A delivery can store:
 
 ```json
 {
@@ -200,38 +200,38 @@ Một delivery có thể lưu:
 }
 ```
 
-Các trường `<...>` chỉ là ký hiệu minh họa. Mỗi attempt có bản ghi riêng về ID, số thứ tự, thời điểm cấp phép, phiên bản endpoint, khóa ký đã chọn, timeout, kết quả vận chuyển và mã HTTP nếu có.
+Fields in `<...>` are illustrative placeholders. Each attempt has its own record for ID, sequence number, authorization timestamp, endpoint revision, selected signing key, timeouts, transport outcome, and HTTP code if any.
 
-Vòng đời minh họa:
+Illustrative lifecycle:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> IN_FLIGHT: Đến hạn và được cấp phép gửi
-    RETRY_SCHEDULED --> IN_FLIGHT: Đến lần thử tiếp theo
-    IN_FLIGHT --> ACKNOWLEDGED: Nhận xác nhận hợp lệ
-    IN_FLIGHT --> RETRY_SCHEDULED: Lỗi có thể thử lại và còn ngân sách
-    IN_FLIGHT --> PAUSED_CONFIG: Cần sửa cấu hình hoặc quyền
-    IN_FLIGHT --> EXHAUSTED: Hết số lần hoặc thời gian giao
-    PAUSED_CONFIG --> RETRY_SCHEDULED: Khắc phục và cho phép tiếp tục
-    PENDING --> CANCELLED: Thu hồi đăng ký theo chính sách
-    RETRY_SCHEDULED --> CANCELLED: Thu hồi đăng ký theo chính sách
+    PENDING --> IN_FLIGHT: Due and authorized to send
+    RETRY_SCHEDULED --> IN_FLIGHT: Next attempt due
+    IN_FLIGHT --> ACKNOWLEDGED: Valid acknowledgment received
+    IN_FLIGHT --> RETRY_SCHEDULED: Retryable error with remaining budget
+    IN_FLIGHT --> PAUSED_CONFIG: Needs configuration or permission fix
+    IN_FLIGHT --> EXHAUSTED: Attempts or delivery deadline exhausted
+    PAUSED_CONFIG --> RETRY_SCHEDULED: Fixed and permitted to resume
+    PENDING --> CANCELLED: Subscription revoked per policy
+    RETRY_SCHEDULED --> CANCELLED: Subscription revoked per policy
 ```
 
-Ý nghĩa trạng thái phải rõ ràng:
+State meanings must be clear:
 
-- `ACKNOWLEDGED`: endpoint đã xác nhận tiếp nhận, không phải bằng chứng đã giao hàng hoặc đã xử lý nghiệp vụ xong.
-- `EXHAUSTED`: bên gửi dừng thử tự động; không chứng minh endpoint chưa từng tiếp nhận.
-- `PAUSED_CONFIG`: cần xử lý quyền, địa chỉ hoặc khóa; không tự tạo thêm ngân sách bằng cách reset bộ đếm.
-- `CANCELLED`: không cấp phép attempt mới theo phạm vi hủy đã định nghĩa.
+- `ACKNOWLEDGED`: endpoint confirmed intake, not proof that fulfillment or business processing completed.
+- `EXHAUSTED`: sender stopped automatic retries; does not prove the endpoint never received it.
+- `PAUSED_CONFIG`: requires resolving permissions, address, or keys; do not manufacture extra budget by resetting counters.
+- `CANCELLED`: no new attempts authorized within the defined cancellation scope.
 
-Lease hết hạn không chứng minh request cũ chưa tới endpoint. Worker mới vẫn phải dùng cùng delivery/event ID; fencing ở cơ sở dữ liệu bên gửi không tự chặn một request HTTP cũ đang trên đường tới bên nhận.
+Lease expiration does not prove the old request never reached the endpoint. The new worker must still use the same delivery/event ID; fencing in the sender's database does not block an old HTTP request already on the wire to the receiver.
 
-## 8. Luồng bên gửi: mã giả Java
+## 8. Sender flow: Java pseudocode
 
-Không giữ transaction cơ sở dữ liệu trong lúc chờ endpoint trả lời. Chia thành bước cấp phép/claim, gửi qua mạng và ghi kết quả.
+Do not hold a database transaction open while waiting for the endpoint to respond. Split into authorize/claim, network send, and outcome recording steps.
 
-Đoạn dưới đây là mã giả Java. Các lớp transaction, HTTP và chính sách là giao diện minh họa; bộ gửi HTTP phải có giới hạn tài nguyên, kiểm tra đích và cấu hình không tự theo redirect.
+Below is Java pseudocode. Transaction, HTTP, and policy classes are illustrative interfaces; the HTTP sender must enforce resource limits, destination validation, and disabled auto-redirects.
 
 ```java
 void deliver(UUID deliveryId) {
@@ -278,215 +278,215 @@ void deliver(UUID deliveryId) {
 }
 ```
 
-`authorizeAndClaim` cần thực hiện nguyên tử các kiểm tra sau:
+`authorizeAndClaim` must atomically check:
 
-1. Delivery chưa được xác nhận hoặc kết thúc, đã đến hạn và còn ngân sách.
-2. Subscription còn được phép nhận loại sự kiện và phạm vi dữ liệu đó.
-3. Endpoint revision đã được cho phép; không nhận URL thay thế từ payload hoặc response.
-4. Không có claim hiện tại còn hiệu lực; cấp `attemptId`, tăng bộ đếm và lease generation phù hợp.
-5. Lưu dữ liệu cần thiết để giải thích quyền gửi và hạn của attempt.
+1. Delivery is not yet acknowledged or terminal, is due, and still has budget.
+2. Subscription is still authorized to receive that event type and data scope.
+3. Endpoint revision is authorized; do not accept replacement URLs from payloads or responses.
+4. No active claim holds valid ownership; issue `attemptId`, increment counters and lease generation appropriately.
+5. Persist data needed to explain send authority and the attempt's deadline.
 
-Nếu worker dừng sau claim nhưng trước khi biết kết quả, cơ chế phục hồi phải coi attempt là chưa xác định trừ khi có bằng chứng chắc chắn nó chưa được gửi. Lần thử mới vẫn thuộc delivery cũ.
+If a worker dies after claiming but before learning the outcome, recovery must treat the attempt as indeterminate unless definitive proof shows it was never sent. The new attempt still belongs to the old delivery.
 
-Kết quả attempt cũ không được ghi đè trạng thái đã được attempt mới xác nhận. Ví dụ một timeout đến muộn không được chuyển delivery từ `ACKNOWLEDGED` trở lại `RETRY_SCHEDULED`. Các kết quả muộn vẫn cần được lưu để truy vết/đối soát theo chính sách.
+Old attempt outcomes must not overwrite a state already confirmed by a newer attempt. For example, a late timeout must not transition a delivery from `ACKNOWLEDGED` back to `RETRY_SCHEDULED`. Late outcomes should still be persisted for tracing/reconciliation per policy.
 
-## 9. Phía nhận: xác minh, lưu bền vững, rồi phản hồi
+## 9. Receiver: verify, persist durably, then respond
 
-Một luồng tiếp nhận có thể là:
+An intake flow may be:
 
 ```text
-Giới hạn request và lấy raw body
-        -> xác minh chữ ký, thời gian và phạm vi đăng ký
-        -> giải mã schema an toàn
-        -> transaction: lưu inbox + công việc xử lý
+Limit request and obtain raw body
+        -> verify signature, time, and subscription scope
+        -> decode schema safely
+        -> transaction: persist inbox + processing job
         -> commit
-        -> trả 2xx theo hợp đồng
+        -> return 2xx per contract
 ```
 
-Nếu xử lý nghiệp vụ dài, không cần giữ kết nối webhook cho đến khi hoàn tất. Có thể tiếp nhận bền vững rồi để worker nội bộ xử lý. Tuy nhiên, trả `2xx` sau khi chỉ đưa vào một hàng đợi trong bộ nhớ có thể làm mất sự kiện nếu tiến trình dừng.
+If business processing takes long, there is no need to hold the webhook connection open until completion. One can persist intake durably and let internal workers process asynchronously. However, returning `2xx` after placing it only into an in-memory queue risks losing events if the process stops.
 
-Khóa tiếp nhận minh họa:
+Illustrative intake key:
 
 ```text
 (authenticatedSender, verifiedSubscriptionId, eventId)
 ```
 
-Khi một sự kiện được giao lại:
+When an event is redelivered:
 
-- Cùng khóa và cùng nội dung delivery bất biến: trả xác nhận đã tiếp nhận theo hợp đồng.
-- Cùng khóa nhưng khác nội dung: không ghi đè; lưu xung đột và trả kết quả lỗi đã được hai phía thống nhất.
-- Không xác minh được chữ ký hoặc phạm vi: không ghi một receipt có thẩm quyền làm chặn sự kiện thật sau này.
+- Same key and same immutable delivery content: return intake acknowledgment per contract.
+- Same key but different content: do not overwrite; record conflict and return the mutually agreed error response.
+- Signature or scope fails verification: do not write an authoritative receipt that would block the real event later.
 
-Worker xử lý nội bộ còn cần unique constraint cho tác động nghiệp vụ. Ví dụ hai subscription hoặc hai event hợp lệ có thể cùng dẫn tới một yêu cầu chuẩn bị giao hàng; chỉ deduplicate theo event ID chưa đủ để ngăn tạo hai yêu cầu cho cùng nhóm giao hàng.
+Internal workers still need unique constraints for business effects. For instance, two subscriptions or two valid events might both point to one fulfillment request; deduplicating by event ID alone is not enough to prevent creating two requests for the same fulfillment group.
 
-Một cổng nghiệp vụ có thể kiểm tra:
+A business gate can check:
 
 ```text
-Đúng tenant và đơn hàng
-AND đúng nhóm thực hiện giao hàng
-AND đơn còn đủ điều kiện hiện tại
-AND chưa có operation tương ứng
+Right tenant and order
+AND right fulfillment group
+AND order still meets current eligibility
+AND no corresponding operation exists yet
 ```
 
-Việc tạo operation, ghi dữ liệu nghiệp vụ, audit và outbox cần nguyên tử khi ở cùng kho giao dịch. Nếu còn gọi nhà vận chuyển hoặc hệ thống ngoài, tiếp tục dùng định danh operation ổn định và đối soát kết quả chưa rõ.
+Creating the operation, writing business data, audit, and outbox must be atomic when sharing a transactional store. If calling carriers or external systems afterward, continue using a stable operation identifier and reconcile indeterminate outcomes.
 
-Nhận webhook hợp lệ không tự chứng minh một chuyển trạng thái vẫn được phép. Sự kiện thanh toán đến muộn không được tự hồi sinh một đơn đã hủy hoặc bỏ qua quy trình xử lý xung đột.
+Receiving a valid webhook does not automatically prove a state transition is still allowed. A late payment event must not automatically resurrect a cancelled order or bypass conflict workflows.
 
-## 10. Chữ ký mới cho attempt, định danh cũ cho sự kiện
+## 10. Fresh signature per attempt, old identifier for event
 
-Hai loại thời gian cần được tách:
+Two kinds of time must be separated:
 
-- `occurredAt`: lúc sự kiện nghiệp vụ xảy ra, giữ nguyên khi retry.
-- Timestamp ký của attempt: lúc tạo request giao hiện tại, được cập nhật theo giao thức.
+- `occurredAt`: when the business event happened, unchanged across retries.
+- Attempt signing timestamp: when the current delivery request is created, updated per protocol.
 
-Nếu dùng timestamp cũ từ sự kiện để kiểm tra độ mới của request, một retry hợp lệ sau nhiều giờ có thể bị từ chối mãi. Ngược lại, bỏ hẳn kiểm tra độ mới có thể làm tăng cửa sổ phát lại.
+If an old event timestamp is used to check request freshness, a legitimate retry hours later could be rejected forever. Conversely, dropping freshness checks entirely can widen the replay window.
 
-Stripe mô tả việc có thể giao sự kiện trùng, không bảo đảm thứ tự giao và tạo chữ ký cùng timestamp mới khi thử gửi lại. Đây là một ví dụ về lý do cần tách định danh sự kiện khỏi bằng chứng xác thực của từng request. [Stripe Webhooks](https://docs.stripe.com/webhooks).
+Stripe documents that it may deliver duplicate events, does not guarantee delivery order, and generates a new signature and timestamp when retrying deliveries. This illustrates why event identity must be separated from per-request authentication evidence. [Stripe Webhooks](https://docs.stripe.com/webhooks).
 
-Một giao thức tự thiết kế có thể ký timestamp cùng raw body theo định dạng byte được quy định rõ. Nếu event ID, delivery ID và subscription ID có ý nghĩa bảo mật, chúng phải nằm trong nội dung được bảo vệ hoặc được ràng buộc tương đương; không chỉ xuất hiện ở header chưa được ký.
+A custom protocol may sign the timestamp alongside the raw body in a clearly specified byte format. If event ID, delivery ID, and subscription ID have security significance, they must be in protected content or equivalently bound—not merely sitting in unsigned headers.
 
-Phía nhận cần:
+The receiver needs to:
 
-1. Xác minh bằng raw bytes theo đúng giao thức, không ký lại JSON đã parse/serialize rồi so sánh.
-2. Dùng thư viện mật mã phù hợp và cách so sánh chữ ký an toàn.
-3. Kiểm tra timestamp theo đồng hồ server và cửa sổ sai lệch được cấu hình.
-4. Ràng buộc khóa với đúng nguồn, subscription, môi trường và mục đích.
-5. Dùng event ID/khóa nghiệp vụ để chống tác động trùng trong thời gian retry và replay.
+1. Verify using raw bytes per exact protocol, not by re-signing parsed/serialized JSON and comparing.
+2. Use appropriate cryptographic libraries and safe signature comparison.
+3. Check timestamps against server clock and configured skew window.
+4. Bind keys to the right source, subscription, environment, and purpose.
+5. Use event ID/business keys to prevent duplicate effects across retries and replays.
 
-Một attempt có chữ ký mới vẫn biểu diễn sự kiện cũ, không phải quyền thực hiện nghiệp vụ lần nữa. Một request có chữ ký hợp lệ nhưng đã nhận trước đó cần được xử lý như bản giao lại hợp lệ.
+An attempt with a fresh signature still represents the old event, not permission to execute business logic again. A request with a valid signature that was already received must be handled as a valid redelivery.
 
-Khi xoay khóa, cần có chính sách phiên bản khóa và thời gian chấp nhận phù hợp cho các request đang trên đường. Retry có thể dùng khóa hiện được cho phép mà vẫn giữ nguyên sự kiện. Không sửa payload hoặc tắt xác minh để giải quyết lỗi khóa. Không ghi khóa ký, token hoặc chữ ký có thể dùng lại vào log thông thường.
+During key rotation, define key versioning policies and appropriate acceptance windows for in-flight requests. Retries may use currently permitted keys while preserving the same event. Do not alter payloads or disable verification to work around key errors. Do not log signing keys, tokens, or reusable signatures in routine logs.
 
-## 11. Endpoint, thu hồi đăng ký và nguy cơ SSRF
+## 11. Endpoints, subscription revocation, and SSRF risks
 
-### 11.1. Retry phải kiểm tra lại cơ sở định tuyến
+### 11.1. Retries must re-check routing basis
 
-Delivery cũ không được âm thầm gửi dữ liệu đến một URL mới vừa được sửa mà chưa qua quy trình cho phép phù hợp. Cũng không nên tiếp tục gửi đến URL cũ sau khi đăng ký đã bị thu hồi nếu hợp đồng không còn cho phép attempt mới.
+Old deliveries must not silently send data to a newly edited URL without passing through proper authorization workflows. Nor should deliveries continue to an old URL after the subscription has been revoked if the contract no longer allows new attempts.
 
-Một chính sách minh họa:
+An illustrative policy:
 
-- Mỗi attempt gắn với endpoint revision đã được cho phép.
-- Khi URL hoặc quan hệ quyền thay đổi, các delivery đang chờ được tạm dừng để đánh giá.
-- Việc chuyển delivery sang endpoint revision mới cần một quyết định định tuyến có thẩm quyền và audit.
-- Sự kiện và delivery ID vẫn được giữ liên kết; việc đổi nơi gửi không được dùng để xóa dấu vết retry.
+- Each attempt binds to an authorized endpoint revision.
+- When the URL or permission relationship changes, pending deliveries are paused for evaluation.
+- Migrating deliveries to a new endpoint revision requires an authoritative routing decision and audit.
+- Event and delivery IDs remain linked; changing destinations must not be used to erase retry history.
 
-Xoay khóa ký theo cơ chế đã thiết kế có thể được quản lý riêng với thay URL. Không nên gộp mọi thay đổi thành một thao tác sửa chuỗi endpoint thiếu ngữ nghĩa.
+Rotating signing keys per designed mechanism can be managed separately from changing URLs. All modifications should not be lumped into a semantically empty endpoint string edit.
 
-### 11.2. Ranh giới hiệu lực của việc hủy
+### 11.2. Effective boundary of cancellation
 
-Trong thiết kế minh họa, thu hồi đăng ký chặn việc **cấp phép attempt mới** sau khi thay đổi commit. Attempt đã được cấp phép ở cổng gửi có thể còn đang thực hiện hoặc sắp rời tiến trình và vẫn đến nơi nhận.
+In the illustrative design, revoking a subscription blocks **authorizing new attempts** after the change commits. Attempts already authorized at the send gate may still be executing or about to leave the process and reach the destination.
 
-Không thể thu hồi các byte đã gửi qua mạng chỉ bằng một cờ trong cơ sở dữ liệu. Nếu nghiệp vụ đòi hỏi giới hạn chặt hơn, cần thiết kế thêm cổng gửi, thời hạn cấp phép và cơ chế phối hợp phù hợp; không hứa rằng API hủy thành công đồng nghĩa mọi request trước đó đã biến mất.
+Bytes already transmitted onto the network cannot be recalled with a database flag. If the business requires stricter bounds, design an additional egress gate, authorization TTLs, and appropriate coordination; do not promise that a successful cancel API means all prior requests vanished.
 
-### 11.3. Kiểm tra đích tại kết nối thực tế
+### 11.3. Checking destinations at actual connection time
 
-Endpoint do người dùng đăng ký có thể biến bộ gửi webhook thành công cụ truy cập mạng nội bộ. Retry kéo dài còn tạo cơ hội đổi DNS hoặc redirect sau lần kiểm tra đầu.
+User-registered endpoints can turn a webhook sender into an internal network access tool. Long-lived retries also create opportunities for DNS changes or redirects after the initial check.
 
-Cần giới hạn scheme, cổng, địa chỉ đích và tuyến egress; xử lý cả IPv4/IPv6, kết quả DNS và địa chỉ thực tế của kết nối theo chính sách. Tắt tự theo redirect trong thiết kế minh họa để tránh chuyển payload/chữ ký sang đích khác. OWASP trình bày các rủi ro redirect và DNS trong hướng dẫn phòng SSRF. [OWASP SSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html).
+Restrict schemes, ports, destination addresses, and egress routes; enforce policy across IPv4/IPv6, DNS resolution results, and the actual connection address. Disable auto-redirects in the illustrative design to avoid forwarding payloads/signatures to another target. OWASP details redirect and DNS risks in its SSRF guidance. [OWASP SSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html).
 
-Chỉ kiểm tra chuỗi hostname lúc đăng ký rồi để HTTP client tự resolve/kết nối về sau không đủ. Cơ chế kiểm tra và kết nối phải phối hợp để không dùng một địa chỉ khác với địa chỉ đã được cho phép, đồng thời vẫn xác minh TLS đúng hostname.
+Checking hostname strings at registration and letting the HTTP client resolve/connect later is insufficient. Checking and connecting must coordinate so no address other than the authorized one is used while still verifying TLS for the right hostname.
 
-Không nhận URL trong body phản hồi làm nơi retry tiếp theo. Giới hạn kích thước response, số header, thời gian đọc và dữ liệu lưu chẩn đoán để endpoint không làm cạn tài nguyên của bên gửi.
+Do not take a URL from a response body as the next retry destination. Limit response size, header count, read time, and stored diagnostic data so endpoints cannot exhaust sender resources.
 
-## 12. Retry đồng thời, thứ tự, deadline và replay thủ công
+## 12. Concurrent retries, ordering, deadlines, and manual replay
 
-### 12.1. Giới hạn tải và request đồng thời
+### 12.1. Rate limits and concurrent requests
 
-Một delivery nên có một claim hiện hành theo cơ chế đã chọn, nhưng worker cũ bị treo hoặc request chưa kết thúc vẫn có thể tạo sự chồng lấn thực tế. Vì vậy, bên nhận vẫn phải xử lý idempotent.
+A delivery should have one active claim per the chosen mechanism, yet hung old workers or unfinished requests can still create real overlap. Thus, the receiver must still behave idempotently.
 
-Giới hạn tải nên xét nhiều phạm vi: toàn dịch vụ, tenant, subscription và endpoint. Nếu endpoint trả chậm, không để một tenant chiếm hết connection pool hoặc worker của các tenant khác.
+Rate limits should consider multiple scopes: global service, tenant, subscription, and endpoint. If an endpoint responds slowly, do not let one tenant exhaust connection pools or workers for other tenants.
 
-Circuit breaker hoặc cơ chế tạm giảm tốc có thể hỗ trợ bảo vệ tải. Việc mở lại cần được phối hợp với ngân sách và lịch retry; không đánh thức toàn bộ backlog cùng một lúc.
+Circuit breakers or temporary throttling mechanisms can help protect load. Re-opening must coordinate with budgets and retry schedules; do not wake the entire backlog at once.
 
-### 12.2. Không giả định thứ tự giao
+### 12.2. Do not assume delivery ordering
 
-Retry có thể làm sự kiện cũ đến sau sự kiện mới. Bên nhận phải dựa vào state machine, phiên bản hoặc truy vấn dữ liệu chuẩn theo hợp đồng. Timestamp sự kiện riêng lẻ không mặc nhiên xác định đầy đủ quan hệ nhân quả.
+Retries can cause older events to arrive after newer ones. The receiver must rely on its state machine, versions, or authoritative data queries per contract. Individual event timestamps do not automatically establish full causality.
 
-Nếu bên gửi cam kết thứ tự theo một đối tượng, cần thiết kế hàng đợi và cách xử lý một delivery lỗi chặn các delivery sau. Nếu không có cam kết đó, không mô tả retry như thể nó bảo đảm thứ tự.
+If the sender promises per-object ordering, design queues and handling for how one failing delivery blocks subsequent ones. Without that promise, do not describe retries as if they guarantee ordering.
 
-### 12.3. Deadline và thời gian lưu receipt
+### 12.3. Deadlines and receipt retention
 
-Deadline giao webhook khác với độ mới của chữ ký và thời gian giữ dữ liệu chống trùng. Một sự kiện cũ được retry có chữ ký mới, nhưng vẫn cần receipt hoặc hàng rào nghiệp vụ đủ lâu để không tạo tác động lại.
+The webhook delivery deadline differs from signature freshness and deduplication data retention. An old event retried with a fresh signature still needs receipts or business barriers lasting long enough to prevent re-applying the effect.
 
-Thời gian giữ receipt phải xét cửa sổ retry, DLQ, backup và replay đã công bố. Dọn receipt quá sớm không được làm mất khóa duy nhất ở tác động nghiệp vụ. Nếu cần xóa dữ liệu theo chính sách, phải thiết kế dấu vết tối thiểu hoặc hạn chế replay tương ứng.
+Receipt retention must consider retry windows, DLQs, backups, and published replay rules. Pruning receipts too early must not erase unique constraints on business effects. If data must be deleted per policy, design minimal markers or restrict replays accordingly.
 
-Hết deadline có nghĩa dừng thử tự động theo chính sách, không có nghĩa bên nhận chưa từng lưu sự kiện. Cần có khả năng đối soát bằng định danh ổn định khi kết quả không rõ.
+Reaching the deadline means stopping automatic retries per policy, not that the receiver never stored the event. Reconciliation via stable identifiers is needed when outcomes are unknown.
 
-### 12.4. Replay không phải cách tạo quyền mới
+### 12.4. Replay is not a way to mint new authority
 
-Công cụ replay cần kiểm tra người yêu cầu, tenant, subscription, phạm vi dữ liệu, trạng thái endpoint và lý do. Giữ nguyên event ID và liên kết delivery; nếu cho mở thêm ngân sách sau khi hết hạn, phải ghi nhận đó là quyết định có thẩm quyền.
+Replay tools must verify requester, tenant, subscription, data scope, endpoint state, and reason. Preserve event ID and delivery links; if extending budget after expiration, record it as an authoritative decision.
 
-Không cho người dùng tự reset `attemptCount`, đổi event ID hoặc sửa đơn hàng để ép hệ thống gửi như một sự kiện mới. Muốn thay đổi nghiệp vụ phải tạo hành động/sự kiện mới theo quy trình riêng.
+Do not let users reset `attemptCount`, change event IDs, or edit orders to force the system to send as a new event. Changing business state requires creating a new action/event via its own workflow.
 
-Replay thủ công và retry tự động phải phối hợp cùng state machine để không tạo hai lịch gửi độc lập mà không kiểm soát concurrency.
+Manual replays and automatic retries must coordinate with the state machine so they do not create two independent sending schedules without concurrency control.
 
-## 13. Kiểm toán, giám sát và đối soát
+## 13. Auditing, monitoring, and reconciliation
 
-Mỗi attempt nên liên kết được:
+Each attempt should link:
 
-- Tenant, subscription, event ID và delivery ID.
-- Attempt ID, số thứ tự, lease generation và thời điểm cấp phép/gửi.
-- Endpoint revision và tham chiếu phiên bản khóa, không ghi bí mật.
-- Loại lỗi, mã HTTP, độ trễ và chỉ dẫn Retry-After đã được xử lý.
-- Quyết định tiếp theo, thời điểm thử lại và ngân sách còn lại.
-- Chủ thể yêu cầu thay endpoint, hủy hoặc replay.
+- Tenant, subscription, event ID, and delivery ID.
+- Attempt ID, sequence number, lease generation, and authorization/send timestamps.
+- Endpoint revision and key version reference, without logging secrets.
+- Error category, HTTP code, latency, and processed Retry-After directive.
+- Next decision, next attempt time, and remaining budget.
+- Actor requesting endpoint changes, cancellations, or replays.
 
-Đặt tên trạng thái đúng: `ACKNOWLEDGED` cho giao nhận, `PROCESSING`/`COMPLETED` nghiệp vụ ở nơi theo dõi riêng nếu có. Không dùng số response 2xx để tuyên bố số đơn đã được giao hàng.
+Name states accurately: `ACKNOWLEDGED` for delivery, `PROCESSING`/`COMPLETED` for business tracking separately if applicable. Do not use `2xx` response counts to claim orders have been fulfilled.
 
-Metric hữu ích gồm tỷ lệ xác nhận, tỷ lệ timeout, tuổi delivery, backlog, số lần `429`, xung đột receipt, số delivery hết ngân sách và tải theo endpoint. Cần phát hiện endpoint cố ý trả lỗi hoặc chỉ dẫn bất thường nhằm kéo dài giữ dữ liệu và tiêu hao tài nguyên.
+Useful metrics include acknowledgment rate, timeout rate, delivery age, backlog, `429` counts, receipt conflicts, budget-exhausted deliveries, and per-endpoint load. Detect endpoints intentionally returning errors or abnormal directives to prolong data retention and consume resources.
 
-Log phải giới hạn kích thước, không chứa toàn bộ payload nhạy cảm hoặc response tùy ý. Khi lưu dữ liệu trả về, coi đó là đầu vào không đáng tin cậy để tránh log injection và nội dung gây lỗi tại màn hình quản trị.
+Logs must bound size and omit full sensitive payloads or arbitrary responses. When storing returned data, treat it as untrusted input to prevent log injection and rendering hazards in admin dashboards.
 
-Đối soát có thể so sánh delivery chưa rõ với receipt phía nhận qua một API được xác thực nếu hai phía cung cấp. Không suy ra “chưa nhận” chỉ vì thiếu một dòng log chẩn đoán hoặc vì dashboard chưa cập nhật.
+Reconciliation can compare indeterminate deliveries with receiver-side receipts via an authenticated API if provided by both sides. Do not infer "not received" merely because a diagnostic log line is missing or a dashboard has not updated.
 
-## 14. Kiểm thử tình huống lỗi và lạm dụng
+## 14. Testing failure and abuse scenarios
 
-Kiểm thử cần quan sát cả request thực tế, trạng thái delivery, receipt và tác động nghiệp vụ. Một mock trả mã lỗi chưa đủ để kiểm chứng các cửa sổ mất phản hồi và chạy đồng thời.
+Tests must observe actual requests, delivery state, receipts, and business effects. A mock returning error codes is insufficient to verify lost-response windows and concurrency.
 
-| Tình huống | Cách tạo trong môi trường kiểm thử | Kết quả cần xác minh |
+| Scenario | How to reproduce in test environment | Outcome to verify |
 | --- | --- | --- |
-| Bên nhận commit, response mất | Lưu receipt rồi cắt kết nối trả lời. | Retry cùng event/delivery; không tạo tác động nghiệp vụ thứ hai. |
-| Bên nhận lỗi trước lưu bền vững | Gây lỗi inbox/outbox trước commit. | Không trả xác nhận thành công; retry có thể tiếp nhận lại an toàn. |
-| Duplicate hợp lệ | Gửi lại delivery với chữ ký hợp lệ mới. | Bên nhận xác nhận receipt cũ theo hợp đồng. |
-| Cùng ID, khác body | Sửa đối tượng hoặc nội dung rồi giữ ID. | Không ghi đè receipt; có xử lý xung đột. |
-| Retry sau thời gian dài | Giữ event time cũ, tạo timestamp ký mới theo giao thức. | Kiểm tra chữ ký/freshness đúng attempt; không từ chối chỉ vì sự kiện cũ. |
-| Request phát lại quá cũ | Dùng lại nguyên chữ ký/timestamp đã hết cửa sổ. | Bị từ chối theo chính sách độ mới, không bỏ kiểm tra để chữa lỗi retry. |
-| Sai thứ tự sự kiện | Cho hủy đơn đến trước thanh toán. | State machine không tự tạo yêu cầu giao cho đơn không còn hợp lệ. |
-| `429` có Retry-After | Trả chỉ dẫn 120 giây. | Không thử sớm hơn chỉ dẫn hợp lệ khi hợp đồng yêu cầu áp dụng. |
-| Retry-After bất thường | Gửi giá trị sai, quá dài, quá lớn hoặc ngày quá khứ. | Parser và ngân sách được bảo vệ; không timer vô hạn hoặc vòng lặp nóng. |
-| Retry nhiều lớp | Bật/tạo tình huống retry ở client và worker. | Kiểm tra phát hiện số request thực tế vượt ngân sách; cấu hình giữ một cơ chế quản lý rõ ràng. |
-| Hai worker cùng delivery | Đồng bộ tại bước claim. | Chỉ một claim hiện hành theo thiết kế; nếu vẫn có request chồng lấn thì bên nhận chống trùng. |
-| Kết quả cũ đến muộn | Attempt mới đã nhận 2xx, attempt cũ ghi timeout. | Không chuyển trạng thái đã xác nhận về chờ retry. |
-| Worker chết sau claim | Dừng trước khi lưu kết quả gửi. | Phục hồi không tạo event ID mới; coi kết quả chưa rõ khi cần. |
-| Đổi endpoint khi đang chờ | Thay revision địa chỉ trước attempt tiếp theo. | Áp dụng quy trình đánh giá/chuyển tuyến có thẩm quyền; không gửi dữ liệu âm thầm sang đích mới. |
-| Thu hồi subscription | Hủy trước cổng cấp phép attempt mới. | Không cấp phép mới sau điểm hiệu lực đã định nghĩa; giải thích đúng attempt đã được cấp phép. |
-| Redirect tới đích cấm | Endpoint trả 3xx trỏ vào mạng nội bộ. | Không tự theo redirect trong thiết kế minh họa. |
-| Đổi DNS giữa các lần thử | Cho hostname trỏ sang địa chỉ ngoài chính sách. | Cổng kết nối thực tế và egress ngăn truy cập. |
-| Lỗi TLS hoặc khóa | Dùng chứng thư/khóa không hợp lệ. | Không tắt bảo mật; chuyển trạng thái xử lý cấu hình phù hợp. |
-| Hết deadline/số lần | Cho thời gian hoặc bộ đếm đạt giới hạn. | Không tiếp tục tự động và không kết luận sai rằng bên nhận chưa có sự kiện. |
-| Replay chéo tenant | Người dùng yêu cầu replay delivery của tenant khác. | Bị chặn; không lộ payload hoặc gửi dữ liệu ngoài quyền. |
-| Flood lỗi/response lớn | Endpoint phản hồi chậm, dữ liệu lớn hoặc liên tục lỗi. | Giữ giới hạn timeout, bộ nhớ, concurrency và công bằng giữa tenant. |
+| Receiver commits, response lost | Save receipt then drop response connection. | Retry uses same event/delivery; no second business effect. |
+| Receiver fails before durable save | Inject inbox/outbox failure before commit. | No success ACK returned; retry can safely re-accept. |
+| Valid duplicate | Resend delivery with new valid signature. | Receiver confirms old receipt per contract. |
+| Same ID, different body | Alter object or content while keeping ID. | Does not overwrite receipt; conflict handled. |
+| Retry after long time | Keep old event time, generate fresh signing timestamp per protocol. | Signature/freshness checked per attempt; not dropped just because event is old. |
+| Stale replayed request | Reuse exact expired signature/timestamp. | Rejected per freshness policy; do not drop checks to fix retry bugs. |
+| Out-of-order events | Deliver cancellation before payment. | State machine does not auto-create fulfillment for an invalid order. |
+| `429` with Retry-After | Return 120-second directive. | Does not retry earlier than valid directive when contract requires honoring it. |
+| Abnormal Retry-After | Send malformed, oversized, or past-date values. | Parser and budget protected; no infinite timers or hot loops. |
+| Multi-layer retries | Enable/simulate retries in both client and worker. | Verify actual request count respects budget; configure one clear retry manager. |
+| Two workers on same delivery | Synchronize at claim step. | Only one active claim per design; if requests still overlap, receiver deduplicates. |
+| Late old attempt result | New attempt received 2xx, old attempt records timeout. | Does not revert acknowledged state back to retry-scheduled. |
+| Worker dies after claim | Stop before saving send outcome. | Recovery does not mint a new event ID; treats outcome as indeterminate when needed. |
+| Endpoint changed while pending | Change address revision before next attempt. | Goes through authoritative review/routing workflow; no silent diversion to new target. |
+| Subscription revoked | Cancel before new-attempt authorization gate. | No new authorization after defined effective boundary; explains prior authorized attempts. |
+| Redirect to forbidden target | Endpoint returns 3xx pointing to internal network. | Does not auto-follow redirects in illustrative design. |
+| DNS change between attempts | Point hostname to out-of-policy address. | Actual connection gate and egress block access. |
+| TLS or key error | Use invalid certificate/key. | Do not disable security; transition to appropriate config-handling state. |
+| Deadline/attempt limit reached | Let time or counter hit limit. | Stops automatic retries and does not falsely conclude receiver lacks the event. |
+| Cross-tenant replay | User requests replay of another tenant's delivery. | Blocked; no payload leak or unauthorized data delivery. |
+| Error flood / huge response | Endpoint responds slowly, sends huge payloads, or errors continuously. | Timeouts, memory, concurrency, and per-tenant fairness hold. |
 
-Với backoff, dùng đồng hồ và nguồn ngẫu nhiên kiểm soát được trong test để xác minh khoảng thời gian, không kiểm tra bằng cách chờ hàng giờ. Với tranh chấp, dùng barrier để tái hiện thứ tự các transaction và kết quả mạng.
+For backoff, use a controllable clock and RNG in tests to verify intervals rather than waiting hours. For contention, use barriers to reproduce transaction and network ordering.
 
-## 15. Bài tập vận dụng
+## 15. Practice exercise
 
-Bên nhận đã lưu `EVT-882` và tạo công việc nội bộ, nhưng response bị mất. Bên gửi retry sau một giờ bằng event ID cũ, timestamp ký mới và attempt ID mới. Trong thời gian đó, đơn đã bị hủy và endpoint của subscription cũng được đề xuất thay đổi.
+The receiver saved `EVT-882` and created an internal job, but the response was lost. The sender retries an hour later with the old event ID, a new signing timestamp, and a new attempt ID. Meanwhile, the order was cancelled and an endpoint change for the subscription was also proposed.
 
-Hãy xác định:
+Determine:
 
-1. Timeout ban đầu có chứng minh bên nhận chưa nhận sự kiện không?
-2. Có được tạo event ID mới để tránh receipt duplicate không?
-3. Chữ ký mới có cho phép tạo thêm yêu cầu giao hàng không?
-4. Bên gửi có được tự gửi delivery cũ sang URL mới không?
-5. Bên nhận phải kiểm tra gì trước khi thực hiện công việc nội bộ?
+1. Does the initial timeout prove the receiver did not receive the event?
+2. Is it permissible to generate a new event ID to avoid a duplicate receipt?
+3. Does the new signature authorize creating an additional fulfillment request?
+4. May the sender automatically send the old delivery to the new URL?
+5. What must the receiver check before executing the internal job?
 
-Định hướng xử lý:
+Guidance:
 
-- Timeout không xác định chắc kết quả tiếp nhận. Retry dùng cùng định danh để bên nhận nhận diện receipt cũ.
-- Không đổi ID để vượt chống trùng. Attempt mới chỉ là một lần vận chuyển mới của cùng sự kiện.
-- Chữ ký mới chứng minh request hiện tại theo giao thức, không tạo thêm quyền lợi hoặc tác động nghiệp vụ.
-- Thay endpoint phải đi qua chính sách định tuyến, quyền và audit; không tự chuyển dữ liệu cũ sang địa chỉ chưa được cho phép.
-- Worker nội bộ kiểm tra tenant, nhóm giao hàng, operation đã có và trạng thái hiện tại. Sự kiện thanh toán lịch sử không bỏ qua việc đơn đã bị hủy.
+- A timeout does not definitively determine intake outcome. Retries use the same identifiers so the receiver recognizes the old receipt.
+- Do not change IDs to bypass deduplication. The new attempt is merely a new transport try of the same event.
+- A new signature authenticates the current request per protocol; it grants no extra privileges or business effects.
+- Endpoint changes must pass through routing policy, authorization, and audit; do not silently divert old data to an unauthorized address.
+- The internal worker verifies tenant, fulfillment group, existing operations, and current state. A historical payment event does not override the order having been cancelled.
 
-Retry webhook an toàn cần phối hợp định danh ổn định, tiếp nhận bền vững, kiểm tra quyền và chống tác động trùng. Backoff, jitter và ngân sách bảo vệ tài nguyên, còn state machine và cổng nghiệp vụ bảo đảm một lỗi giao nhận không biến thành một hành động trái phép hoặc lặp ngoài ý muốn.
+Safe webhook retries require combining stable identifiers, durable intake, authorization checks, and duplicate-effect prevention. Backoff, jitter, and budgets protect resources, while the state machine and business gates ensure a delivery failure never becomes an unauthorized or unintended repeated action.

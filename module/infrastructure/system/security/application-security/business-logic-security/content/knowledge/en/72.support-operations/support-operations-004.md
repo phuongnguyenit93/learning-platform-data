@@ -1,63 +1,63 @@
-# Support customer disclosure — Thông báo sự cố an toàn cho khách hàng
+# Support customer disclosure — Safe Customer Incident Disclosure
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong chương **Support Operations**, *customer disclosure* là việc cung cấp thông tin có kiểm soát cho khách hàng về một sự cố hoặc rủi ro ảnh hưởng đến họ. Với bảo mật logic nghiệp vụ, sự cố có thể là bỏ qua phê duyệt, tính sai giá, hoàn tiền lặp, thao tác trên đối tượng sai quyền hoặc xử lý một yêu cầu nhiều lần.
+In the **Support Operations** chapter, *customer disclosure* is the controlled provision of information to customers about an incident or risk affecting them. For business logic security, an incident might involve bypassed approvals, miscalculated pricing, duplicate refunds, operations on objects with improper authorization, or a single request being processed multiple times.
 
-Bộ phận hỗ trợ là điểm tiếp xúc trực tiếp với khách hàng, đồng thời có thể trở thành đường vòng để vượt qua kiểm soát của ứng dụng. Một thông báo đúng nội dung nhưng gửi nhầm người vẫn gây lộ thông tin. Một thông báo chính xác gửi lặp nhiều lần có thể tạo hoang mang hoặc khiến khách hàng thực hiện cùng một hành động khắc phục nhiều lần.
+Support is the direct point of contact with customers, and can simultaneously become a bypass around application controls. A message with accurate content sent to the wrong recipient still causes an information leak. An accurate notification sent repeatedly can cause panic or prompt customers to perform the same remediation action multiple times.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định người nhận và phạm vi thông tin được phép cung cấp cho từng khách hàng.
-- Chuyển quy trình soạn, duyệt và gửi thành các bất biến nghiệp vụ có thể thực thi ở backend.
-- Ràng buộc phê duyệt với đúng phiên bản nội dung, đối tượng, người nhận và kênh gửi.
-- Thiết kế transaction, outbox và idempotency cho quá trình gửi bất đồng bộ.
-- Kiểm thử các tình huống lạm dụng hỗ trợ, gửi sai đối tượng, bỏ bước và gửi trùng.
+- Determine the recipients and scope of information permitted to be provided to each customer.
+- Translate drafting, approval, and sending workflows into backend-enforceable business invariants.
+- Bind approvals to the exact content revision, object, recipient, and delivery channel.
+- Design transactions, outboxes, and idempotency for asynchronous delivery.
+- Test support abuse scenarios, misdirected deliveries, skipped steps, and duplicate sends.
 
-Bài này tập trung vào thông báo riêng cho khách hàng và cách hỗ trợ trả lời câu hỏi về sự cố. Công bố lỗ hổng công khai, tiếp nhận báo cáo từ nhà nghiên cứu và xử lý yêu cầu cung cấp dữ liệu cá nhân có quy trình riêng; khi các quy trình giao nhau, cần chuyển đến đầu mối chịu trách nhiệm.
+This lesson focuses on private notifications to customers and how support answers questions about incidents. Public vulnerability disclosure, handling reports from researchers, and processing personal data access requests have separate workflows; when workflows intersect, hand off to the accountable point of contact.
 
-NIST phân biệt thông báo cho bên bị ảnh hưởng với phối hợp xử lý sự cố và truyền thông công khai. Sự phân biệt này giúp bộ phận hỗ trợ chọn đúng người nhận, thời điểm và loại thông tin. Xem [NIST SP 800-61 Rev. 3, mục RS.CO](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-61r3.pdf).
+NIST distinguishes notifications to affected parties from incident response coordination and public communications. This distinction helps support choose the right recipients, timing, and types of information. See [NIST SP 800-61 Rev. 3, section RS.CO](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-61r3.pdf).
 
-## 2. Tình huống xuyên suốt: yêu cầu hoàn tiền bị tạo lặp
+## 2. Running Scenario: Duplicate Refund Requests Created
 
-Giả sử một nền tảng bán hàng phát hiện thao tác hủy đơn có thể tạo hai yêu cầu hoàn tiền cho cùng một đơn. Kẻ lạm dụng đã lợi dụng việc hệ thống không giữ được bất biến “mỗi quyền lợi hoàn tiền chỉ được thực hiện trong giới hạn được phép”.
+Suppose a commerce platform discovers that an order-cancellation operation can create two refund requests for the same order. An abuser exploited the system's failure to preserve the invariant "each refund entitlement can only be exercised within permitted limits."
 
-Đội xử lý sự cố có các thông tin sau:
+The incident response team has the following information:
 
-| Thông tin | Mức xác nhận | Cách sử dụng khi thông báo |
+| Information | Confirmation Level | How to Use When Notifying |
 | --- | --- | --- |
-| Có hai yêu cầu hoàn tiền cho đơn mẫu `ORD-DEMO-17` | Đã đối chiếu dữ liệu nội bộ | Có thể nêu cho người có quyền trên đơn đó |
-| Hai yêu cầu đã dẫn đến hai lần chuyển tiền thực tế | Đang đối soát nhà cung cấp thanh toán | Phải trình bày là chưa xác nhận |
-| Chức năng hoàn tiền tự động cho nhóm yêu cầu liên quan đã được tạm dừng | Đã xác nhận cấu hình và hiệu lực | Có thể mô tả biện pháp hạn chế ảnh hưởng |
-| Những tài khoản khác chịu ảnh hưởng | Đang xác định phạm vi | Không đưa danh sách vào thông báo riêng |
-| Chi tiết request dùng để tái tạo lỗi | Tài liệu điều tra nội bộ | Chỉ cung cấp qua luồng kỹ thuật được duyệt nếu cần |
+| Two refund requests exist for sample order `ORD-DEMO-17` | Reconciled against internal data | May be stated to someone authorized for that order |
+| Two requests resulted in two actual money transfers | Reconciling with payment provider | Must be presented as unconfirmed |
+| Auto-refund feature for the related request group has been paused | Configuration and effect confirmed | May describe as a containment measure |
+| Other affected accounts | Scoping in progress | Do not include a list in private notifications |
+| Request details used to reproduce the bug | Internal investigation material | Provide only via an approved technical channel if needed |
 
-Mã đơn và tình huống trong bài là dữ liệu giả định. Một yêu cầu hoàn tiền trong cơ sở dữ liệu chưa đồng nghĩa với tiền đã được chuyển. Nếu hỗ trợ bỏ qua khác biệt này, khách hàng có thể nhận một kết luận sai về thiệt hại.
+The order ID and scenario in this lesson are hypothetical data. A refund request in the database does not mean money has been transferred. If support ignores this distinction, customers may receive an incorrect conclusion about damages.
 
-Hai luồng cần chạy song song: kỹ thuật hạn chế ảnh hưởng và khôi phục tính đúng đắn của nghiệp vụ; hỗ trợ cung cấp thông tin đã xác nhận, chỉ rõ phần đang điều tra và hẹn lần cập nhật tiếp theo.
+Two streams must run in parallel: engineering contains the impact and restores business correctness; support provides confirmed facts, clearly notes what is under investigation, and commits to the next update time.
 
-## 3. Mô hình đe dọa của kênh hỗ trợ
+## 3. Threat Model of the Support Channel
 
-Đăng nhập được vào hệ thống ticket chỉ chứng minh một mức danh tính. Hệ thống vẫn phải quyết định người đó được biết điều gì về tenant, tài khoản, đơn hàng và sự cố cụ thể.
+Being logged into the ticketing system only proves a certain level of identity. The system must still decide what that person is allowed to know about a specific tenant, account, order, and incident.
 
-| Tình huống lạm dụng | Quy tắc bị đe dọa | Kiểm soát cần có |
+| Abuse Scenario | Threatened Rule | Required Control |
 | --- | --- | --- |
-| Người mở ticket tự nhận là quản trị viên của doanh nghiệp khác | Chỉ người có quan hệ hợp lệ với đối tượng mới được nhận chi tiết | Kiểm tra quan hệ từ nguồn quản lý quyền đáng tin cậy |
-| Người gọi biết mã đơn và số tiền nên yêu cầu xem lịch sử xử lý | Dữ liệu giao dịch không phải bằng chứng đủ về quyền truy cập | Xác minh qua kênh và chính sách danh tính đã thiết lập |
-| Khách yêu cầu gửi hồ sơ sang email vừa ghi trong ticket | Người nhận phải được xác minh độc lập với nội dung yêu cầu | Tách luồng đổi liên hệ khỏi luồng thông báo |
-| Nhân viên hỗ trợ gọi API gửi trực tiếp khi bản nháp chưa duyệt | Không được bỏ qua bước phê duyệt | Backend cưỡng chế trạng thái và quyền thực hiện |
-| Nhân viên sửa người nhận sau khi quản lý đã duyệt | Phê duyệt phải gắn với đúng dữ liệu sẽ gửi | Vô hiệu hóa phê duyệt khi dữ liệu ràng buộc thay đổi |
-| Hai nhân viên cùng bấm gửi hoặc hàng đợi phát lại sự kiện | Một ý định gửi hợp lệ chỉ tạo một bản ghi gửi logic | Khóa hoặc cập nhật có điều kiện, unique constraint và idempotency |
-| Ticket có tệp đính kèm chứa dữ liệu của tenant khác | Mọi phần của thông báo phải đúng phạm vi | Kiểm tra tệp, liên kết và quyền tải xuống riêng |
-| Nhân viên bị thu hồi quyền nhưng tác vụ gửi vẫn nằm trong hàng đợi | Quyền phải hợp lệ tại thời điểm cho phép bàn giao | Kiểm tra lại theo chính sách tại cổng thực thi |
+| Ticket opener claims to be an admin of another business | Only people with a valid relationship to the object may receive details | Check relationship from a trusted authorization source |
+| Caller knows order ID and amount, asks to view handling history | Transaction data is not sufficient proof of access rights | Verify through established identity channels and policies |
+| Customer asks to send the file to an email just typed in the ticket | Recipient must be verified independently of request content | Separate contact-change workflows from disclosure workflows |
+| Support agent calls send API directly while draft is unapproved | Approval step must not be skipped | Backend enforces state and execution permissions |
+| Agent changes recipient after manager approval | Approval must bind to the exact data to be sent | Invalidate approval when bound data changes |
+| Two agents click send simultaneously or queue replays event | One valid send intent creates only one logical delivery record | Locking or conditional updates, unique constraints, and idempotency |
+| Ticket has an attachment containing another tenant's data | Every part of the disclosure must match scope | Check files, links, and download permissions separately |
+| Agent's permissions are revoked while send job sits in queue | Authority must be valid at the handover authorization point | Re-check per policy at the execution gate |
 
-Các lời nhắn như “giám đốc đã đồng ý”, “rất khẩn cấp” hoặc “cứ gửi trước rồi bổ sung biên bản” là dữ liệu đầu vào của quy trình. Chúng không được tự biến thành quyền phê duyệt.
+Statements like "director already agreed," "very urgent," or "just send first and attach paperwork later" are workflow inputs. They must never automatically turn into approval authority.
 
-## 4. Các bất biến nghiệp vụ phải giữ
+## 4. Business Invariants to Maintain
 
-### 4.1. Đúng khách hàng, đúng đối tượng, đúng mục đích
+### 4.1. Right Customer, Right Object, Right Purpose
 
-Với một thông báo riêng có dữ liệu khách hàng, backend chỉ cho phép gửi khi đồng thời thỏa mãn:
+For a private notification containing customer data, the backend permits sending only when all conditions hold simultaneously:
 
 ```text
 canDispatch =
@@ -72,15 +72,15 @@ canDispatch =
     AND deliveryHasNotBeenSuppressed
 ```
 
-`disclosureScopeIsAllowedForRecipient` bao gồm quan hệ với sự cố. Ví dụ, thông báo ảnh hưởng đã xác nhận phải dựa trên hồ sơ ảnh hưởng đã xác nhận; thông báo phòng ngừa phải nêu rõ tính chất phòng ngừa và có phạm vi được duyệt. Không được coi một khách hàng là “đã bị ảnh hưởng” chỉ vì họ gửi ticket hỏi thăm.
+`disclosureScopeIsAllowedForRecipient` includes the relationship to the incident. For instance, a confirmed-impact notice must be based on confirmed impact records; a precautionary notice must clearly state its precautionary nature and have an approved scope. Do not treat a customer as "confirmed affected" merely because they sent an inquiry ticket.
 
-Quyền của nhân viên hỗ trợ cần xét ít nhất hành động, tenant, hồ sơ được phân công và mức độ nhạy cảm. Với khách hàng doanh nghiệp, người có quyền xem hóa đơn chưa chắc có quyền nhận báo cáo sự cố bảo mật hoặc dữ liệu của mọi người dùng.
+Support staff permissions must consider at least the action, tenant, assigned case, and sensitivity level. For enterprise customers, someone authorized to view invoices is not necessarily authorized to receive security incident reports or all users' data.
 
-OWASP khuyến nghị mặc định từ chối và kiểm tra quyền ở mỗi yêu cầu, theo ngữ cảnh nghiệp vụ. Áp dụng nguyên tắc đó cho API xem hồ sơ, phê duyệt, gửi, tra cứu kết quả và tải tệp. Xem [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP recommends denying by default and checking authorization on every request according to business context. Apply that principle to APIs for viewing cases, approving, sending, checking status, and downloading files. See [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-### 4.2. Duyệt chính xác thứ sẽ được gửi
+### 4.2. Approving Exactly What Will Be Sent
 
-Một bản phê duyệt cần gắn với một snapshot bất biến, chẳng hạn:
+An approval record needs to bind to an immutable snapshot, for example:
 
 ```text
 ApprovalBinding = {
@@ -102,251 +102,251 @@ ApprovalBinding = {
 }
 ```
 
-Đây là mô hình thiết kế minh họa. Trong triển khai nhiều người nhận, snapshot đối tượng nhận cần được duyệt; mỗi bản gửi cá nhân hóa phải được tạo từ snapshot và quy tắc render đã duyệt.
+This is an illustrative design model. In multi-recipient deployments, the audience snapshot must be approved; each personalized delivery must be generated from the approved snapshot and rendering rules.
 
-Thay email, thêm người nhận CC, thay bản dịch, sửa số tiền, đổi tệp đính kèm hoặc cập nhật kết luận điều tra đều có thể làm thay đổi điều đã được duyệt. Hệ thống phải tạo phiên bản mới và đánh giá lại yêu cầu phê duyệt.
+Changing an email, adding CC recipients, changing translations, editing amounts, swapping attachments, or updating investigation conclusions can alter what was approved. The system must create a new revision and re-evaluate approval requirements.
 
-Hash giúp phát hiện nội dung thay đổi khi bản ghi phê duyệt và snapshot được bảo vệ. Hash đơn lẻ không chứng minh ai đã duyệt và không ngăn người có quyền sửa cả dữ liệu lẫn hash. Cần bảo vệ quyền ghi, lưu lịch sử và ghi nhận danh tính người duyệt.
+Hashes help detect content modification when approval records and snapshots are protected. A hash alone does not prove who approved and does not prevent someone with write access from altering both data and hash. Write access must be protected, history preserved, and approver identity recorded.
 
-Với dữ liệu được tuần tự hóa, phải định nghĩa biểu diễn chuẩn để tính hash, gồm phiên bản template và các giá trị được render. Không lấy hash của template chung rồi cho phép chèn biến tùy ý sau khi duyệt.
+For serialized data, define a canonical representation for hashing, including template version and rendered values. Do not hash a generic template and allow arbitrary variable substitution after approval.
 
-### 4.3. Phân tách người soạn và người duyệt theo mức rủi ro
+### 4.3. Separating Drafter and Approver by Risk Level
 
-Một chính sách minh họa:
+An illustrative policy:
 
-- Hỗ trợ soạn nội dung và xác minh kênh liên hệ theo quy trình.
-- Đầu mối sự cố xác nhận sự thật, phạm vi và các giới hạn của kết luận.
-- Người có thẩm quyền duyệt cho phép phát hành theo mức rủi ro.
-- Dịch vụ gửi chỉ thực thi bản đã duyệt trong phạm vi được cấp.
+- Support drafts content and verifies contact channels per procedure.
+- Incident lead confirms facts, scope, and limitations of conclusions.
+- An authorized approver permits release according to risk level.
+- The delivery service executes only the approved revision within granted scope.
 
-Đối với nội dung rủi ro cao, yêu cầu người duyệt khác người soạn. Quyền quản trị hệ thống không mặc nhiên thay thế vai trò duyệt nội dung sự cố.
+For high-risk content, require the approver to differ from the drafter. System admin privileges do not implicitly substitute for the incident-content approver role.
 
-Luồng khẩn cấp cần được thiết kế trước: loại thông báo được phép, người có thẩm quyền, thời hạn quyền, dữ liệu tối đa và yêu cầu ghi nhận. Ngoại lệ được cấp phải có phạm vi cụ thể; không tạo tham số `skipApproval=true` để client tự chọn.
+Emergency flows must be pre-designed: permitted notice types, authorized persons, permission duration, maximum data, and logging requirements. Granted exceptions must have specific scope; do not create a `skipApproval=true` parameter for clients to choose at will.
 
-### 4.4. Một ý định gửi có một danh tính nghiệp vụ
+### 4.4. One Send Intent Has One Business Identity
 
-Định danh một bản gửi logic có thể gồm:
+A logical delivery's identity may comprise:
 
 ```text
 tenantId + incidentId + recipientId + channel
 + purpose + disclosureRevision
 ```
 
-Giá trị này do server xác lập. Một khóa HTTP mới không được tạo thêm bản gửi cho cùng định danh nghiệp vụ. Cùng khóa nhưng khác payload phải bị từ chối, chẳng hạn bằng phản hồi xung đột theo hợp đồng API.
+This value is established by the server. A new HTTP key must not create an extra delivery for the same business identity. The same key with a different payload must be rejected, such as with a conflict response per the API contract.
 
-Phiên bản cập nhật mới vẫn có thể cần một lần gửi mới. Hệ thống phải xác nhận mục đích cập nhật và phê duyệt phiên bản đó; việc tăng `revision` không tự tạo quyền gửi thêm.
+A new update revision may still require a new send. The system must verify the update purpose and approve that revision; incrementing `revision` does not automatically grant permission to send again.
 
-## 5. Cung cấp thông tin vừa đủ và có thể hành động
+## 5. Providing Sufficient and Actionable Information
 
-Khách hàng cần hiểu chuyện gì liên quan đến họ, ảnh hưởng đã biết, việc cần làm và nơi nhận cập nhật. Giảm dữ liệu không có nghĩa là làm mơ hồ một ảnh hưởng đã xác nhận.
+Customers need to understand what pertains to them, known impacts, actions needed, and where to receive updates. Data minimization does not mean obscuring a confirmed impact.
 
-| Loại thông tin | Cách cung cấp phù hợp trong ví dụ |
+| Information Type | Appropriate Provision in Example |
 | --- | --- |
-| Mô tả lỗi | Nêu khả năng tạo yêu cầu hoàn tiền lặp và chức năng liên quan |
-| Khoảng thời gian | Nêu khoảng đã xác nhận, kèm múi giờ và phạm vi điều tra |
-| Đối tượng bị ảnh hưởng | Chỉ nêu đơn thuộc phạm vi người nhận được phép xem |
-| Số tiền | Phân biệt số tiền yêu cầu, đã xử lý và đã đối soát |
-| Dữ liệu của khách hàng khác | Loại khỏi thông báo và tệp đính kèm |
-| Payload khai thác, token, thông tin bí mật | Giữ trong hệ thống điều tra có kiểm soát |
-| Biện pháp đã thực hiện | Mô tả đúng mức: đã chặn luồng nào, còn đang kiểm tra phần nào |
-| Hành động của khách hàng | Đưa hướng dẫn cụ thể, chỉ yêu cầu điều có căn cứ |
-| Trạng thái chưa rõ | Nêu điều chưa xác nhận và thời điểm cập nhật tiếp theo |
+| Bug description | State the possibility of duplicate refund requests and the related feature |
+| Timeframe | State the confirmed window with timezone and investigation scope |
+| Affected objects | Mention only orders within scope the recipient is authorized to view |
+| Amounts | Distinguish requested, processed, and reconciled amounts |
+| Other customers' data | Exclude from notifications and attachments |
+| Exploit payloads, tokens, secrets | Keep in controlled investigation systems |
+| Measures taken | Describe accurately: which flows are blocked, what is still being checked |
+| Customer actions | Give concrete guidance, request only what has basis |
+| Unknown status | State what is unconfirmed and the next update time |
 
-Không dùng “không có ảnh hưởng” nếu bằng chứng mới chỉ cho thấy chưa phát hiện ảnh hưởng trong một tập dữ liệu. Có thể viết: “Trong các giao dịch đã đối soát đến 11:00 UTC+07:00, chúng tôi chưa ghi nhận chuyển tiền lặp; các giao dịch còn lại đang được kiểm tra.”
+Do not say "no impact" if evidence only shows no impact was detected within a subset of data. One can write: "In transactions reconciled up to 11:00 UTC+07:00, we have not recorded duplicate money transfers; the remaining transactions are under review."
 
-Không yêu cầu khách hàng gửi mật khẩu, OTP, API key hoặc toàn bộ thông tin thẻ để “xác minh sự cố”. Nếu cần chứng từ, hướng dẫn nộp qua kênh đã xác thực và chỉ thu thập trường cần thiết.
+Do not ask customers to send passwords, OTPs, API keys, or full card details to "verify the incident." If supporting documents are needed, instruct submission via an authenticated channel and collect only required fields.
 
-Thông báo về sự cố logic nghiệp vụ cũng không tự động là căn cứ để yêu cầu mọi khách hàng đổi mật khẩu. Hành động khắc phục phải phù hợp với bằng chứng và mối đe dọa đã đánh giá.
+A business logic incident notice is also not automatically grounds to require every customer to change passwords. Remediation actions must fit the evidence and assessed threat.
 
-## 6. Xác minh người nhận và bảo vệ kênh cung cấp
+## 6. Verifying Recipients and Protecting Delivery Channels
 
-### 6.1. Dùng quan hệ và kênh đã được xác minh
+### 6.1. Using Verified Relationships and Channels
 
-Nội dung ticket, chữ ký email và kiến thức về đơn hàng đều có thể bị giả mạo hoặc rò rỉ. Quyết định cung cấp thông tin cần dựa trên tài khoản, vai trò tổ chức, quan hệ với đối tượng và kênh liên hệ được quản lý.
+Ticket content, email signatures, and knowledge of order details can all be spoofed or leaked. Disclosure decisions must rely on accounts, organizational roles, object relationships, and managed contact channels.
 
-Khi khách yêu cầu đổi email nhận thông báo:
+When a customer asks to change their notification email:
 
-1. Giữ yêu cầu đổi liên hệ trong quy trình riêng.
-2. Xác minh quyền thực hiện thay đổi bằng cơ chế phù hợp.
-3. Cập nhật phiên bản liên hệ và đánh giá ảnh hưởng tới các bản gửi đang chờ.
-4. Duyệt lại thông báo nếu người nhận hoặc địa chỉ được ràng buộc trong phê duyệt đã thay đổi.
+1. Keep contact change requests in a separate workflow.
+2. Verify authority to make the change using an appropriate mechanism.
+3. Update the contact version and evaluate impact on pending deliveries.
+4. Re-approve the disclosure if the recipient or address bound in the approval changed.
 
-Nếu nghi ngờ email cũ bị chiếm quyền, dùng luồng khôi phục và xác minh thay thế đã thiết kế. Chỉ gửi thử vào địa chỉ cũ không đủ giải quyết tình huống đó.
+If the old email is suspected of compromise, use the designed alternate recovery and verification flow. Merely sending a test to the old address does not resolve that situation.
 
-### 6.2. Kênh email và cổng khách hàng có vai trò khác nhau
+### 6.2. Email and Customer Portal Have Different Roles
 
-Một thiết kế phù hợp là email chứa thông báo ngắn; chi tiết giao dịch nằm trong cổng khách hàng sau đăng nhập và kiểm tra quyền đối tượng. Email vẫn phải được gửi đúng người và tránh chứa dữ liệu nhạy cảm không cần thiết.
+A suitable design puts a brief notice in email; transaction details live in the customer portal after login and object-level authorization checks. Emails must still go to the right person and avoid unnecessary sensitive data.
 
-Mỗi lần mở trang chi tiết hoặc tải tệp, server kiểm tra lại quyền hiện tại. Việc người dùng từng nhận email không cấp quyền truy cập vĩnh viễn. Liên kết có chữ ký là một dạng năng lực truy cập có thể bị chuyển tiếp; nếu dùng, phải đánh giá rõ phạm vi, thời hạn và điều kiện xác thực.
+Every time a detail page is opened or a file downloaded, the server re-checks current permissions. Having received an email does not grant permanent access. Signed links are a form of capability that can be forwarded; if used, explicitly evaluate scope, expiration, and authentication conditions.
 
-Danh sách, tìm kiếm, bản xuất và preview cũng phải áp dụng cùng phạm vi quyền. Không chỉ bảo vệ endpoint xem chi tiết rồi để bản tải CSV chứa toàn bộ khách hàng.
+Listings, searches, exports, and previews must apply the same permission scope. Do not protect only the detail endpoint while leaving a CSV export containing all customers.
 
-Khi gửi theo lô, tạo bản gửi riêng cho từng người nhận để tránh lộ danh sách. BCC có thể hạn chế hiển thị địa chỉ nhưng không sửa được lỗi gắn nhầm nội dung cá nhân hóa.
+When sending in batches, create separate deliveries per recipient to prevent exposing recipient lists. BCC limits address visibility but cannot fix attaching the wrong personalized content.
 
-## 7. State machine cho soạn, duyệt và phát hành
+## 7. State Machine for Drafting, Approval, and Release
 
-Không nên dùng một cờ `sent` để biểu diễn cả việc phê duyệt nội dung và kết quả chuyển phát. Hai quá trình này có ý nghĩa khác nhau.
+Do not use a single `sent` flag to represent both content approval and delivery outcome. These two processes have different meanings.
 
-### 7.1. Trạng thái của một phiên bản thông báo
+### 7.1. States of a Disclosure Revision
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> IN_REVIEW: Nộp bản bất biến để duyệt
-    IN_REVIEW --> APPROVED: Đủ phê duyệt hợp lệ
-    IN_REVIEW --> DRAFT: Trả về để chỉnh sửa
-    APPROVED --> DRAFT: Thu hồi duyệt hoặc cần sửa
-    APPROVED --> QUEUED: Tạo delivery và outbox nguyên tử
-    QUEUED --> CLOSED: Các delivery đã được giải quyết
-    DRAFT --> CANCELLED: Hủy
-    IN_REVIEW --> CANCELLED: Hủy
-    APPROVED --> CANCELLED: Hủy
+    DRAFT --> IN_REVIEW: Submit immutable version for approval
+    IN_REVIEW --> APPROVED: Sufficient valid approvals
+    IN_REVIEW --> DRAFT: Returned for edits
+    APPROVED --> DRAFT: Approval revoked or edits needed
+    APPROVED --> QUEUED: Atomically create delivery and outbox
+    QUEUED --> CLOSED: Deliveries resolved
+    DRAFT --> CANCELLED: Cancelled
+    IN_REVIEW --> CANCELLED: Cancelled
+    APPROVED --> CANCELLED: Cancelled
 ```
 
-Các điều kiện chuyển trạng thái được kiểm tra tại server. API không chấp nhận client tự gán `status=APPROVED`.
+Transition conditions are checked on the server. The API does not accept clients setting `status=APPROVED`.
 
-Mỗi lần chỉnh sửa làm tăng phiên bản và vô hiệu hóa phê duyệt cũ. Bản đã đưa vào hàng đợi giữ nguyên nội dung; chỉnh sửa tiếp theo tạo bản mới. Việc quay về `DRAFT` không cho phép ghi đè snapshot lịch sử.
+Each edit increments the revision and invalidates prior approvals. Queued revisions keep their content immutable; subsequent edits create a new revision. Returning to `DRAFT` does not allow overwriting historical snapshots.
 
-Với bản đã `QUEUED`, thao tác dừng gửi chỉ chặn các delivery chưa qua điểm bàn giao được quy định. Trạng thái `CLOSED` có thể bao gồm gửi thành công, bị chặn theo chính sách hoặc thất bại đã xử lý; phải xem kết quả từng delivery để biết điều gì thực sự xảy ra.
+For a `QUEUED` revision, stopping dispatch blocks only deliveries that have not passed the defined handover point. `CLOSED` may cover successful sends, policy-suppressed items, or handled failures; inspect individual delivery outcomes to know what actually happened.
 
-OWASP nhấn mạnh việc thực thi thứ tự bước và kiểm tra phê duyệt ngay trước thực hiện giao dịch. State machine trên là một cách áp dụng các nguyên tắc đó vào nghiệp vụ thông báo. Xem [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
+OWASP emphasizes enforcing step ordering and checking authorization right before transaction execution. The state machine above applies those principles to disclosure workflows. See [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
 
-### 7.2. Trạng thái của từng bản gửi
+### 7.2. States of Each Delivery
 
-| Trạng thái | Ý nghĩa | Cách xử lý tiếp |
+| State | Meaning | Next Handling |
 | --- | --- | --- |
-| `PENDING` | Đã tạo bản ghi, chưa được nhận xử lý | Dịch vụ gửi có thể claim |
-| `IN_FLIGHT` | Đang xử lý một lần thử với lease có thời hạn | Ngăn hai tiến trình xử lý đồng thời |
-| `PROVIDER_ACCEPTED` | Nhà cung cấp xác nhận đã nhận yêu cầu | Chờ thông tin chuyển phát nếu có |
-| `DELIVERED` | Có tín hiệu chuyển phát hợp lệ | Lưu kết quả; không suy ra khách đã đọc |
-| `RETRY_WAIT` | Lỗi tạm thời được xác định là chưa được tiếp nhận | Thử lại theo lịch và cùng danh tính bản gửi |
-| `UNKNOWN_OUTCOME` | Không biết nhà cung cấp đã nhận hay chưa | Đối soát trước khi quyết định gửi tiếp |
-| `SUPPRESSED` | Bị chặn trước bàn giao do hủy hoặc mất điều kiện | Không tiếp tục gửi |
-| `FAILED_PERMANENT` | Lỗi không thể tự khắc phục hoặc đã hết chính sách thử lại | Chuyển người phụ trách xử lý |
+| `PENDING` | Record created, not yet picked up | Delivery service may claim |
+| `IN_FLIGHT` | Processing an attempt under a time-bounded lease | Prevents two processes handling concurrently |
+| `PROVIDER_ACCEPTED` | Provider confirmed request receipt | Wait for delivery status if available |
+| `DELIVERED` | Valid delivery signal received | Record outcome; do not infer customer read it |
+| `RETRY_WAIT` | Transient error confirmed not yet accepted | Retry on schedule with same delivery identity |
+| `UNKNOWN_OUTCOME` | Unknown whether provider accepted | Reconcile before deciding to send further |
+| `SUPPRESSED` | Blocked before handover due to cancellation or lost eligibility | Do not continue sending |
+| `FAILED_PERMANENT` | Unrecoverable error or retry policy exhausted | Route to accountable owner |
 
-Timeout sau khi gửi request có thể là `UNKNOWN_OUTCOME`, không mặc nhiên là `RETRY_WAIT`. Nhà cung cấp có thể đã nhận thông báo trong khi phản hồi bị mất.
+A timeout after sending a request can be `UNKNOWN_OUTCOME`, not automatically `RETRY_WAIT`. The provider may have accepted the message while the response was lost.
 
-Webhook chuyển phát cũng cần được xác minh nguồn, đối chiếu mã thông điệp và loại trùng. Một sự kiện cũ đến muộn không được làm trạng thái lùi từ `DELIVERED` về `PROVIDER_ACCEPTED`.
+Delivery webhooks must also verify source authenticity, match message IDs, and deduplicate. An old event arriving late must not regress state from `DELIVERED` to `PROVIDER_ACCEPTED`.
 
-## 8. Quy trình vận hành từ phát hiện đến cập nhật
+## 8. Operational Workflow from Detection to Updates
 
-### Bước 1: Tạo hồ sơ sự cố và phân công
+### Step 1: Create Incident Record and Assign Roles
 
-Gán mã sự cố, đầu mối kỹ thuật, đầu mối hỗ trợ và người có thẩm quyền duyệt. Ghi nhận thời điểm phát hiện, nguồn bằng chứng và mức độ khẩn cấp. Một ticket khách hàng có thể liên kết với sự cố chung, nhưng không được hiển thị các ticket khác cho khách đó.
+Assign an incident ID, technical lead, support lead, and authorized approver. Record discovery time, evidence sources, and urgency. A customer ticket can link to the shared incident, but other tickets must not be exposed to that customer.
 
-### Bước 2: Hạn chế ảnh hưởng và xác định đối tượng
+### Step 2: Contain Impact and Scope Affected Objects
 
-Đội kỹ thuật chặn luồng nguy hiểm, bảo toàn bằng chứng và lập tập đối tượng cần xem xét. Tập này cần có nguồn, phiên bản và trạng thái xác nhận.
+Engineering blocks the dangerous path, preserves evidence, and compiles the set of objects to review. This set needs provenance, version, and confirmation status.
 
-Dùng các trạng thái nội bộ có ý nghĩa rõ ràng, ví dụ `CONFIRMED_AFFECTED`, `UNDER_INVESTIGATION` và `NO_IMPACT_FOUND_IN_REVIEWED_SCOPE`. Trạng thái cuối chỉ mô tả phạm vi đã kiểm tra, không phải kết luận tuyệt đối cho mọi dữ liệu.
+Use internal statuses with clear meaning, e.g., `CONFIRMED_AFFECTED`, `UNDER_INVESTIGATION`, and `NO_IMPACT_FOUND_IN_REVIEWED_SCOPE`. The last status only describes the checked scope, not an absolute conclusion for all data.
 
-### Bước 3: Xác định nghĩa vụ và lịch thông báo
+### Step 3: Determine Obligations and Notification Schedule
 
-Đầu mối được giao đánh giá chính sách, hợp đồng và nghĩa vụ áp dụng cho sự cố cụ thể. Bộ phận hỗ trợ cần biết ai quyết định thời điểm, phải thông báo cho ai và lúc nào cần leo thang.
+Assigned leads evaluate policies, contracts, and obligations applicable to the specific incident. Support needs to know who decides timing, who must be notified, and when to escalate.
 
-Không mặc định mọi sự cố có cùng thời hạn pháp lý. Việc chưa có toàn bộ kết luận kỹ thuật cũng không tự cho phép trì hoãn: có thể cần thông báo ban đầu với phần chưa chắc chắn được trình bày rõ. NIST khuyến nghị chuẩn bị quy trình thông báo và cập nhật phù hợp với các nghĩa vụ hiện hành. Xem [NIST SP 800-61 Rev. 3, RS.CO-02](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-61r3.pdf).
+Do not assume every incident shares the same legal deadline. Lacking complete technical conclusions does not automatically permit delaying: an initial notification may be needed with uncertainties stated clearly. NIST recommends preparing notification and update processes aligned with applicable obligations. See [NIST SP 800-61 Rev. 3, RS.CO-02](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-61r3.pdf).
 
-### Bước 4: Soạn thông báo theo dữ liệu có nguồn
+### Step 4: Draft Notification from Sourced Data
 
-Tạo nội dung từ các sự thật đã xác nhận và snapshot người nhận. Mỗi kết luận quan trọng cần truy ngược được đến bằng chứng nội bộ. Gắn rõ thời điểm chốt thông tin và thời điểm dự kiến cập nhật.
+Compose content from confirmed facts and the recipient snapshot. Every significant conclusion must trace back to internal evidence. Clearly attach the facts cutoff timestamp and expected next update time.
 
-### Bước 5: Duyệt nội dung, phạm vi và tệp đính kèm
+### Step 5: Approve Content, Scope, and Attachments
 
-Người duyệt xem cả thông điệp cuối cùng, biến cá nhân hóa, người nhận, kênh và tệp. Kiểm tra cả chi tiết dễ bị bỏ sót: tiêu đề email, tên tệp, lịch sử hội thoại được trích lại và phần chữ ký.
+Approvers review the final message, personalization variables, recipients, channel, and files. Check easily overlooked details: email subject, filenames, quoted conversation history, and signature blocks.
 
-Không tự đưa ghi chú nội bộ hoặc toàn bộ chuỗi email vào phản hồi khách hàng. Nội dung chuyển tiếp có thể chứa dữ liệu nằm ngoài phạm vi đã duyệt.
+Do not automatically include internal notes or entire email threads in customer replies. Forwarded content can contain data outside the approved scope.
 
-### Bước 6: Tạo bản gửi bằng transaction
+### Step 6: Create Deliveries Transactionally
 
-Cùng một transaction phải ghi nhận trạng thái xếp hàng, bản gửi logic và sự kiện outbox. Khi transaction rollback, không được có sự kiện gửi tương ứng đã phát ra bên ngoài.
+The same transaction must record queued state, logical deliveries, and outbox events. When the transaction rolls back, no corresponding send event may be emitted externally.
 
-### Bước 7: Kiểm tra lại tại cổng bàn giao
+### Step 7: Re-Check at the Handover Gate
 
-Dịch vụ gửi kiểm tra bản đã duyệt, người nhận, quyền hoặc quyền ủy nhiệm, tình trạng hủy và điều kiện hiện hành. Nếu liên hệ thay đổi hoặc một kết luận đã lỗi thời, chặn bản gửi đó và đưa về người phụ trách đánh giá.
+The delivery service checks the approved revision, recipient, permissions or delegation authority, cancellation status, and current conditions. If contact info changed or a conclusion became stale, block that delivery and route back to the owner for review.
 
-Không tự đổi địa chỉ sang liên hệ mới hoặc sửa số tiền trong nội dung đang chờ. Đây là thay đổi nghiệp vụ cần phiên bản và quyết định phù hợp.
+Do not silently switch to a new contact address or alter amounts in pending messages. Those are business changes requiring a new revision and appropriate decision.
 
-### Bước 8: Theo dõi kết quả và xử lý phản hồi
+### Step 8: Track Outcomes and Handle Responses
 
-Ghi nhận nhà cung cấp đã nhận hay chưa, thư bị trả lại, trường hợp không xác định và phản hồi của khách hàng. Trường hợp gửi nhầm được xử lý như một sự kiện cần kiểm soát riêng: dừng các bản chưa gửi, thu hồi quyền xem trên cổng nếu phù hợp, bảo toàn bằng chứng và báo đầu mối sự cố.
+Record whether the provider accepted, bounces, unknown outcomes, and customer replies. Misdirected sends are handled as a separately controlled event: halt unsent items, revoke portal viewing access if applicable, preserve evidence, and notify the incident lead.
 
-Email đã bàn giao ra ngoài thường không thể bảo đảm thu hồi. Thu hồi liên kết hoặc tệp trên hệ thống chỉ hạn chế truy cập tiếp theo, không xóa bản sao đã được người nhận tải xuống.
+Emails already handed off externally usually cannot be reliably recalled. Revoking links or files on the system only restricts future access, not copies already downloaded by recipients.
 
-### Bước 9: Cập nhật và kết thúc
+### Step 9: Update and Close
 
-Gửi cập nhật theo mốc đã hẹn hoặc sớm hơn khi có thay đổi quan trọng. Nếu chưa có kết luận mới, thông báo tiến độ và mốc tiếp theo vẫn cần trung thực. Khi kết thúc, nêu kết quả đối soát, biện pháp khắc phục liên quan và đầu mối hỗ trợ tiếp.
+Send updates at promised milestones or earlier upon significant changes. If no new conclusions exist, progress updates and next milestones must still be truthful. On closure, state reconciliation results, relevant remediation, and ongoing support contact.
 
-Sửa giá, hoàn tiền bù hoặc đảo giao dịch phải đi qua nghiệp vụ tương ứng với quyền và idempotency riêng. Việc đã gửi thông báo không tự cấp quyền thay đổi tiền hay trạng thái đơn.
+Price fixes, compensatory refunds, or transaction reversals must go through their respective business flows with separate permissions and idempotency. Having sent a notice does not grant authority to alter money or order state.
 
-## 9. Ví dụ thông báo cho khách hàng
+## 9. Customer Notification Examples
 
-### 9.1. Email thông báo ngắn
+### 9.1. Short Email Notification
 
-Ví dụ sau giả định địa chỉ nhận đã được xác minh và người nhận có quyền xem hồ sơ:
+The following example assumes the destination address is verified and the recipient has permission to view the case:
 
 ```text
-Tiêu đề: Có cập nhật cần xem cho hồ sơ hỗ trợ SUP-DEMO-204
+Subject: Update available for support case SUP-DEMO-204
 
-Chúng tôi có thông tin mới về việc xử lý yêu cầu hoàn tiền
-liên quan đến tài khoản của bạn.
+We have new information regarding the handling of refund requests
+related to your account.
 
-Vui lòng truy cập cổng khách hàng từ địa chỉ bạn thường sử dụng,
-đăng nhập và mở hồ sơ SUP-DEMO-204 để xem chi tiết.
+Please visit the customer portal from your usual address,
+log in, and open case SUP-DEMO-204 to view details.
 
-Mốc cập nhật tiếp theo: chậm nhất 15:00 ngày 22/11/2026
-theo giờ Việt Nam (UTC+07:00).
+Next update milestone: no later than 15:00 on 22/11/2026
+Vietnam time (UTC+07:00).
 
-Bộ phận hỗ trợ không yêu cầu bạn cung cấp mật khẩu, OTP
-hoặc chuyển tiền để nhận thông tin về hồ sơ này.
+Support will never ask you to provide passwords, OTPs,
+or transfer money to receive information about this case.
 ```
 
-### 9.2. Nội dung trong cổng khách hàng
+### 9.2. Content Inside the Customer Portal
 
 ```text
-Hồ sơ: SUP-DEMO-204
-Thông tin được xác nhận đến: 11:00 ngày 22/11/2026, UTC+07:00
+Case: SUP-DEMO-204
+Information confirmed as of: 11:00 on 22/11/2026, UTC+07:00
 
-Chúng tôi phát hiện lỗi trong quá trình xử lý hủy đơn có thể
-tạo yêu cầu hoàn tiền lặp cho cùng một đơn hàng.
+We identified a bug in the order cancellation process that could
+create duplicate refund requests for the same order.
 
-Với đơn ORD-DEMO-17 thuộc tài khoản của bạn, chúng tôi đã xác nhận
-có hai yêu cầu hoàn tiền được tạo trong khoảng 09:05–09:17
-ngày 22/11/2026, UTC+07:00.
+For order ORD-DEMO-17 on your account, we have confirmed that
+two refund requests were created between 09:05–09:17
+on 22/11/2026, UTC+07:00.
 
-Chúng tôi đang đối soát với nhà cung cấp thanh toán để xác định
-có phát sinh chuyển tiền lặp hay không. Hiện chưa có kết luận
-cuối cùng về việc chuyển tiền cho đơn này.
+We are reconciling with the payment provider to determine
+whether duplicate money transfers occurred. There is currently no
+final conclusion regarding transfers for this order.
 
-Chúng tôi đã tạm dừng xử lý hoàn tiền tự động đối với nhóm
-yêu cầu liên quan và đang rà soát dữ liệu để khắc phục.
+We have paused automatic refund processing for the affected
+group of requests and are reviewing data for remediation.
 
-Bạn không cần gửi thêm yêu cầu hoàn tiền cho đơn này trong lúc
-chúng tôi đối soát. Nếu thấy giao dịch bất thường, hãy phản hồi
-trong hồ sơ này; chỉ cung cấp chứng từ theo hướng dẫn tại cổng.
+You do not need to submit another refund request for this order while
+we reconcile. If you see unusual transactions, please reply
+in this case; submit documents only per instructions in the portal.
 
-Chúng tôi sẽ cập nhật chậm nhất 15:00 cùng ngày, kể cả khi việc
-đối soát chưa hoàn tất.
+We will provide an update no later than 15:00 today, even if
+reconciliation is not yet complete.
 ```
 
-Các mốc trong ví dụ là giả định. Khi vận hành, thời điểm cập nhật phải có người chịu trách nhiệm theo dõi. Hướng dẫn “không gửi thêm yêu cầu” cũng không thay thế kiểm soát chống hoàn tiền trùng ở backend.
+Milestones in the example are hypothetical. In operations, update times must have an accountable person tracking them. Telling users "do not submit another request" also does not replace backend duplicate-refund controls.
 
-## 10. Thiết kế backend: transaction, outbox và idempotency
+## 10. Backend Design: Transactions, Outbox, and Idempotency
 
-### 10.1. Mô hình dữ liệu tối thiểu
+### 10.1. Minimal Data Model
 
-| Thực thể | Dữ liệu chính | Ràng buộc quan trọng |
+| Entity | Key Data | Important Constraints |
 | --- | --- | --- |
-| `disclosure_revision` | Tenant, sự cố, hồ sơ, revision, facts version, nội dung, snapshot người nhận | Bản lịch sử bất biến; duy nhất theo disclosure và revision |
-| `approval` | Revision, fingerprint, người duyệt, thời điểm, hạn hiệu lực, phiên bản chính sách | Chỉ có giá trị cho đúng snapshot; tuân thủ phân tách vai trò |
-| `delivery` | Người nhận, kênh, mục đích, revision, trạng thái, mã nhà cung cấp | Unique theo danh tính nghiệp vụ của bản gửi |
-| `outbox` | Event ID, delivery ID, loại sự kiện, thời điểm tạo | Tạo cùng transaction với delivery; sự kiện có thể được phát lại |
-| `audit_event` | Chủ thể, hành động, đối tượng, kết quả, lý do, correlation ID | Truy cập hạn chế; có khả năng phát hiện sửa đổi theo thiết kế |
+| `disclosure_revision` | Tenant, incident, case, revision, facts version, content, recipient snapshot | Immutable history record; unique per disclosure and revision |
+| `approval` | Revision, fingerprint, approver, timestamp, expiration, policy version | Valid only for exact snapshot; adheres to role separation |
+| `delivery` | Recipient, channel, purpose, revision, state, provider ID | Unique per delivery's business identity |
+| `outbox` | Event ID, delivery ID, event type, creation timestamp | Created in same transaction as delivery; event may be replayed |
+| `audit_event` | Principal, action, object, outcome, reason, correlation ID | Restricted access; tamper-evident by design |
 
-Foreign key hoặc ràng buộc tương đương phải giữ các thực thể cùng tenant. Các ID riêng lẻ hợp lệ không chứng minh một tổ hợp `caseId`, `incidentId` và `tenantId` là hợp lệ.
+Foreign keys or equivalent constraints must keep entities within the same tenant. Individually valid IDs do not prove a combination of `caseId`, `incidentId`, and `tenantId` is valid.
 
-### 10.2. Mã giả tạo lệnh gửi
+### 10.2. Pseudocode for Creating Send Commands
 
-Ví dụ sử dụng phong cách Java; các hàm repository, policy và transaction là mã giả để diễn đạt ranh giới nghiệp vụ, không phải triển khai có thể chạy trực tiếp. Để dễ theo dõi, mỗi revision trong ví dụ có một người nhận.
+The example uses Java style; repository, policy, and transaction functions are pseudocode to express business boundaries, not directly runnable implementations. For clarity, each revision in the example has one recipient.
 
 ```java
 QueueReceipt queueDisclosure(
@@ -361,7 +361,7 @@ QueueReceipt queueDisclosure(
         policy.requireCanQueue(actor, d);
         d.requireRevision(expectedRevision);
 
-        // Retry API vẫn phải kiểm tra quyền và revision trước khi trả kết quả.
+        // API retries must still check permissions and revision before returning results.
         if (d.isQueued()) {
             return deliveries.receiptForAuthorizedDisclosure(d);
         }
@@ -371,7 +371,7 @@ QueueReceipt queueDisclosure(
         var snapshot = d.immutableApprovedSnapshot();
         approvals.requireValidBinding(snapshot, clock.instant());
 
-        // Đọc nguồn tin cậy; không dùng email hoặc tenant do body tự khai.
+        // Read trusted sources; do not use email or tenant self-declared in body.
         recipientPolicy.requireCurrentEligibility(snapshot);
         scopePolicy.requireAllowedDisclosure(snapshot);
 
@@ -379,7 +379,7 @@ QueueReceipt queueDisclosure(
         var delivery = deliveries.insertOrGet(
                 businessKey, snapshot.payloadHash());
 
-        // Bản ghi cũ phải trỏ đúng nội dung; không âm thầm ghi đè.
+        // Existing record must point to exact content; never silently overwrite.
         delivery.requireSamePayload(snapshot.payloadHash());
 
         outbox.insertIfAbsent(
@@ -394,37 +394,37 @@ QueueReceipt queueDisclosure(
 }
 ```
 
-Khóa bản ghi giúp tuần tự hóa các yêu cầu trên cùng disclosure. Unique constraint ở cơ sở dữ liệu vẫn cần thiết để xử lý các đường tạo delivery khác hoặc tranh chấp đồng thời.
+Record locking serializes requests on the same disclosure. Database unique constraints remain necessary to handle alternate delivery-creation paths or concurrent contention.
 
-Transaction trên chỉ bảo vệ các thay đổi trong cùng phạm vi giao dịch. Nếu quyền hoặc liên hệ đến từ dịch vụ bên ngoài, một lần đọc trong transaction không biến chúng thành dữ liệu bị khóa chung. Cần cơ chế phiên bản, kiểm tra độ mới và kiểm tra lại ở bước thực thi.
+The transaction above protects only changes within the same transaction scope. If permissions or contacts come from an external service, a single read inside the transaction does not turn them into jointly locked data. Versioning, freshness checks, and re-checking at execution time are needed.
 
-Không gọi API email bên trong transaction rồi cho rằng rollback cơ sở dữ liệu sẽ thu hồi email. Outbox giữ tính nguyên tử cho ý định gửi; việc giao tiếp với nhà cung cấp là bước sau.
+Do not call an email API inside the transaction and assume a database rollback will recall the email. The outbox preserves atomicity for the send intent; communicating with the provider is a subsequent step.
 
-### 10.3. Thực thi bất đồng bộ
+### 10.3. Asynchronous Execution
 
-Dịch vụ gửi đọc `deliveryId` từ outbox, tải snapshot bất biến và claim delivery bằng thao tác nguyên tử có lease. Sau đó nó kiểm tra điều kiện thực thi và gửi với khóa idempotency ổn định, chẳng hạn khóa được suy ra từ `deliveryId`.
+The delivery service reads `deliveryId` from the outbox, loads the immutable snapshot, and claims the delivery via an atomic operation with a lease. It then checks execution conditions and sends using a stable idempotency key, such as one derived from `deliveryId`.
 
-Outbox có thể phát cùng một sự kiện nhiều lần. Việc đã xử lý một event, unique delivery và idempotency của nhà cung cấp là các lớp kiểm soát khác nhau, cần phối hợp. Lease chỉ giảm xử lý đồng thời; khi tiến trình treo lâu rồi chạy tiếp, cần thêm kiểm tra thế hệ claim hoặc fencing ở nơi hỗ trợ để ngăn tiến trình cũ cập nhật kết quả.
+The outbox can deliver the same event multiple times. Marking an event processed, unique delivery records, and provider idempotency are distinct control layers that must work together. Leases only reduce concurrent processing; when a stalled process resumes later, claim generation checks or fencing where supported are needed to prevent stale processes from updating results.
 
-Nếu nhà cung cấp hỗ trợ idempotency, phải kiểm tra phạm vi khóa, thời gian lưu khóa và cách xử lý cùng khóa khác payload theo hợp đồng của họ. Khi timeout, thử lại cùng khóa chỉ an toàn trong các điều kiện đó.
+If the provider supports idempotency, verify key scope, key retention duration, and how same-key different-payload cases are handled under their contract. On timeout, retrying with the same key is safe only under those conditions.
 
-Nếu nhà cung cấp không hỗ trợ idempotency hoặc tra cứu đáng tin cậy, hệ thống không thể hứa “chính xác một lần” cho việc chuyển phát ra ngoài chỉ bằng transaction nội bộ. Với kết quả không xác định, cần đối soát hoặc quyết định vận hành có ghi nhận; tự động gửi mới bằng khóa mới có thể tạo bản sao.
+If the provider lacks idempotency or reliable lookup, the system cannot promise "exactly once" external delivery through internal transactions alone. For unknown outcomes, use reconciliation or documented operational decisions; automatically sending anew with a new key can create duplicates.
 
-Khoảng lưu dữ liệu loại trùng phải bao phủ cửa sổ retry và phát lại mà hệ thống cho phép. Việc xóa bản ghi idempotency quá sớm có thể biến một sự kiện cũ thành bản gửi mới.
+Deduplication data retention must cover the retry and replay windows permitted by the system. Purging idempotency records too early can turn an old event into a new delivery.
 
-### 10.4. Quyền thay đổi trong lúc gửi: xác định điểm quyết định
+### 10.4. Permission Changes Mid-Flight: Defining the Decision Point
 
-Giữa lần kiểm tra quyền cuối cùng và API bên ngoài luôn có thể có thay đổi. Thiết kế cần công bố một điểm quyết định rõ ràng, ví dụ thao tác nguyên tử chuyển delivery sang trạng thái được phép bàn giao theo phiên bản quyền đã kiểm tra.
+Changes can always occur between the final permission check and the external API call. The design must publish a clear decision point, such as an atomic operation transitioning the delivery to an allowed-to-handover state under the verified permission version.
 
-Nếu yêu cầu thu hồi thắng trước điểm đó, bản gửi phải bị chặn. Nếu quá trình bàn giao đã bắt đầu hoặc nhà cung cấp đã nhận, thao tác thu hồi không bảo đảm ngăn email ra ngoài. Khi cần mức đồng bộ mạnh hơn, phải phối hợp kho quyền và cổng bàn giao; chỉ thêm một câu “kiểm tra lại quyền” không giải quyết toàn bộ cuộc đua.
+If a revocation request wins before that point, the delivery must be blocked. If handover has started or the provider has accepted it, revocation cannot guarantee stopping the email from going out. When stronger synchronization is required, coordinate the permission store and handover gate; simply adding a phrase "re-check permissions" does not solve the whole race.
 
-Với tác vụ của dịch vụ hệ thống, chính sách có thể dùng một quyền ủy nhiệm cho chiến dịch đã duyệt thay vì quyền phiên đăng nhập của nhân viên ban đầu. Quyền ủy nhiệm phải có phạm vi và khả năng thu hồi rõ ràng; không được để service account bỏ qua mọi điều kiện.
+For system service jobs, policy may use a delegated authority for an approved campaign instead of the original staff member's login session permissions. Delegated authority must have explicit scope and revocability; service accounts must never bypass all conditions.
 
-## 11. Audit và giám sát mà không tạo thêm kênh rò rỉ
+## 11. Auditing and Monitoring Without Creating New Leak Channels
 
-Cần trả lời được: ai soạn, ai duyệt, bản nào được duyệt, ai yêu cầu gửi, hệ thống quyết định theo quyền nào và kết quả bàn giao ra sao.
+It must be possible to answer: who drafted, who approved, which revision was approved, who requested sending, under what authority the system decided, and what the handover outcome was.
 
-Một sự kiện audit minh họa:
+An illustrative audit event:
 
 ```json
 {
@@ -442,68 +442,67 @@ Một sự kiện audit minh họa:
 }
 ```
 
-Ví dụ lược bớt timestamp và các trường hạ tầng. Dùng định danh để liên kết đến hồ sơ được bảo vệ; tránh sao chép toàn bộ nội dung, địa chỉ email hoặc token vào log vận hành. Bản thông báo chính xác đã phát hành có thể cần lưu riêng để truy vết, với quyền truy cập và thời gian lưu phù hợp.
+The example omits timestamps and infrastructure fields. Use identifiers to link to protected records; avoid copying full content, email addresses, or tokens into operational logs. The exact released disclosure copy may need separate storage for traceability, with appropriate access controls and retention.
 
-OWASP hướng dẫn loại trừ hoặc bảo vệ dữ liệu nhạy cảm trong log và kiểm soát việc truy cập log. Xem [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+OWASP guides excluding or protecting sensitive data in logs and controlling log access. See [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
 
-Các tín hiệu đáng theo dõi gồm:
+Signals worth monitoring include:
 
-- Nhiều lần cố gửi bản chưa duyệt hoặc truy cập hồ sơ khác tenant.
-- Tăng đột biến việc đổi liên hệ trước khi yêu cầu cung cấp thông tin.
-- Bản gửi bị chặn do người nhận, phê duyệt hoặc facts version thay đổi.
-- Delivery ở `UNKNOWN_OUTCOME` quá thời gian xử lý nội bộ cho phép.
-- Quá mốc cập nhật đã hẹn hoặc số lượng người nhận tăng bất thường.
-- Lỗi tệp đính kèm sai phạm vi, kể cả khi nội dung email đúng.
+- Repeated attempts to send unapproved drafts or access cases in other tenants.
+- Spikes in contact changes right before requesting disclosure.
+- Deliveries blocked because recipient, approval, or facts version changed.
+- Deliveries remaining in `UNKNOWN_OUTCOME` beyond allowed internal handling times.
+- Missed update milestones or anomalous spikes in recipient counts.
+- Out-of-scope attachment errors, even when email body content is correct.
 
-Giới hạn tốc độ cần chặn lạm dụng nhưng vẫn có đường xử lý chiến dịch hợp lệ. Chỉ đo “số ticket đóng nhanh” dễ khuyến khích gửi nội dung thiếu kiểm chứng; cần theo dõi cả độ đúng người nhận, độ đúng phiên bản và việc giữ cam kết cập nhật.
+Rate limits should curb abuse while still permitting legitimate campaign handling. Measuring only "fast ticket closures" encourages sending unverified content; also track recipient accuracy, revision accuracy, and honoring update commitments.
 
-## 12. Ma trận kiểm thử các tình huống tấn công logic
+## 12. Logic Attack Testing Matrix
 
-Các tình huống dưới đây là hướng dẫn kiểm thử cho thiết kế này. Khi kiểm thử lỗi trước khi xếp hàng, cần xác nhận cả phản hồi bị từ chối lẫn việc không tạo delivery hoặc outbox trái phép.
+The scenarios below serve as testing guidance for this design. When testing pre-queue failures, confirm both the denial response and that no unauthorized delivery or outbox entry is created.
 
-| Tình huống | Điều kiện thử | Kết quả mong đợi |
+| Scenario | Test Condition | Expected Result |
 | --- | --- | --- |
-| Truy cập khác tenant | Nhân viên tenant A dùng disclosure ID của tenant B | Từ chối theo hợp đồng bảo mật; không lộ nội dung hoặc metadata |
-| Sai vai trò khách hàng | Người chỉ xem hóa đơn mở thông báo dành cho đầu mối bảo mật | Quyết định theo chính sách quan hệ; không suy quyền từ đăng nhập |
-| Bỏ bước duyệt | Gọi API queue khi bản đang `DRAFT` hoặc `IN_REVIEW` | Từ chối; không tạo outbox |
-| Tự duyệt | Người soạn tự duyệt bản thuộc nhóm bắt buộc hai người | Từ chối và có audit lý do |
-| Thay người nhận sau duyệt | Đổi contact hoặc email rồi gửi bản cũ | Bị chặn; cần snapshot và quyết định duyệt phù hợp |
-| Sửa nội dung sau duyệt | Đổi số tiền, bản dịch hoặc tệp đính kèm | Binding không còn hợp lệ; không gửi bản bị sửa |
-| Bấm gửi đồng thời | Hai request cùng revision chạy song song | Chỉ một delivery logic và một ý định outbox theo ràng buộc |
-| Dùng khóa HTTP mới | Gửi lại cùng ý định với idempotency key khác | Trả lại bản gửi hiện có hoặc kết quả tương đương; không tạo lần gửi mới |
-| Cùng khóa khác payload | Tái sử dụng khóa nhưng đổi nội dung | Phản hồi xung đột; không ghi đè nội dung đã nhận |
-| Phát lại sự kiện | Outbox hoặc broker giao cùng event nhiều lần | Cùng delivery được xử lý idempotent; không tạo delivery khác |
-| Thu hồi trước cổng bàn giao | Thu hồi quyền hoặc hủy trước điểm quyết định | Delivery bị chặn; không gọi nhà cung cấp |
-| Thu hồi sau bàn giao | Nhà cung cấp đã xác nhận nhận | Ghi nhận giới hạn thu hồi; không báo sai là đã ngăn gửi |
-| Timeout sau khi nhận | Nhà cung cấp nhận nhưng phản hồi bị mất | Ghi nhận kết quả không xác định; đối soát hoặc dùng lại khóa hợp lệ |
-| Tiến trình chết | Dừng tiến trình trước commit hoặc sau commit trước publish | Trước commit không có ý định; sau commit outbox vẫn cho phép tiếp tục |
-| Lease hết hạn | Tiến trình cũ chạy lại khi tiến trình mới đã claim | Ngăn cập nhật lỗi thời; chống trùng ngoài hệ thống theo khả năng nhà cung cấp |
-| Tệp và preview khác tenant | Đổi attachment ID hoặc gọi URL preview trực tiếp | Áp dụng kiểm tra quyền đối tượng cho từng tài nguyên |
-| Webhook giả hoặc phát lại | Gửi callback sai nguồn, lặp hoặc sai thứ tự | Không chấp nhận giả mạo; loại trùng và không làm lùi trạng thái |
+| Cross-tenant access | Tenant A staff uses tenant B's disclosure ID | Rejected per security contract; no content or metadata leaked |
+| Wrong customer role | Billing-only viewer opens notice meant for security contact | Decided per relationship policy; never infer permissions from login |
+| Skip approval | Call queue API when revision is `DRAFT` or `IN_REVIEW` | Rejected; no outbox created |
+| Self-approval | Drafter self-approves a revision requiring two-person approval | Rejected with audited reason |
+| Change recipient after approval | Swap contact or email and send old revision | Blocked; requires matching snapshot and approval decision |
+| Edit content after approval | Change amount, translation, or attachments | Binding no longer valid; modified version not sent |
+| Concurrent send clicks | Two requests for same revision run in parallel | Only one logical delivery and one outbox intent per constraints |
+| Use new HTTP key | Resend same intent with a different idempotency key | Returns existing delivery or equivalent result; no new send created |
+| Same key, different payload | Reuse key while changing content | Conflict response; does not overwrite accepted content |
+| Event replay | Outbox or broker delivers same event multiple times | Same delivery handled idempotently; no second delivery created |
+| Revoke before handover gate | Revoke permissions or cancel before decision point | Delivery blocked; provider not called |
+| Revoke after handover | Provider already confirmed receipt | Record revocation limit; do not falsely report send was stopped |
+| Timeout after acceptance | Provider accepted but response was lost | Record unknown outcome; reconcile or reuse valid key |
+| Process crash | Kill process before commit or after commit before publish | Before commit: no intent; after commit: outbox allows continuation |
+| Lease expiration | Stale process resumes after new process claimed | Prevents stale updates; external deduplication per provider capability |
+| Cross-tenant files and previews | Swap attachment ID or call preview URL directly | Enforce object-level authorization per resource |
+| Forged or replayed webhook | Send callback from wrong source, duplicate, or out of order | Reject forgery; deduplicate and do not regress state |
 
-Kiểm thử cạnh tranh cần tạo hai luồng thực sự tranh chấp tại điểm kiểm tra hoặc ghi dữ liệu. Hai lời gọi nối tiếp có thể xác minh retry, nhưng chưa chứng minh xử lý đúng race condition.
+Concurrency tests need to create two threads genuinely contending at the check or write point. Two sequential calls verify retry behavior, but do not prove race-condition safety.
 
-Với kiểm thử timeout, cần mô phỏng riêng hai trường hợp “chưa được nhà cung cấp nhận” và “đã được nhận nhưng mất phản hồi”. Đây là khác biệt quyết định giữa retry thông thường và đối soát kết quả không xác định.
+For timeout tests, simulate separately "not yet received by provider" and "received but response lost." This distinction is decisive between routine retries and unknown-outcome reconciliation.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-**Dùng macro hỗ trợ như nguồn sự thật.** Macro chỉ là khung diễn đạt. Phạm vi ảnh hưởng, số tiền và trạng thái khắc phục phải lấy từ hồ sơ sự cố có nguồn và phiên bản.
+**Using support macros as a source of truth.** Macros are phrasing templates. Impact scope, amounts, and remediation status must come from sourced, versioned incident records.
 
-**Cho phép nhân viên nhìn thấy gì thì gửi ra ngoài được nấy.** Quyền điều tra nội bộ và quyền tiết lộ cho khách hàng là hai hành động riêng. Tài liệu có thể cần thiết cho hỗ trợ nhưng vẫn không được phép đính kèm vào phản hồi.
+**Allowing staff to send externally whatever they can view internally.** Internal investigation access and customer disclosure authority are two separate actions. Documents necessary for support may still be forbidden from attachment in replies.
 
-**Chỉ duyệt phần thân thông báo.** Người nhận, tiêu đề, biến cá nhân hóa, bản dịch, tệp và kênh đều có thể thay đổi rủi ro của cùng một nội dung.
+**Approving only the message body.** Recipient, subject, personalization variables, translations, files, and channel can all alter the risk of the same text.
 
-**Đánh dấu đã gửi ngay khi ghi outbox.** Ghi outbox mới xác nhận có ý định gửi bền vững. Hỗ trợ cần thấy trạng thái chuyển phát thực tế để trả lời chính xác.
+**Marking as sent as soon as the outbox is written.** Writing the outbox only confirms a durable send intent. Support needs actual delivery status to reply accurately.
 
-**Dùng unique constraint để hứa không có email trùng.** Ràng buộc nội bộ giữ một bản ghi nghiệp vụ; bản sao tại nhà cung cấp còn phụ thuộc giao thức và cách xử lý kết quả không xác định.
+**Using unique constraints to promise no duplicate emails.** Internal constraints ensure one business record; duplicates at the provider also depend on protocols and handling of unknown outcomes.
 
-**Đóng ticket để thay cho khắc phục.** Ticket có thể hoàn tất trao đổi trong khi đối soát hoặc sửa lỗi còn tiếp tục. Trạng thái hỗ trợ, trạng thái sự cố và trạng thái giao dịch cần được quản lý riêng và liên kết rõ.
+**Closing tickets instead of fixing issues.** A ticket may finish communication while reconciliation or bug fixes continue. Support status, incident status, and transaction status must be managed separately and clearly linked.
 
-**Chờ biết mọi thứ mới liên hệ.** Khi cần thông báo sớm, cung cấp phần đã xác nhận, phần chưa biết, biện pháp hiện tại và mốc cập nhật. Sự không chắc chắn cần được quản lý có trách nhiệm.
+**Waiting until everything is known before contacting.** When early notice is needed, provide confirmed facts, unknowns, current measures, and the next update milestone. Uncertainty must be managed responsibly.
 
-## 14. Điểm ghi nhớ khi áp dụng
+## 14. Key Takeaways for Application
 
-Customer disclosure là một nghiệp vụ có tác động ra bên ngoài và không phải lúc nào cũng đảo ngược được. Vì vậy, thiết kế cần bảo vệ đồng thời ba ràng buộc: người nhận được phép biết, nội dung đúng với điều đã được duyệt và lần gửi đúng với ý định nghiệp vụ.
+Customer disclosure is an externally impactful business operation that is not always reversible. Therefore, the design must protect three constraints simultaneously: the recipient is authorized to know, the content matches what was approved, and the delivery matches the business intent.
 
-State machine giữ thứ tự xử lý; quyền theo đối tượng giữ phạm vi; snapshot giữ nội dung phê duyệt; transaction và outbox giữ ý định gửi; idempotency cùng đối soát giữ quá trình thực thi đáng tin cậy. Khi các lớp này phối hợp, bộ phận hỗ trợ có thể thông báo rõ ràng mà vẫn giữ được các quy tắc bảo mật của hệ thống.
-
+State machines preserve workflow order; object-level permissions preserve scope; snapshots preserve approved content; transactions and outboxes preserve send intent; idempotency and reconciliation keep execution reliable. When these layers work together, support teams can communicate clearly while upholding system security rules.

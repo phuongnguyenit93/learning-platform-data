@@ -1,178 +1,178 @@
-# Export request velocity: kiểm soát tốc độ yêu cầu xuất dữ liệu
+# Export request velocity: controlling data export request rates
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-**Export request velocity** là tốc độ phát sinh yêu cầu xuất dữ liệu, xét theo chủ thể, tổ chức, tập dữ liệu và khoảng thời gian. Trong chương **Rate Limit Abuse**, đây là một tín hiệu và điểm kiểm soát để bảo vệ cả dữ liệu lẫn tài nguyên xử lý.
+**Export request velocity** is the rate at which data export requests are generated, evaluated by principal, organization, dataset, and time window. In the **Rate Limit Abuse** chapter, this serves as both a signal and a control point to protect both data and processing resources.
 
-Một API xuất báo cáo có thể hoàn toàn hợp lệ về HTTP nhưng vẫn bị lạm dụng:
+A report export API can be completely valid at the HTTP layer yet still be abused:
 
-- Người dùng liên tục tạo các báo cáo gần giống nhau để chiếm worker.
-- Tài khoản bị chiếm dùng nhiều lần xuất nhỏ để lấy dần dữ liệu.
-- Một tenant tạo lượng công việc lớn khiến tenant khác không được phục vụ.
-- Client retry tạo nhiều job hoặc tải lại cùng một tệp không cần thiết.
-- Người dùng hủy rồi tạo lại job để né cách tính quota không đúng.
-- Một báo cáo đã tạo vẫn được tải sau khi quyền truy cập bị thu hồi.
+- Users repeatedly generate nearly identical reports to occupy workers.
+- Compromised accounts use multiple small exports to exfiltrate data incrementally.
+- One tenant generates a large workload that starves other tenants.
+- Client retries create multiple jobs or unnecessarily re-download the same file.
+- Users cancel and recreate jobs to bypass improper quota accounting.
+- An already-generated report can still be downloaded after access permissions are revoked.
 
-Vì vậy, “tối đa N request/phút” chỉ là một lớp bảo vệ. Thiết kế đầy đủ còn cần quyền theo đối tượng, giới hạn dữ liệu, state machine, transaction, idempotency và kiểm soát vòng đời tệp.
+Therefore, "maximum N requests/minute" is only one layer of defense. A complete design also requires object-level authorization, data limits, state machines, transactions, idempotency, and file lifecycle controls.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt tốc độ gọi API với tốc độ tạo công việc và tốc độ đưa dữ liệu ra ngoài.
-2. Đặt ngân sách cho hàng đợi, worker, lượng quét, lượng sinh tệp và tải xuống.
-3. Tiếp nhận yêu cầu xuất một cách nhất quán khi có retry và cạnh tranh đồng thời.
-4. Giữ quyền truy cập có hiệu lực tại lúc tạo job, chạy job và tải tệp.
-5. Kiểm thử các tình huống lạm dụng logic của luồng export bất đồng bộ.
+1. Distinguish API call rate from job creation rate and data egress rate.
+2. Set budgets for queues, workers, scan volume, file generation volume, and downloads.
+3. Accept export requests consistently under retries and concurrent contention.
+4. Keep access permissions enforced at job creation time, job execution time, and file download time.
+5. Test business-logic abuse scenarios in asynchronous export flows.
 
-Các ngưỡng và khối lượng trong bài là số giả định để học, không phải cấu hình áp dụng chung.
+The thresholds and volumes in this lesson are hypothetical examples for learning, not universal default configurations.
 
-## 2. Export là một chuỗi nghiệp vụ
+## 2. Export is a business workflow
 
-Một lần xuất dữ liệu thường gồm:
+A data export flow typically consists of:
 
 ```text
-Gửi yêu cầu
-  -> xác thực và kiểm tra phạm vi được xuất
-  -> tiếp nhận, đặt trước ngân sách
-  -> lưu job và đưa công việc vào hàng đợi
-  -> worker truy vấn, tạo tệp
-  -> công bố artifact hợp lệ
-  -> người dùng yêu cầu tải
-  -> kiểm tra quyền hiện tại
-  -> truyền dữ liệu
-  -> hết hạn và dọn tệp
+Submit request
+  -> authenticate and check exportable scope
+  -> accept request, reserve budget
+  -> persist job and enqueue work
+  -> worker queries data, generates file
+  -> publish valid artifact
+  -> user requests download
+  -> check current permissions
+  -> stream data
+  -> expire and clean up file
 ```
 
-Mỗi giai đoạn có điểm lạm dụng khác nhau.
+Each stage has different abuse points.
 
-| Giai đoạn | Rủi ro | Kiểm soát tương ứng |
+| Stage | Risk | Corresponding control |
 |---|---|---|
-| Nhận request | Burst, payload quá lớn, tham số gây công việc đắt | Giới hạn đầu vào và tốc độ trước công việc tốn tài nguyên |
-| Tạo job | Retry sinh nhiều job, vượt quota do đồng thời | Idempotency, transaction, ràng buộc duy nhất |
-| Chờ chạy | Một tenant lấp đầy queue | Giới hạn backlog và phân bổ công bằng |
-| Chạy | Nhiều truy vấn nặng, output tăng ngoài dự kiến | Giới hạn đồng thời, thời gian và khối lượng |
-| Hoàn thành | Worker cũ công bố tệp sai hoặc trùng | State machine, version và fencing |
-| Tải xuống | Lộ tệp, tải lặp, vượt quyền hiện tại | Kiểm tra quyền, hạn dùng và giới hạn egress |
-| Dọn dẹp | Tệp tồn tại quá lâu, trả quota sai | Chính sách lưu giữ, xác nhận xóa, đối soát |
+| Request intake | Bursts, oversized payloads, parameters causing expensive work | Input bounds and rate limiting before expensive work |
+| Job creation | Retries spawning multiple jobs, concurrency bypassing quota | Idempotency, transactions, unique constraints |
+| Queued | One tenant filling up the queue | Backlog limits and fair scheduling |
+| Execution | Many heavy queries, unexpected output growth | Concurrency, duration, and volume limits |
+| Completion | Stale worker publishing wrong or duplicate file | State machine, versioning, and fencing |
+| Download | File exposure, repeated downloads, exceeding current permissions | Authorization checks, expiration, and egress limits |
+| Cleanup | Files retained too long, incorrect quota release | Retention policies, deletion confirmation, reconciliation |
 
-Một limiter ở controller tạo export không tự bảo vệ các giai đoạn còn lại.
+A rate limiter on the export creation controller does not automatically protect the remaining stages.
 
-## 3. Các invariant phải được giữ độc lập với rate limit
+## 3. Invariants that must hold independently of rate limits
 
-### 3.1. Invariant về quyền và dữ liệu
+### 3.1. Authorization and data invariants
 
-- Tenant của job phải đến từ ngữ cảnh máy chủ đã xác thực.
-- Chủ thể phải có quyền xuất loại dữ liệu, trường dữ liệu và phạm vi bản ghi tương ứng.
-- Người gọi không được tự nâng phạm vi bằng cách sửa tenant ID, bộ lọc hoặc danh sách cột.
-- Worker phải thực thi phạm vi được cấp, không chạy truy vấn tùy ý bằng quyền rộng của tài khoản kỹ thuật.
-- Một job của tenant A không được đọc hoặc công bố artifact cho tenant B.
-- Quyền đọc metadata của job không tự động là quyền tải toàn bộ nội dung tệp.
+- The job's tenant must come from the authenticated server-side context.
+- The principal must be authorized to export the corresponding data type, fields, and record scope.
+- The caller must not escalate scope by modifying the tenant ID, filters, or column list.
+- Workers must enforce the granted scope, rather than running arbitrary queries under a broad service account privilege.
+- A job belonging to tenant A must not read or publish artifacts for tenant B.
+- Permission to read job metadata does not automatically grant permission to download the full file contents.
 
-Nếu người dùng được phép xem một số trường trên giao diện, chưa chắc họ được phép xuất mọi trường của bảng dữ liệu. Quyền export cần được định nghĩa rõ.
+Even if users are allowed to view certain fields in the UI, they are not necessarily allowed to export every field of the underlying data table. Export permissions must be explicitly defined.
 
-### 3.2. Invariant về trạng thái và tác động
+### 3.2. State and side-effect invariants
 
-- Cùng một yêu cầu được retry trong hợp đồng idempotency không tạo thêm job logic.
-- Một thông điệp queue được nhận lại không tự chạy lại toàn bộ tác động.
-- Chỉ attempt còn hiệu lực mới được công bố kết quả của job.
-- Job bị hủy không được chuyển sang sẵn sàng bởi worker cũ.
-- Ngân sách đặt trước chỉ được giải phóng hoặc quyết toán một lần theo định danh reservation.
-- Một artifact sẵn sàng về lưu trữ chưa đồng nghĩa với được phép tải trong mọi hoàn cảnh.
+- The same request retried within the idempotency contract does not create additional logical jobs.
+- A redelivered queue message does not automatically re-execute all side effects.
+- Only an active valid attempt may publish a job's result.
+- A cancelled job must not be transitioned to ready by a stale worker.
+- A reserved budget is released or settled only once per reservation identifier.
+- An artifact being ready in storage does not imply it is permitted to be downloaded under all circumstances.
 
-Những invariant này cần cơ chế thực thi tương ứng. Không thể thay chúng bằng cảnh báo “người dùng tạo nhiều export”.
+These invariants require dedicated enforcement mechanisms. They cannot be replaced by an alert saying "user is creating many exports."
 
-### 3.3. Rate limit không sửa được lỗi phân quyền
+### 3.3. Rate limiting cannot fix authorization flaws
 
-Một endpoint cho phép xuất dữ liệu của tenant khác vẫn có lỗ hổng dù mỗi tài khoản chỉ được gọi một lần mỗi ngày. Chỉ một lần xuất sai quyền cũng có thể gây thiệt hại lớn.
+An endpoint that allows exporting another tenant's data remains vulnerable even if each account can only call it once per day. Even a single unauthorized export can cause severe damage.
 
-Ngược lại, một người có quyền hợp lệ vẫn có thể lạm dụng tài nguyên. Do đó cần cả kiểm tra quyền và giới hạn mức sử dụng.
+Conversely, an authorized user can still abuse resources. Therefore, both authorization checks and usage limits are required.
 
-## 4. Đếm đúng đơn vị: request, job, công việc và dữ liệu
+## 4. Counting the right units: requests, jobs, work, and data
 
-### 4.1. Tách các chỉ số
+### 4.1. Separating metrics
 
-| Chỉ số | Đơn vị và ý nghĩa |
+| Metric | Unit and meaning |
 |---|---|
-| `export_requests_received` | Số lần gọi API, kể cả retry và yêu cầu bị từ chối |
-| `export_jobs_created` | Số job logic mới đã được lưu bền vững |
-| `export_attempts_started` | Số attempt worker thực sự bắt đầu |
-| `queued_jobs` | Công việc đang chờ, có thể gây tồn đọng |
-| `executing_attempts` | Attempt thực sự đang chiếm tài nguyên chạy |
-| `rows_scanned` | Lượng đọc để tạo báo cáo, nếu nguồn đo được |
-| `rows_exported` | Lượng bản ghi được ghi ra kết quả |
-| `bytes_generated` | Dung lượng tạo ra, có định nghĩa rõ trước hay sau nén |
-| `stored_artifact_bytes` | Dung lượng còn được giữ trong kho |
-| `bytes_transferred` | Dung lượng thực sự truyền qua đường tải xuống |
+| `export_requests_received` | Number of API calls, including retries and rejected requests |
+| `export_jobs_created` | Number of new logical jobs durably persisted |
+| `export_attempts_started` | Number of worker attempts actually started |
+| `queued_jobs` | Pending work that can build up backlog |
+| `executing_attempts` | Attempts actively consuming execution resources |
+| `rows_scanned` | Read volume required to build the report, if measurable at the source |
+| `rows_exported` | Number of records written to the output |
+| `bytes_generated` | Volume generated, explicitly defined as before or after compression |
+| `stored_artifact_bytes` | Volume still retained in storage |
+| `bytes_transferred` | Volume actually transmitted over the download path |
 
-Không lấy số job hoàn thành làm số lần tải, và không lấy số lần tải làm số người đã đọc dữ liệu.
+Do not treat the number of completed jobs as the number of downloads, and do not treat the number of downloads as the number of people who read the data.
 
-Một tệp tải nhiều lần hoặc tải các range chồng lặp có thể tạo nhiều chi phí mạng dù nội dung logic chỉ là một artifact.
+A single file downloaded multiple times or across overlapping byte ranges can incur significant network cost even though the logical content is a single artifact.
 
-### 4.2. Công thức velocity
+### 4.2. Velocity formulas
 
-Với khóa quan sát `k`, cửa sổ dài `W` và thời điểm `t`:
+For an observation key `k`, window length `W`, and point in time `t`:
 
 ```text
 new_job_velocity(k, W, t)
-  = số job logic mới của k được tiếp nhận trong (t - W, t]
+  = number of new logical jobs for k accepted in (t - W, t]
     / W
 ```
 
-Có thể theo dõi thêm:
+Additional velocities can be tracked:
 
 ```text
-generation_velocity = bytes_generated / thời gian
-egress_velocity     = bytes_transferred / thời gian
-scan_velocity       = rows_scanned / thời gian
+generation_velocity = bytes_generated / time
+egress_velocity     = bytes_transferred / time
+scan_velocity       = rows_scanned / time
 ```
 
-Phải ghi rõ mẫu số và cách đo. Chỉ số trung bình trong mười phút có thể che một burst rất lớn trong mười giây.
+The denominator and measurement method must be explicitly documented. A ten-minute average can mask a massive burst over ten seconds.
 
-### 4.3. Vì sao số request đơn thuần không đủ?
+### 4.3. Why raw request count is not enough
 
-Giả sử mỗi job quét 2 triệu dòng và tạo tệp 75 MiB. Tám job tạo ra:
+Suppose each job scans 2 million rows and generates a 75 MiB file. Eight jobs produce:
 
 ```text
-Lượng quét      = 8 × 2.000.000 = 16.000.000 dòng
-Dung lượng tệp  = 8 × 75        = 600 MiB
+Scan volume  = 8 × 2,000,000 = 16,000,000 rows
+File volume  = 8 × 75        = 600 MiB
 ```
 
-Tám request không có vẻ nhiều, nhưng tám truy vấn nặng chạy đồng thời có thể ảnh hưởng nghiêm trọng đến hệ thống giao dịch.
+Eight requests do not look like much, but eight heavy queries running concurrently can severely impact the transactional system.
 
-Ngược lại, một client có thể gửi hàng chục retry của cùng một ý định xuất. Nếu idempotency hoạt động đúng, hệ thống chỉ có một job logic, dù lớp nhận request vẫn phải chịu chi phí xử lý các lần gọi.
+Conversely, a client might send dozens of retries for the same export intent. If idempotency works properly, the system creates only one logical job, even though the request intake layer still bears the cost of handling those calls.
 
-### 4.4. Nén dữ liệu và giới hạn theo byte
+### 4.4. Compression and byte-based limits
 
-Một tệp nén nhỏ có thể chứa lượng dữ liệu lớn. Nếu chỉ giới hạn byte sau nén, ta có thể bỏ sót khối lượng bản ghi nhạy cảm đã được đưa ra ngoài.
+A small compressed file can contain a large amount of data. Limiting only post-compression bytes can miss the true volume of sensitive records being exfiltrated.
 
-Tùy mục tiêu, cần đo riêng:
+Depending on the goal, measure separately:
 
-- Số dòng và trường được xuất.
-- Byte dữ liệu trước hoặc sau mã hóa định dạng.
-- Byte artifact sau nén.
-- Byte truyền thực tế qua mạng.
+- Number of rows and fields exported.
+- Data bytes before or after format serialization.
+- Artifact bytes after compression.
+- Actual bytes transferred over the network.
 
-Một chỉ số không thay thế được tất cả các chỉ số còn lại.
+No single metric replaces all the others.
 
-## 5. Ngân sách nhiều chiều và khóa giới hạn
+## 5. Multi-dimensional budgets and rate-limit keys
 
-### 5.1. Các loại ngân sách khác nhau
+### 5.1. Distinct budget types
 
-| Ngân sách | Bảo vệ | Cách hiểu |
+| Budget | Protects | Interpretation |
 |---|---|---|
-| Request rate | API, xác thực, tra cứu metadata | Mọi lần gọi vẫn có thể bị tính |
-| New-job rate | Số ý định xuất mới | Retry cùng job không tạo lượt mới |
-| Backlog | Hàng đợi và độ trễ | Giới hạn số job đang chờ |
-| Concurrency | Worker và cơ sở dữ liệu | Giới hạn công việc thực sự chạy cùng lúc |
-| Scan hoặc compute | Nguồn dữ liệu và tài nguyên tính toán | Tính chi phí truy vấn, không chỉ output |
-| Generation quota | Tổng dữ liệu tạo ra | Có thể đặt trước rồi quyết toán |
-| Storage quota | Dung lượng artifact còn giữ | Chỉ giảm khi dữ liệu đã được dọn theo hợp đồng |
-| Egress quota | Lượng tải ra ngoài | Tính cả tải lại và truyền một phần theo chính sách |
+| Request rate | API, authentication, metadata lookups | Every call can still be counted |
+| New-job rate | Number of new export intents | Retrying the same job does not consume a new slot |
+| Backlog | Queues and latency | Limits the number of waiting jobs |
+| Concurrency | Workers and databases | Limits work actually executing simultaneously |
+| Scan or compute | Data sources and compute resources | Accounts for query cost, not just output |
+| Generation quota | Total data produced | Can be reserved upfront and settled later |
+| Storage quota | Retained artifact volume | Decreases only when data is deleted per contract |
+| Egress quota | Outbound download volume | Counts re-downloads and partial transfers per policy |
 
-Rate limit là giới hạn theo thời gian. Concurrency là số công việc cùng tồn tại ở trạng thái thực thi. Storage quota là lượng dữ liệu đang giữ. Không nên đặt cùng tên “quota” mà không phân biệt ngữ nghĩa.
+A rate limit is a time-windowed cap. Concurrency is the number of jobs simultaneously in an executing state. Storage quota is the amount of data currently retained. Do not label them all generically as "quota" without distinguishing their semantics.
 
-### 5.2. Khóa phải đến từ danh tính và phạm vi tin cậy
+### 5.2. Keys must come from trusted identity and scope
 
-Có thể kết hợp:
+Possible key combinations include:
 
 ```text
 tenant + principal + export_operation
@@ -181,38 +181,38 @@ tenant
 service
 ```
 
-Với tài khoản dịch vụ, principal cần là danh tính mà hệ thống xác thực thực sự cấp quyền. Không dùng trường `requestedBy` do client tự gửi làm căn cứ tính quota.
+For service accounts, the principal must be the identity actually authenticated and authorized by the system. Never use a client-supplied `requestedBy` field as the basis for quota accounting.
 
-Nếu một người có thể chuyển giữa nhiều tenant, cần quyết định rõ ngân sách theo tenant, theo người hay cả hai. Với thao tác ủy quyền, lưu cả người thực hiện và chủ thể được đại diện theo mô hình quyền của hệ thống.
+If a user can switch between multiple tenants, clearly decide whether budgets apply per tenant, per user, or both. For delegated actions, record both the actor and the represented principal according to the system's authorization model.
 
-Khóa IP có thể giúp chặn request thô ở rìa, nhưng không thay thế khóa tenant và principal cho người đã xác thực.
+IP-based keys can help block raw traffic at the edge, but they do not replace tenant and principal keys for authenticated users.
 
-### 5.3. Chính sách minh họa
+### 5.3. Illustrative policy
 
-Một chính sách có thể đồng thời đặt:
+A policy can simultaneously enforce:
 
-- Giới hạn request ngắn hạn theo principal.
-- Giới hạn job mới theo tenant trong cửa sổ trượt.
-- Giới hạn backlog của mỗi tenant.
-- Giới hạn worker đồng thời cho mỗi tenant và toàn dịch vụ.
-- Giới hạn số dòng, thời gian chạy và dung lượng cho từng job.
-- Ngân sách tạo tệp và egress trong một giai đoạn dài hơn.
+- A short-term request limit per principal.
+- A new-job limit per tenant over a sliding window.
+- A backlog limit per tenant.
+- A concurrent worker limit per tenant and across the service.
+- Per-job limits on row count, execution duration, and output size.
+- Generation and egress budgets over a longer period.
 
-Việc đạt một điều kiện không có nghĩa là bỏ qua các điều kiện khác. Một tenant còn quota byte vẫn có thể phải chờ vì đã dùng hết số worker được phân bổ.
+Passing one check does not mean bypassing the others. A tenant with remaining byte quota may still have to wait because all of its allocated workers are busy.
 
-Với token bucket, cần chỉ rõ burst và tốc độ nạp. Dung lượng bucket không đồng nghĩa với giới hạn chính xác trong mọi cửa sổ trượt có cùng độ dài.
+With a token bucket, burst capacity and refill rate must be explicitly specified. Bucket capacity does not equate to an exact limit across every sliding window of the same length.
 
-### 5.4. Quyền ưu tiên không phải quyền vô hạn
+### 5.4. Privileged access is not unlimited access
 
-Nhóm được phép xuất khối lượng lớn có thể có ngân sách riêng, lịch chạy hoặc xét duyệt bổ sung.
+Groups authorized to perform bulk exports can have dedicated budgets, scheduled runs, or additional approval steps.
 
-Không nên miễn mọi kiểm soát chỉ vì người dùng là quản trị viên. Tài khoản quản trị bị chiếm có khả năng gây thiệt hại lớn hơn, còn truy vấn của họ vẫn tiêu thụ tài nguyên thật.
+Never exempt all controls simply because a user is an administrator. A compromised admin account can cause greater damage, and admin queries still consume real resources.
 
-## 6. Chuẩn hóa yêu cầu và ràng buộc idempotency
+## 6. Request canonicalization and idempotency binding
 
-### 6.1. Cần xác định “cùng một yêu cầu” là gì
+### 6.1. Defining what constitutes "the same request"
 
-Một ý định xuất có thể gồm:
+An export intent may consist of:
 
 ```text
 dataset
@@ -225,62 +225,62 @@ scope_reference
 snapshot_or_as_of_reference
 ```
 
-Máy chủ cần kiểm tra và chuẩn hóa các trường theo hợp đồng API. Dùng một biểu diễn không nhập nhằng để tạo fingerprint.
+The server must validate and canonicalize fields according to the API contract. Use an unambiguous representation to compute the fingerprint.
 
-Không lấy một chuỗi SQL do client gửi làm kế hoạch thực thi. Phạm vi dữ liệu và bộ lọc phải được xây theo mô hình truy vấn được phép.
+Never accept a client-supplied SQL string as an execution plan. Data scope and filters must be constructed using an allowlisted query model.
 
-Với bộ lọc như “bảy ngày gần nhất”, khi tiếp nhận lần đầu cần lưu khoảng thời gian đã được giải quyết hoặc mốc dữ liệu thích hợp. Retry của cùng ý định không được âm thầm trở thành báo cáo cho một khoảng thời gian mới.
+For relative filters such as "last seven days," resolve and store the concrete time range or appropriate data watermark upon initial intake. Retrying the same intent must not silently turn into a report for a new time range.
 
-Một mốc `as_of` chỉ có ý nghĩa snapshot nếu nguồn dữ liệu thực sự hỗ trợ cách đọc nhất quán đó. Không hứa khả năng tái tạo báo cáo chỉ bằng cách lưu một timestamp.
+An `as_of` timestamp only has snapshot semantics if the underlying data source genuinely supports consistent reads at that point. Never promise report reproducibility simply by storing a timestamp.
 
-### 6.2. Ràng buộc key với chủ thể và nội dung
+### 6.2. Binding the key to principal and payload
 
-Phạm vi idempotency có thể là:
+The idempotency scope can be:
 
 ```text
 tenant + principal + operation + idempotency_key
 ```
 
-Trong phạm vi này:
+Within this scope:
 
-- Key mới và yêu cầu hợp lệ: có thể tạo job mới nếu đủ ngân sách.
-- Key đã có và fingerprint giống: trả lại tham chiếu job cũ sau khi kiểm tra quyền.
-- Key đã có nhưng fingerprint khác: trả lỗi xung đột theo hợp đồng.
-- Key hết thời hạn lưu: xử lý theo hợp đồng đã công bố; không giả định chống lặp vô hạn.
+- New key and valid request: may create a new job if budget allows.
+- Existing key and matching fingerprint: return the existing job reference after checking authorization.
+- Existing key but different fingerprint: return a conflict error per contract.
+- Expired key retention: handle according to the published contract; do not assume infinite deduplication.
 
-Không dùng idempotency key làm bằng chứng sở hữu job. Không chia sẻ kết quả giữa các tenant chỉ vì hai yêu cầu có cùng bộ lọc.
+Never use an idempotency key as proof of job ownership. Never share results across tenants just because two requests have identical filters.
 
-Một idempotency hit không được phát lại signed URL đã hết hạn hoặc bỏ qua quyền hiện tại. Nó chủ yếu giúp nhận diện job logic cũ.
+An idempotency hit must not replay an expired signed URL or bypass current authorization checks. Its primary role is identifying the existing logical job.
 
-### 6.3. Idempotency không miễn chi phí request
+### 6.3. Idempotency does not waive request cost
 
-Ngay cả khi không tạo thêm job, request vẫn cần xác thực, kiểm tra quyền và tra cứu trạng thái. Vì vậy:
+Even when no additional job is created, the request still requires authentication, authorization checks, and state lookup. Therefore:
 
-- Lớp giới hạn request có thể tính mọi lần gọi.
-- Ngân sách job mới chỉ tính lần tạo ý định mới.
-- Chi phí worker thực tế được tính theo các attempt đã chạy.
-- Chi phí tải xuống được tính tại đường truyền.
+- The request rate-limit layer can count every call.
+- The new-job budget counts only new intent creation.
+- Actual worker cost is accounted for by executed attempts.
+- Download cost is accounted for on the transfer path.
 
-Nếu client đổi key liên tục, đó là nhiều ý định mới theo hợp đồng, không phải retry được miễn quota.
+If a client constantly rotates keys, those represent distinct new intents under the contract, not quota-exempt retries.
 
-Có thể gộp những yêu cầu tương đương để tối ưu, nhưng phải bảo đảm cùng phạm vi quyền và phiên bản dữ liệu. Gộp theo fingerprint toàn hệ thống có thể làm rò rỉ sự tồn tại hoặc nội dung của dữ liệu tenant khác.
+Equivalent requests may be coalesced for optimization, provided identical authorization scope and data version are guaranteed. Coalescing by a system-wide fingerprint can leak the existence or contents of another tenant's data.
 
-## 7. Tiếp nhận job bằng transaction và outbox
+## 7. Job intake with transactions and outbox
 
-### 7.1. Mục tiêu của bước tiếp nhận
+### 7.1. Goal of the intake step
 
-Khi hệ thống trả rằng job đã được tiếp nhận, cần có trạng thái bền vững về:
+When the system reports that a job has been accepted, there must be durable state covering:
 
-- Job logic và phạm vi dữ liệu được yêu cầu.
-- Ràng buộc idempotency.
-- Reservation hoặc quyết định ngân sách tương ứng.
-- Công việc cần chuyển đến worker.
+- The logical job and requested data scope.
+- The idempotency binding.
+- The corresponding reservation or budget decision.
+- The work item to be delivered to workers.
 
-Không được chỉ đẩy queue rồi mới cố lưu job, hoặc trừ quota rồi làm mất thông tin chủ sở hữu reservation.
+Never push to a queue first and attempt to save the job afterward, or deduct quota and lose track of which job owns the reservation.
 
-### 7.2. Pseudocode cho trường hợp cùng kho giao dịch
+### 7.2. Pseudocode for a single transactional store
 
-Giả sử job, idempotency binding, ngân sách nghiệp vụ và outbox nằm trong cùng một cơ sở dữ liệu có khả năng giao dịch phù hợp:
+Assume the job, idempotency binding, business budget, and outbox reside in the same database with appropriate transactional guarantees:
 
 ```text
 authenticate_and_authorize_request()
@@ -313,164 +313,164 @@ COMMIT
 return job_reference
 ```
 
-Ràng buộc duy nhất và cách xử lý xung đột phải bảo đảm hai request đồng thời không cùng tạo job cho một key. Cách khóa và thứ tự khóa cần phù hợp cơ sở dữ liệu được chọn.
+Unique constraints and conflict handling must guarantee that two concurrent requests cannot both create a job for the same key. Locking strategy and lock ordering must fit the chosen database.
 
-Nếu ngân sách không đủ, transaction không được để lại một job mồ côi hoặc reservation không có chủ sở hữu. Có thể lưu quyết định từ chối riêng nếu thiết kế yêu cầu, nhưng phải định nghĩa rõ retry của quyết định đó.
+If budget is insufficient, the transaction must not leave behind an orphaned job or an unowned reservation. Rejection decisions may be recorded separately if required by the design, provided retry behavior for those rejections is clearly defined.
 
-### 7.3. Không giả định transaction xuyên mọi hệ thống
+### 7.3. Do not assume transactions span across systems
 
-Nếu quota nằm trong một dịch vụ khác còn job ở cơ sở dữ liệu riêng, pseudocode trên không tự tạo tính nguyên tử xuyên hai nơi.
+If quota lives in a separate service while jobs reside in their own database, the pseudocode above does not automatically provide cross-system atomicity.
 
-Khi đó cần một giao thức như reservation có định danh, xác nhận, hết hạn có kiểm soát và đối soát; hoặc đặt lại ranh giới dữ liệu để thực thi bảo đảm cần thiết.
+In that case, use a protocol such as identified reservations with confirmation, controlled expiration, and reconciliation; or redraw data boundaries to enforce the required guarantees.
 
-Một timeout sau lệnh đặt trước có thể chưa cho biết reservation đã được tạo hay chưa. Gửi lại lệnh với định danh mới có thể trừ hai lần. Cần truy vấn hoặc retry theo định danh ổn định của chính thao tác đặt trước.
+A timeout after a reservation call may leave it unknown whether the reservation was created. Resending the call with a new identifier can double-deduct. Query or retry using a stable identifier tied to the reservation operation itself.
 
-### 7.4. Outbox không làm queue trở thành exactly-once
+### 7.4. Outbox does not make queues exactly-once
 
-Outbox gắn việc lưu job với ý định phát sự kiện. Bên phát và queue vẫn có thể gửi lại cùng công việc.
+An outbox ties job persistence to event emission intent. The publisher and queue can still redeliver the same work item.
 
-Consumer cần nhận diện job, version và attempt. Thông điệp nhận lại không được tạo thêm job hoặc công bố thêm artifact trái phép.
+Consumers must identify the job, version, and attempt. Redelivered messages must not create extra jobs or publish unauthorized duplicate artifacts.
 
-## 8. State machine của worker và artifact
+## 8. Worker and artifact state machine
 
-### 8.1. Trạng thái minh họa
+### 8.1. Illustrative states
 
 ```mermaid
 stateDiagram-v2
     [*] --> QUEUED
-    QUEUED --> RUNNING: claim hợp lệ
-    QUEUED --> CANCELLED: hủy trước khi chạy
-    RUNNING --> READY: công bố artifact hợp lệ
-    RUNNING --> FAILED: lỗi không tiếp tục
-    RUNNING --> CANCEL_REQUESTED: nhận yêu cầu dừng
-    CANCEL_REQUESTED --> CANCELLED: xác nhận đã dừng
-    READY --> EXPIRED: hết hạn lưu hoặc tải
-    READY --> REVOKED: thu hồi quyền phát hành
+    QUEUED --> RUNNING: valid claim
+    QUEUED --> CANCELLED: cancelled before running
+    RUNNING --> READY: valid artifact published
+    RUNNING --> FAILED: unrecoverable error
+    RUNNING --> CANCEL_REQUESTED: stop request received
+    CANCEL_REQUESTED --> CANCELLED: stop confirmed
+    READY --> EXPIRED: storage or download expired
+    READY --> REVOKED: publication access revoked
 ```
 
-Đây là mô hình tối giản. Hệ thống có retry có thể thêm trạng thái chờ retry và số attempt, nhưng cần giữ lịch sử job logic ban đầu.
+This is a minimal model. Systems with retries may add retry-wait states and attempt counters, while preserving the original logical job history.
 
-`READY` nghĩa là artifact đã được công bố hợp lệ về kỹ thuật. Quyền tải vẫn phải được kiểm tra theo chính sách tại thời điểm sử dụng.
+`READY` means the artifact has been technically published as valid. Download authorization must still be checked according to policy at the time of access.
 
-### 8.2. Claim nguyên tử và fencing
+### 8.2. Atomic claiming and fencing
 
-Worker nhận job cần chuyển trạng thái bằng thao tác có điều kiện theo version hoặc attempt đang có hiệu lực.
+A worker claiming a job must transition state using a conditional operation keyed on the active version or attempt.
 
-Ví dụ về ngữ nghĩa:
+Example semantics:
 
 ```text
-claim chỉ thành công nếu:
+claim succeeds only if:
   job.state == QUEUED
   AND job.version == expected_version
 
-khi claim thành công:
+when claim succeeds:
   state = RUNNING
   attempt_id = new_attempt
-  fencing_version tăng
+  fencing_version incremented
 ```
 
-Khi công bố kết quả, worker phải chứng minh attempt và fencing version vẫn còn hiệu lực. Worker cũ không được ghi đè kết quả của attempt mới.
+When publishing results, the worker must prove its attempt and fencing version are still active. A stale worker must not overwrite the result of a newer attempt.
 
-Artifact có thể được ghi vào vùng staging riêng cho từng attempt. Chỉ khi hoàn tất kiểm tra và cập nhật trạng thái có điều kiện thành công mới gắn artifact vào job như kết quả được phát hành.
+Artifacts can be written to an attempt-specific staging area. Only after validation passes and the conditional state update succeeds is the artifact attached to the job as the published result.
 
-Tệp staging không được có URL công khai. Kết quả của attempt đã mất hiệu lực phải được dọn theo quy trình.
+Staging files must not have public URLs. Outputs from invalidated attempts must be cleaned up by an automated process.
 
-### 8.3. Lease hết hạn không có nghĩa công việc đã dừng
+### 8.3. Lease expiration does not mean work has stopped
 
-Nếu worker mất kết nối, lease có thể hết hạn nhưng truy vấn vẫn đang chạy. Khởi động ngay worker thứ hai có thể làm hai attempt cùng tiêu thụ tài nguyên.
+If a worker loses connectivity, its lease may expire while the query is still running. Immediately starting a second worker can cause two attempts to consume resources concurrently.
 
-Fencing khi finalize ngăn kết quả cũ được công bố, nhưng không tự dừng CPU, I/O hay truy vấn đã chạy.
+Fencing at finalization prevents stale results from being published, but it does not automatically stop CPU, I/O, or running queries.
 
-Vì vậy cần:
+Therefore, you need:
 
-- Timeout và cơ chế hủy công việc ở nguồn dữ liệu khi có thể.
-- Giới hạn số attempt, backoff và điều kiện retry.
-- Theo dõi attempt đang chạy thực tế, không chỉ dòng trạng thái lease.
-- Ngân sách cho cả công việc của attempt thất bại hoặc bị thay thế.
-- Đối soát khi chưa xác định được worker cũ đã dừng hay chưa.
+- Timeouts and cancellation mechanisms at the data source where possible.
+- Caps on attempt count, backoff, and retry conditions.
+- Tracking of actually executing attempts, not just lease state rows.
+- Budgeting that includes work done by failed or superseded attempts.
+- Reconciliation when it is uncertain whether an old worker has stopped.
 
-Không báo cáo concurrency toàn hệ thống được bảo đảm tuyệt đối chỉ từ việc có một key lease với TTL.
+Never claim system-wide concurrency is strictly guaranteed solely based on a lease key with a TTL.
 
-### 8.4. Hủy job là một chuyển trạng thái có cạnh tranh
+### 8.4. Job cancellation is a contended state transition
 
-Hủy job đang chờ có thể được xử lý trong transaction nếu chắc chắn chưa có worker claim.
+Cancelling a queued job can be handled inside a transaction if it is guaranteed no worker has claimed it yet.
 
-Hủy job đang chạy thường cần đi qua `CANCEL_REQUESTED`. Chỉ giải phóng tài nguyên chạy khi đã xác nhận công việc dừng theo cơ chế thực tế.
+Cancelling a running job typically needs to go through `CANCEL_REQUESTED`. Release execution resources only once the work has been confirmed stopped through an actual termination mechanism.
 
-Một cuộc đua giữa finalize và cancel phải được giải quyết bằng điều kiện trạng thái và version, không bằng “request nào đến controller trước”.
+A race between finalization and cancellation must be resolved via state and version conditions, not by "whichever request reached the controller first."
 
-Nếu job đã sẵn sàng nhưng người dùng muốn thu hồi tệp, đó là chính sách thu hồi artifact, không phải giả vờ rằng công việc chưa từng chạy.
+If a job is already ready and the user wants to revoke the file, that falls under artifact revocation policy—not pretending the work never ran.
 
-## 9. Đặt trước, đo thực tế và quyết toán ngân sách
+## 9. Reservation, actual metering, and budget settlement
 
-### 9.1. Tách quota không hoàn lại và ngân sách tài nguyên
+### 9.1. Separating non-refundable quotas from resource budgets
 
-Một lượt tạo job đã được chấp nhận có thể vẫn tính vào giới hạn job mới dù sau đó người dùng hủy. Nếu luôn hoàn lượt này ngay khi hủy, chuỗi tạo-hủy có thể lấp đầy hệ thống mà không tiêu hao quota.
+An accepted job creation may still count toward the new-job limit even if the user later cancels it. If slots were always refunded immediately upon cancellation, a create–cancel loop could flood the system without consuming quota.
 
-Ngân sách tài nguyên có thể có cách quyết toán khác:
+Resource budgets can follow a different settlement rule:
 
-- Phần chưa dùng được trả lại khi đã có bằng chứng không còn tiếp tục dùng.
-- Phần đã tiêu thụ vẫn tính, kể cả job lỗi hoặc bị hủy.
-- Một reservation chỉ được giải phóng một lần.
-- Việc xác nhận xóa tệp mới giảm số byte đang lưu; chỉ đổi trạng thái không làm dung lượng vật lý biến mất.
+- Unused portion is returned once there is evidence no further consumption will occur.
+- Consumed portion remains charged, even if the job fails or is cancelled.
+- A reservation is released at most once.
+- Confirmed file deletion reduces stored bytes; merely changing a status flag does not make physical storage disappear.
 
-Cần quy định đơn vị ngân sách. “Byte tạo ra” phục vụ chi phí xử lý khác “byte đã tải ra ngoài” phục vụ egress và phân tích rò rỉ.
+Budget units must be clearly specified. "Bytes generated" for processing cost differs from "bytes downloaded" for egress and exfiltration analysis.
 
-### 9.2. Mô hình số dư
+### 9.2. Balance model
 
-Với một loại tài nguyên trong một kỳ tính:
+For a resource type within a billing/accounting period:
 
 ```text
 available = limit - consumed - reserved_remaining
 ```
 
-Trong đó:
+Where:
 
-- `consumed` là phần đã đo và ghi nhận là sử dụng.
-- `reserved_remaining` là phần còn được giữ cho công việc chưa tiêu thụ.
-- Hai phần không được cùng tính một lượng sử dụng nếu đang áp dụng mô hình này.
+- `consumed` is the portion measured and recorded as used.
+- `reserved_remaining` is the portion still held for unconsumed work.
+- The two terms must not double-count the same usage under this model.
 
-Ví dụ một job đặt trước 80 MiB:
+Example of a job reserving 80 MiB:
 
 ```text
-Khi tiếp nhận:
-  consumed tăng 0
-  reserved_remaining tăng 80 MiB
+At intake:
+  consumed increases by 0
+  reserved_remaining increases by 80 MiB
 
-Đã tạo 30 MiB:
-  consumed tăng 30 MiB
-  reserved_remaining giảm 30 MiB
+30 MiB generated:
+  consumed increases by 30 MiB
+  reserved_remaining decreases by 30 MiB
 
-Hoàn tất với tổng thực tế 60 MiB:
-  consumed của job là 60 MiB
-  giải phóng 20 MiB còn lại
+Completed with actual total 60 MiB:
+  job consumed is 60 MiB
+  release remaining 20 MiB
 ```
 
-Việc chuyển số dư cần nhất quán và chống xử lý lặp. Mỗi cập nhật phải có định danh hoặc checkpoint phù hợp để sự kiện nhận lại không cộng thêm chi phí.
+Balance transfers must be consistent and idempotent. Each update needs an identifier or checkpoint so redelivered events do not add duplicate charges.
 
-Nếu một attempt lỗi đã tốn 30 MiB rồi attempt khác chạy lại, chi phí đã tốn không tự biến mất. Không chỉ tính dung lượng artifact cuối cùng nếu mục tiêu ngân sách là bảo vệ tài nguyên sinh tệp.
+If a failed attempt already consumed 30 MiB and another attempt runs, the spent cost does not vanish. Do not measure only the final artifact size if the budget's purpose is to protect file-generation resources.
 
-### 9.3. Ước lượng thấp và mở rộng reservation
+### 9.3. Underestimation and reservation expansion
 
-Ước lượng là dự đoán, không phải trần an toàn.
+An estimate is a prediction, not a safety ceiling.
 
-Trước khi xử lý thêm một chunk có khả năng vượt reservation còn lại, worker cần xin thêm ngân sách hoặc dừng theo chính sách. Đồng thời phải có giới hạn cứng theo job về:
+Before processing another chunk that could exceed the remaining reservation, the worker must request additional budget or stop according to policy. At the same time, enforce hard per-job limits on:
 
-- Thời gian chạy.
-- Số dòng và lượng dữ liệu được xuất.
-- Chi phí truy vấn hoặc lượng quét khi có khả năng đo và kiểm soát.
-- Kích thước tệp.
-- Số attempt.
+- Execution duration.
+- Row count and exported data volume.
+- Query cost or scan volume when measurable and controllable.
+- File size.
+- Attempt count.
 
-Nếu chỉ đo sau mỗi chunk, phải biết lượng vượt tối đa có thể có giữa hai lần đo. Chunk quá lớn hoặc telemetry đến chậm làm quota mất tác dụng tại thời điểm cần bảo vệ.
+If metering happens only after each chunk, you must know the maximum possible overshoot between checkpoints. Overly large chunks or delayed telemetry render quotas ineffective at the moment protection is needed.
 
-Không cho phép chạy không giới hạn rồi mới báo “đã vượt quota” khi hoàn tất.
+Never allow unbounded execution and only report "quota exceeded" upon completion.
 
-### 9.4. Minh họa tính ngân sách bằng Java
+### 9.4. Illustrating budget math in Java
 
-Khi kiểm tra giới hạn kiểu số nguyên, phép cộng không được tràn rồi tạo kết quả cho phép sai.
+When checking integer limits, addition must not overflow and produce a false positive allowance.
 
-Ví dụ dùng một đơn vị duy nhất, chẳng hạn byte:
+Example using a single unit, such as bytes:
 
 ```java
 public final class ExportBudgetMath {
@@ -510,9 +510,9 @@ public final class ExportBudgetMath {
 }
 ```
 
-Phép trừ chỉ được thực hiện sau khi kiểm tra thứ tự, nên không cần cộng ba giá trị lớn để so sánh.
+Subtraction is performed only after ordering checks, avoiding the need to add three large values for comparison.
 
-Ví dụ:
+Example:
 
 ```text
 limit              = 500 MiB
@@ -520,255 +520,255 @@ consumed           = 300 MiB
 reserved_remaining = 120 MiB
 available          = 80 MiB
 
-Xin thêm 80 MiB: có thể đặt trước
-Xin thêm 81 MiB: không đủ
+Request 80 MiB more: can reserve
+Request 81 MiB more: insufficient
 ```
 
-Hàm dùng cú pháp record của Java 17 và chỉ là phép tính trên snapshot. Nó không tạo tính nguyên tử: đọc snapshot, gọi hàm rồi cập nhật riêng rẽ vẫn có thể bị hai request đồng thời cùng dùng một số dư.
+This method uses Java 17 record syntax and is purely an arithmetic check on a snapshot. It does not provide atomicity: reading a snapshot, calling the method, and updating separately still allows two concurrent requests to spend the same balance.
 
-Thao tác kiểm tra và cập nhật reservation phải diễn ra trong transaction hoặc cơ chế nguyên tử tương đương. Khi đổi đơn vị MiB sang byte cũng phải kiểm tra phép nhân và giới hạn đầu vào.
+Checking and updating the reservation must occur inside a transaction or equivalent atomic mechanism. When converting MiB to bytes, also validate multiplication overflow and input bounds.
 
-Reservation bằng không không đồng nghĩa job miễn mọi kiểm soát; ngân sách job mới, backlog và các giới hạn khác vẫn áp dụng.
+A zero reservation does not exempt a job from all controls; new-job budgets, backlog limits, and other caps still apply.
 
-## 10. Kiểm soát hàng đợi và phân bổ công bằng
+## 10. Queue control and fair allocation
 
-### 10.1. Rate limit và concurrency phải phối hợp
+### 10.1. Rate limits and concurrency must work together
 
-Giới hạn một số job trong mười phút không bảo đảm chúng không cùng chạy tại một thời điểm.
+Limiting a number of jobs over ten minutes does not guarantee they will not all execute at the same instant.
 
-Ngược lại, chỉ giới hạn một worker mỗi tenant nhưng để backlog tăng vô hạn sẽ làm thời gian chờ và dung lượng metadata tăng không kiểm soát.
+Conversely, limiting to one worker per tenant while allowing an unbounded backlog causes wait times and metadata storage to grow unchecked.
 
-Một bộ kiểm soát nên trả lời:
+A complete control set should answer:
 
-- Mỗi principal và tenant có thể có bao nhiêu job mới?
-- Bao nhiêu job được xếp hàng?
-- Bao nhiêu attempt thực sự được chạy cùng lúc?
-- Mỗi attempt được chiếm tài nguyên bao lâu?
-- Khi quá tải, job mới bị từ chối hay được hẹn lại theo chính sách nào?
+- How many new jobs may each principal and tenant create?
+- How many jobs may be queued?
+- How many attempts may execute simultaneously?
+- How long may each attempt hold resources?
+- Under overload, are new jobs rejected or rescheduled according to policy?
 
-### 10.2. Không để một tenant chiếm toàn queue
+### 10.2. Prevent one tenant from monopolizing the queue
 
-Queue FIFO chung có thể khiến hàng trăm job của một tenant đứng trước mọi tenant khác.
+A shared FIFO queue allows hundreds of jobs from one tenant to block every other tenant behind them.
 
-Có thể cân nhắc hàng đợi theo tenant hoặc bộ lập lịch phân bổ công bằng. Job lớn và nhỏ cũng cần được xem xét để không có nhóm nào bị chờ vô hạn.
+Consider per-tenant queues or a fair-share scheduler. Large and small jobs should also be balanced so neither class starves indefinitely.
 
-Các lựa chọn cần được đo trong kiến trúc cụ thể. Một thuật toán lập lịch công bằng theo số job chưa chắc công bằng theo chi phí nếu một job nặng gấp hàng trăm lần job khác.
+Design choices must be measured in the specific architecture. Scheduling fairly by job count is not necessarily fair by cost if one job is hundreds of times heavier than another.
 
-### 10.3. Chi phí ước lượng cũng có thể bị lạm dụng
+### 10.3. Cost estimation can also be abused
 
-Không được tin số dòng hoặc thời gian chạy do client tự khai.
+Never trust client-reported row counts or execution times.
 
-Việc ước lượng phải dựa trên kế hoạch máy chủ, metadata hoặc dữ liệu có kiểm soát. Bản thân thao tác đếm dòng hay preview cũng cần giới hạn; nếu lần ước lượng đã quét toàn bộ bảng, API preview có thể trở thành một endpoint tốn tài nguyên khác.
+Estimation must rely on server-side plans, metadata, or controlled statistics. Row-counting or preview operations themselves need limits; if an estimate scans an entire table, the preview API becomes another resource-intensive endpoint.
 
-Phải có trần cho độ phức tạp truy vấn, phạm vi thời gian, số trường, kiểu định dạng và các thành phần làm tăng chi phí phù hợp với nghiệp vụ.
+Enforce caps on query complexity, time range, field count, export format, and other cost drivers aligned with business requirements.
 
-## 11. Quyền truy cập tại lúc chạy và lúc tải
+## 11. Authorization at runtime and download time
 
-### 11.1. Quyền lúc tiếp nhận không đủ cho job chạy muộn
+### 11.1. Intake-time permission is insufficient for delayed jobs
 
-Một job có thể chờ lâu. Trong thời gian đó:
+A job may wait in a queue for a long time. Meanwhile:
 
-- Người dùng bị chuyển bộ phận.
-- Quyền export bị thu hồi.
-- Một tập bản ghi trở nên hạn chế hơn.
-- Chính sách trường dữ liệu thay đổi.
-- Tài khoản bị vô hiệu hóa hoặc tenant bị đình chỉ.
+- The user transfers to another department.
+- Export permission is revoked.
+- A set of records becomes more restricted.
+- Field-level policy changes.
+- The account is disabled or the tenant is suspended.
 
-Worker cần kiểm tra lại điều kiện chạy theo chính sách đã xác lập. Với job dài, có thể cần kiểm tra ở các checkpoint hoặc dùng cơ chế hủy khi quyền thay đổi.
+Workers must re-verify execution eligibility against established policy. For long-running jobs, checkpoint re-checks or revocation-triggered cancellation may be necessary.
 
-Không tái dựng phạm vi bằng dữ liệu tùy ý từ message queue. Message nên tham chiếu job có thẩm quyền; worker lấy và kiểm chứng trạng thái, tenant và phạm vi tại nơi quản lý job.
+Never reconstruct scope from arbitrary data in a queue message. The message should reference an authoritative job record; the worker fetches and verifies state, tenant, and scope from the job authority.
 
-### 11.2. Phải chọn hợp đồng quyền rõ ràng
+### 11.2. Choose an explicit authorization contract
 
-Hai hệ thống có thể có hợp đồng khác nhau: một hệ thống cho phép báo cáo lịch sử theo quyền đã được phê duyệt; hệ thống khác yêu cầu quyền hiện tại trong toàn vòng đời.
+Different systems may adopt different contracts: one permits historical reports under previously approved privileges; another requires active permissions throughout the entire lifecycle.
 
-Không được ngầm biến quyền tại thời điểm tạo thành quyền vĩnh viễn.
+Never implicitly turn creation-time permission into permanent permission.
 
-Đối với thiết kế yêu cầu quyền hiện tại, có thể lưu tham chiếu phạm vi và version chính sách rồi kiểm tra khi chạy và tải. Version chỉ hữu ích nếu nó bao phủ đầy đủ các thay đổi liên quan, gồm quyền bản ghi và trường dữ liệu.
+For designs requiring active permissions, store the scope reference and policy version, then re-verify at execution and download. A policy version is only useful if it covers all relevant changes, including record-level and field-level permissions.
 
-Nếu phạm vi không còn tương thích, cách an toàn có thể là từ chối cả artifact và yêu cầu tạo báo cáo mới. Tệp CSV đã sinh không tự loại các dòng vừa bị thu hồi quyền.
+If the scope is no longer compatible, the safest approach may be to reject the entire artifact and require generating a new report. An already-generated CSV will not automatically strip rows whose access was just revoked.
 
-### 11.3. Quyền tải phải kiểm tra trên đúng job và artifact
+### 11.3. Download permission must be checked against the exact job and artifact
 
-Khi yêu cầu tải, cần xác nhận:
+When a download is requested, verify:
 
 ```text
-người gọi còn được xác thực
-AND được phép đọc job trong đúng tenant
-AND được phép nhận nội dung artifact theo chính sách
-AND artifact còn được phát hành và chưa hết hạn
-AND yêu cầu tải đáp ứng ngân sách liên quan
+caller is still authenticated
+AND is authorized to read the job within the correct tenant
+AND is authorized to receive the artifact contents per policy
+AND the artifact is still published and unexpired
+AND the download request satisfies relevant budgets
 ```
 
-Job ID khó đoán không thay thế kiểm tra quyền theo đối tượng. Quyền xem trạng thái của đồng nghiệp cũng không tự động cho phép tải dữ liệu của họ.
+An unguessable job ID does not replace object-level authorization. Permission to view a colleague's job status does not automatically grant permission to download their data.
 
-Kiểm tra quyền trước mỗi lần phát hành đường tải, và xác định chính sách cho lượt truyền dài. Khi quyền bị thu hồi, hệ thống phải biết ranh giới hiệu lực và lượng dữ liệu có thể đã truyền hoặc đang trên đường; không thể thu hồi các byte người nhận đã có.
+Check permissions before issuing every download path, and define policy for long-running transfers. When permissions are revoked, the system must know the effective boundary and the amount of data already transferred or in flight; bytes already received by the recipient cannot be recalled.
 
-### 11.4. Signed URL không tự giải quyết mọi vấn đề
+### 11.4. Signed URLs do not solve everything
 
-Một signed URL thường là khả năng truy cập có thời hạn trong phạm vi cơ chế ký. Việc người dùng có URL có thể đủ để tải nếu kho không yêu cầu thêm xác thực.
+A signed URL is typically a time-bounded bearer capability within the signing mechanism's scope. Possessing the URL may suffice to download if the storage backend requires no further authentication.
 
-Cần xác định:
+Determine:
 
-- URL có thể bị chuyển cho người khác không?
-- Có thể giới hạn người nhận bằng cơ chế thực sự được thực thi không?
-- Cơ chế thu hồi trước hạn là gì?
-- Ai đo và giới hạn byte truyền?
-- URL hoặc query chứa token có lọt vào log hay lịch sử công khai không?
+- Can the URL be shared with someone else?
+- Can the recipient be constrained using an actually enforced mechanism?
+- What is the mechanism for early revocation?
+- Who meters and limits transferred bytes?
+- Do URLs or query parameters containing tokens leak into logs or public browser history?
 
-Chỉ rate limit API cấp URL không giới hạn được việc tải trực tiếp nhiều lần từ kho lưu trữ.
+Rate limiting only the URL-issuing API does not limit repeated direct downloads from the storage backend.
 
-Nếu cần kiểm tra quyền trực tuyến hoặc thu hồi nhanh theo chính sách, đường truyền phải đi qua hoặc phối hợp với thành phần thực thi được yêu cầu đó. URL ngắn hạn giảm thời gian phơi lộ nhưng không đồng nghĩa thu hồi tức thời.
+If online authorization checks or rapid revocation are required by policy, the transfer path must pass through or coordinate with a component capable of enforcing them. Short-lived URLs reduce the exposure window but do not equal instant revocation.
 
-## 12. Velocity của tải xuống và xuất nhỏ lặp lại
+## 12. Download velocity and repeated small exports
 
-### 12.1. Một lần tạo tệp, nhiều lần truyền
+### 12.1. One file generation, many transfers
 
-Artifact 75 MiB được tải bốn lần có thể tạo 300 MiB lưu lượng nếu cả bốn lượt hoàn tất. Tệp vẫn chỉ chiếm khoảng 75 MiB trong kho theo mô hình lưu một bản.
+A 75 MiB artifact downloaded four times can generate 300 MiB of traffic if all four transfers complete. The file still occupies only about 75 MiB in storage under a single-copy storage model.
 
-Các range request cần được tính theo byte thực tế truyền, không chỉ số lượng tệp. Nhiều range chồng lặp vẫn tạo chi phí mạng.
+Range requests must be metered by actual bytes transferred, not just file count. Multiple overlapping ranges still incur network cost.
 
-Khi đặt trước egress cho một lượt tải, cần xử lý kết nối ngắt giữa chừng và giải phóng phần chưa dùng theo số đo đáng tin cậy. Việc giảm số dư phải chống thực hiện lặp.
+When reserving egress for a download, handle mid-stream disconnects and release unused portions based on reliable measurements. Balance deductions must be idempotent.
 
-Request HEAD, tra cứu trạng thái và cấp lại liên kết có thể không truyền nội dung tệp nhưng vẫn cần quota request để bảo vệ API.
+HEAD requests, status polls, and link re-issuance may not transfer file contents, yet they still require request quotas to protect the API.
 
-### 12.2. Khối lượng dữ liệu logic và byte mạng khác nhau
+### 12.2. Logical data volume differs from network bytes
 
-Byte egress phản ánh chi phí và tốc độ truyền, không tự cho biết bao nhiêu bản ghi riêng biệt đã bị lộ.
+Egress bytes reflect cost and transfer speed, not automatically how many distinct records were exposed.
 
-Người dùng có thể chia một phạm vi lớn thành nhiều export nhỏ. Giới hạn mỗi tệp không nhìn thấy toàn bộ quá trình nếu thiếu kiểm soát tích lũy theo principal, tenant và tập dữ liệu.
+Users may split a large range into multiple small exports. Per-file limits miss the overall extraction if cumulative controls by principal, tenant, and dataset are missing.
 
-Có thể theo dõi:
+Signals to monitor include:
 
-- Tần suất xuất các khoảng thời gian hoặc phân đoạn liên tiếp.
-- Tổng dòng và trường nhạy cảm được xuất.
-- Sự thay đổi lớn so với hành vi hợp lệ của nhóm.
-- Chuỗi export ngay sau đổi quyền, đăng nhập bất thường hoặc đổi thông tin nhận kết quả.
+- Frequency of exporting consecutive time ranges or segments.
+- Total rows and sensitive fields exported.
+- Large deviations from a group's legitimate baseline behavior.
+- Sequences of exports immediately following permission changes, anomalous logins, or changes to delivery settings.
 
-Những tín hiệu này hỗ trợ điều tra; không nên coi mọi lần xuất liên tiếp là rò rỉ. Quy trình phân tích hợp lệ cũng có thể tạo nhiều báo cáo.
+These signals aid investigation; not every sequence of consecutive exports should be treated as exfiltration. Legitimate analytics workflows can also generate multiple reports.
 
-### 12.3. Không để luồng tương đương trở thành đường vòng
+### 12.3. Prevent equivalent flows from becoming bypasses
 
-Cùng một dữ liệu có thể được lấy qua CSV, PDF, API phân trang, báo cáo gửi theo lịch hoặc export trên ứng dụng di động.
+The same data might be extracted via CSV, PDF, paginated APIs, scheduled reports, or mobile app exports.
 
-Cần nhận diện các luồng tương đương để chính sách quyền và ngân sách không bị chia nhỏ ngoài chủ đích. Không nhất thiết mọi luồng dùng cùng một bộ đếm, nhưng sự khác biệt phải có lý do và được đánh giá.
+Identify equivalent paths so authorization and budget policies are not fragmented unintentionally. Not every flow must share the exact same counter, but differences must be justified and evaluated.
 
-Export định kỳ cần chủ sở hữu, quyền hiện tại theo hợp đồng và thời hạn. Một lịch đã tạo trước đây không tự giữ quyền xuất mãi mãi.
+Scheduled exports require an owner, active permissions per contract, and an expiration date. A previously created schedule does not grant perpetual export rights.
 
-## 13. Chính sách lỗi, đối soát và triển khai
+## 13. Failure policies, reconciliation, and rollout
 
-### 13.1. Không mất kiểm soát khi phụ thuộc lỗi
+### 13.1. Do not lose control when dependencies fail
 
-| Sự cố | Hành vi cần được định nghĩa |
+| Failure | Required defined behavior |
 |---|---|
-| Không kiểm tra được quyền | Không phát hành dữ liệu chỉ vì dịch vụ quyền đang lỗi |
-| Không biết còn ngân sách để nhận job mới | Từ chối hoặc trì hoãn theo chính sách, không tự coi là vô hạn |
-| Queue tạm không nhận được message | Job và outbox còn đủ để tiếp tục phát sau |
-| Worker chết giữa chừng | Giữ lịch sử attempt, xử lý lease và chi phí đã dùng |
-| Chưa biết reservation đã được ghi chưa | Đối soát theo định danh ổn định, tránh đặt trước lặp |
-| Không xóa được artifact | Ngăn tải theo trạng thái nhưng vẫn theo dõi dung lượng còn tồn tại |
-| Telemetry đến muộn | Không trả quota chỉ vì dashboard chưa thấy sử dụng |
+| Authorization check unavailable | Do not release data just because the auth service is failing |
+| Unknown remaining budget for new job | Reject or defer per policy; do not assume unlimited budget |
+| Queue temporarily unable to accept messages | Job and outbox remain durable enough to publish later |
+| Worker crashes mid-run | Preserve attempt history, handle lease and consumed cost |
+| Uncertain if reservation was recorded | Reconcile via stable identifier; avoid duplicate reservations |
+| Artifact deletion fails | Block downloads via state while still tracking retained storage |
+| Telemetry arrives late | Do not refund quota just because dashboards show no usage yet |
 
-Một phản hồi lỗi kỹ thuật không đồng nghĩa rằng chưa có job hoặc chưa có chi phí. Client cần dùng key ổn định và đọc trạng thái thay vì tạo ý định mới một cách mù quáng.
+A technical error response does not mean no job was created or no cost was incurred. Clients should use stable keys and query status rather than blindly creating new intents.
 
-### 13.2. Đối soát định kỳ
+### 13.2. Periodic reconciliation
 
-Cần phát hiện:
+Detect:
 
-- Reservation không có job hoặc job không có reservation cần thiết.
-- Job terminal nhưng còn reservation chưa quyết toán.
-- Artifact staging bị bỏ quên.
-- Artifact được ghi là đã xóa nhưng vẫn tồn tại.
-- Job mắc kẹt ở trạng thái chạy nhưng không xác định được attempt.
-- Chênh lệch giữa byte đo tại worker, kho lưu trữ và đường truyền.
+- Reservations without a job, or jobs missing required reservations.
+- Terminal jobs with unsettled reservations.
+- Orphaned staging artifacts.
+- Artifacts marked deleted that still exist.
+- Jobs stuck in a running state with no identifiable active attempt.
+- Discrepancies between bytes measured at workers, storage, and transfer paths.
 
-Đối soát phải dựa trên danh tính và state machine, không tự hoàn toàn bộ reservation đã quá một khoảng thời gian nếu công việc vẫn có thể đang chạy.
+Reconciliation must rely on identity and the state machine, rather than blindly refunding all reservations past a certain age if work could still be running.
 
-### 13.3. Version hóa và canary
+### 13.3. Versioning and canary rollout
 
-Version hóa chính sách rate limit, định nghĩa chi phí, quyền và cách quyết toán.
+Version rate-limit policies, cost definitions, authorization rules, and settlement logic.
 
-Khi chạy shadow, chỉ ghi quyết định giả định của ứng viên; không đặt trước ngân sách thật hai lần cho cùng job.
+When running in shadow mode, record only the candidate's hypothetical decisions; never reserve real budget twice for the same job.
 
-Khi canary, chọn nhóm ổn định theo tenant hoặc đơn vị phù hợp. Theo dõi:
+During canary rollout, select stable cohorts by tenant or an appropriate unit. Monitor:
 
-- Job mới được nhận và bị từ chối.
-- Độ sâu queue và thời gian chờ.
-- Tải cơ sở dữ liệu và số attempt thực sự chạy.
-- Chênh lệch giữa ước lượng và thực tế.
-- Tỷ lệ người dùng hợp lệ gặp hạn chế.
-- Lượng dữ liệu tạo ra, lưu và tải xuống.
-- Lỗi quyền, artifact bị thu hồi và lỗi quyết toán.
+- New jobs accepted and rejected.
+- Queue depth and wait times.
+- Database load and actively running attempts.
+- Divergence between estimates and actuals.
+- Rate of legitimate users hitting limits.
+- Data generated, stored, and downloaded.
+- Authorization errors, revoked artifacts, and settlement errors.
 
-Rollback cấu hình không tự hủy job đang chạy, thu hồi tệp đã tải hay hoàn chi phí. Kế hoạch rollback cần nêu rõ cách xử lý các trạng thái đang tồn tại.
+Rolling back configuration does not automatically cancel running jobs, recall downloaded files, or refund spent costs. Rollback plans must specify how in-flight states are handled.
 
-## 14. Bộ tình huống kiểm thử
+## 14. Test scenario suite
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Expected verification outcome |
 |---|---|
-| Nhiều request đồng thời dùng cùng key và nội dung | Chỉ một job logic, không đặt trước nhiều lần |
-| Cùng key nhưng khác bộ lọc hoặc định dạng | Xung đột rõ ràng, không trả kết quả của yêu cầu khác |
-| Khác key nhưng cùng nội dung | Áp chính sách job mới hoặc gộp có kiểm soát, không mặc định miễn quota |
-| Retry sau timeout ngay sau commit | Truy xuất được job cũ, không sinh job thứ hai |
-| Nhiều job tranh phần ngân sách cuối | Không cùng dùng vượt số dư vì kiểm tra và cập nhật rời rạc |
-| Giá trị số rất lớn | Không tràn số làm quyết định ngân sách sai |
-| Đổi tenant ID trong payload hoặc URL | Không đọc dữ liệu hoặc job tenant khác |
-| Yêu cầu trường không được xuất | Bị từ chối hoặc xử lý theo hợp đồng không mở rộng quyền |
-| Queue gửi lại cùng message | Không tạo tác động xử lý hoặc công bố trùng trái phép |
-| Worker cũ finalize sau khi mất lease | Fencing ngăn công bố kết quả không còn hiệu lực |
-| Lease hết hạn nhưng truy vấn chưa dừng | Không giả định tài nguyên đã được giải phóng |
-| Hủy trong lúc worker claim | Chuyển trạng thái có kết quả nhất quán |
-| Hủy sau khi đã sinh một phần tệp | Không hoàn chi phí đã dùng hoặc công bố staging |
-| Sự kiện quyết toán được nhận lại | Không tính hoặc giải phóng ngân sách hai lần |
-| Ước lượng thấp hơn thực tế | Xin thêm reservation hoặc dừng trước giới hạn theo chính sách |
-| Quyền bị thu hồi khi job còn chờ | Worker không chạy bằng quyền cũ ngoài hợp đồng |
-| Quyền bị đổi sau khi tệp sẵn sàng | Tải được kiểm tra lại hoặc artifact bị thu hồi theo chính sách |
-| Người khác có job ID hoặc signed URL | Kiểm chứng đúng mô hình quyền và giới hạn của đường tải |
-| Tải lại hoặc range chồng lặp | Byte mạng được tính theo thực tế, không chỉ một artifact |
-| Một tenant tạo backlog lớn | Tenant khác vẫn được phục vụ trong bảo đảm thiết kế |
-| Tệp hết hạn nhưng xóa thất bại | Không tải được theo chính sách; storage quota vẫn phản ánh dữ liệu còn giữ |
-| Store quota hoặc dịch vụ quyền lỗi | Không mở luồng xuất vô hạn hoặc xuất sai quyền |
-| Poll trạng thái rất nhanh | API trạng thái được bảo vệ mà không tạo thêm job |
-| Tạo-hủy liên tục | Không né toàn bộ quota hoặc chiếm tài nguyên miễn phí |
+| Concurrent requests with same key and payload | Only one logical job, no duplicate reservations |
+| Same key with different filters or format | Explicit conflict error, never returns another request's result |
+| Different keys with identical payload | Applies new-job policy or controlled coalescing, never exempts quota by default |
+| Retry after timeout immediately following commit | Retrieves existing job without spawning a second job |
+| Multiple jobs competing for final remaining budget | Cannot overspend balance due to non-atomic check-and-update |
+| Very large numeric values | No integer overflow leading to wrong budget decisions |
+| Modified tenant ID in payload or URL | Cannot read another tenant's data or jobs |
+| Requesting non-exportable fields | Rejected or handled per contract without expanding permissions |
+| Queue redelivers the same message | No duplicate processing side effects or unauthorized publication |
+| Stale worker finalizes after losing lease | Fencing blocks publication of invalidated results |
+| Lease expires while query is still running | Resources are not assumed to be freed |
+| Cancellation racing with worker claim | State transition produces a consistent outcome |
+| Cancellation after partial file generation | Consumed cost is not refunded and staging is not published |
+| Redelivered settlement event | Budget is not charged or released twice |
+| Actual usage exceeds estimate | Requests additional reservation or stops before limit per policy |
+| Permission revoked while job is queued | Worker does not execute using stale privileges outside contract |
+| Permission changed after file is ready | Download is re-checked or artifact is revoked per policy |
+| Another user possesses job ID or signed URL | Enforces object authorization model and download-path limits |
+| Repeated downloads or overlapping range requests | Network bytes metered by actual transfer, not just one artifact |
+| One tenant creates a large backlog | Other tenants continue to be served within design guarantees |
+| File expired but deletion fails | Download blocked per policy; storage quota still reflects retained bytes |
+| Quota store or auth service fails | Does not open unlimited or unauthorized export path |
+| Rapid status polling | Status API is protected without creating extra jobs |
+| Repeated create–cancel loops | Does not bypass overall quota or consume free resources |
 
-Kiểm thử tích hợp phải bao gồm cơ sở dữ liệu, queue, worker và đường tải phù hợp kiến trúc. Mock một limiter luôn trả cho phép không xác nhận được transaction, cạnh tranh đồng thời hay quyền trên artifact.
+Integration tests must cover the database, queue, worker, and download path matching the architecture. Mocking a limiter that always returns allow cannot verify transactions, concurrency races, or artifact authorization.
 
-Nên có một kịch bản xuyên suốt: tiếp nhận, retry, worker nhận lại message, quyền thay đổi, hủy cạnh tranh với finalize và thử tải tệp sau đó.
+Include an end-to-end scenario: intake, retry, worker message redelivery, permission change, cancellation racing with finalization, and subsequent download attempt.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common design mistakes
 
-| Lỗi | Vì sao nguy hiểm | Hướng sửa |
+| Mistake | Why it is dangerous | Remediation |
 |---|---|---|
-| Chỉ đếm request tạo export | Không nhìn thấy chi phí mỗi job và tải lại | Tách request, job, compute, storage và egress |
-| Dùng số dòng output làm chi phí duy nhất | Truy vấn có thể quét rất nhiều để trả ít dòng | Theo dõi hoặc giới hạn chi phí nguồn phù hợp |
-| Tin tenant hoặc người yêu cầu từ payload | Gán sai quyền và quota | Dựng ngữ cảnh từ danh tính đã xác thực |
-| Trừ quota ở ngoài transaction rồi quên đối soát | Mất reservation hoặc trừ lặp | Định danh thao tác và giữ bảo đảm nhất quán |
-| Hoàn mọi quota khi hủy | Tạo vòng tạo-hủy miễn phí | Giữ chi phí đã dùng, giải phóng phần chưa dùng có bằng chứng |
-| Xem hết lease là đã dừng | Công việc trùng vẫn tiêu thụ tài nguyên | Fencing, hủy thực tế và đối soát attempt |
-| Quyền chỉ kiểm tra lúc tạo | Job và tệp tồn tại lâu hơn quyền | Kiểm tra tại các điểm sử dụng theo hợp đồng |
-| Chỉ rate limit endpoint cấp URL | Không giới hạn tải trực tiếp từ kho | Thực thi và đo egress tại đường truyền thực |
-| Cho rằng URL ngắn hạn luôn thu hồi được ngay | Dữ liệu còn truy cập được trong thời hạn hiệu lực | Thiết kế cơ chế thu hồi hoặc chấp nhận rõ độ trễ |
-| Giới hạn từng tệp nhưng không giới hạn tích lũy | Nhiều lần xuất nhỏ vẫn tạo khối lượng lớn | Thêm ngân sách dài hạn và tín hiệu chuỗi hành vi |
-| Dùng snapshot timestamp không có bảo đảm nguồn | Báo cáo không tái tạo được như mô tả | Định nghĩa và thực thi hợp đồng snapshot |
-| Log nguyên bộ lọc, URL ký hoặc dữ liệu xuất | Tạo kênh lộ dữ liệu phụ | Lưu tham chiếu và metadata tối thiểu có kiểm soát |
+| Counting only export creation requests | Misses per-job cost and repeated downloads | Separate request, job, compute, storage, and egress |
+| Using output row count as the sole cost metric | Queries can scan massive data to return few rows | Track or bound source scan cost appropriately |
+| Trusting tenant or requester from payload | Misassigns permissions and quotas | Derive context from authenticated identity |
+| Deducting quota outside transaction without reconciliation | Lost reservations or double charges | Identify operations and maintain consistency guarantees |
+| Refunding all quota on cancellation | Enables free create–cancel loops | Retain spent cost; release unused portion only with evidence |
+| Treating lease expiration as stopped work | Duplicate work continues consuming resources | Fencing, actual cancellation, and attempt reconciliation |
+| Checking permissions only at creation | Jobs and files outlive permissions | Re-check at usage points per contract |
+| Rate limiting only the URL-issuing endpoint | Does not cap direct storage downloads | Enforce and meter egress on the actual transfer path |
+| Assuming short-lived URLs revoke immediately | Data remains accessible during validity window | Design revocation mechanisms or explicitly accept the delay |
+| Limiting per-file size without cumulative limits | Many small exports still extract large volume | Add long-term budgets and behavioral sequence signals |
+| Using snapshot timestamps without source guarantees | Reports are not reproducible as claimed | Define and enforce a real snapshot contract |
+| Logging full filters, signed URLs, or exported data | Creates secondary data leakage channels | Store minimal controlled references and metadata |
 
-## 16. Bài tập áp dụng
+## 16. Applied exercise
 
-Bạn quản lý hệ thống đa tenant cho phép xuất lịch sử giao dịch thành CSV. Có người dùng cá nhân, tài khoản dịch vụ tạo báo cáo định kỳ và nhóm được phê duyệt xuất khối lượng lớn.
+You manage a multi-tenant platform that allows exporting transaction history to CSV. Users include individual users, service accounts running scheduled reports, and groups approved for bulk exports.
 
-Hãy đề xuất thiết kế bằng cách trả lời:
+Propose a design by answering:
 
-1. Những kiểm soát nào là invariant và những ngưỡng nào được phép hiệu chỉnh?
-2. Đơn vị đếm của request rate, new-job rate, backlog, concurrency và egress là gì?
-3. Khóa nào lấy từ danh tính tin cậy, khóa nào liên quan đến dataset hoặc phạm vi quyền?
-4. Idempotency ràng buộc tenant, principal, nội dung và mốc dữ liệu như thế nào?
-5. Tiếp nhận job đảm bảo điều gì nếu commit thành công nhưng phản hồi HTTP bị mất?
-6. Hai request tranh số dư cuối cùng được giải quyết bằng cơ chế nguyên tử nào?
-7. Worker cũ tiếp tục chạy sau khi mất lease có thể gây thiệt hại gì, và fencing giải quyết được phần nào?
-8. Hủy một job đã tạo 60% tệp sẽ quyết toán ngân sách như thế nào?
-9. Khi quyền bị thu hồi sau lúc job hoàn thành, ai ngăn tải artifact?
-10. Đường tải trực tiếp, tải lại và range request được đo và giới hạn ở đâu?
-11. Triển khai shadow, canary và rollback có làm thay đổi ngân sách hoặc trạng thái hiện có không?
-12. Những chỉ số nào chứng minh hệ thống bảo vệ dữ liệu mà vẫn phục vụ người dùng hợp lệ?
+1. Which controls are invariants and which thresholds are tunable?
+2. What are the counting units for request rate, new-job rate, backlog, concurrency, and egress?
+3. Which keys come from trusted identity, and which involve datasets or permission scopes?
+4. How does idempotency bind tenant, principal, payload, and data watermark?
+5. What does job intake guarantee if the commit succeeds but the HTTP response is lost?
+6. What atomic mechanism resolves two requests competing for the last remaining balance?
+7. What damage can a stale worker cause if it keeps running after losing its lease, and what part does fencing solve?
+8. How is the budget settled when cancelling a job that has already generated 60% of its file?
+9. When permissions are revoked after job completion, what component blocks artifact download?
+10. Where are direct downloads, re-downloads, and range requests metered and limited?
+11. Do shadow rollouts, canaries, and rollbacks alter existing budgets or in-flight state?
+12. Which metrics prove the system protects data while still serving legitimate users?
 
-Một thiết kế tốt giải thích được cả lúc job được nhận lẫn lúc dữ liệu rời hệ thống. Mọi quyết định phải gắn với đúng chủ thể, đúng phạm vi quyền, trạng thái hợp lệ và chi phí thực tế của công việc.
+A sound design accounts for both when a job is accepted and when data leaves the system. Every decision must bind to the right principal, permission scope, valid state, and actual cost of the work.

@@ -1,53 +1,53 @@
 # Control objective mapping
 
-## 1. Ánh xạ mục tiêu kiểm soát để làm gì?
+## 1. What is control objective mapping for?
 
-Trong chương **Compliance**, control objective mapping là việc liên kết các yêu cầu cần đáp ứng với mục tiêu kiểm soát, cơ chế thực thi và bằng chứng cho thấy cơ chế đó bảo vệ đúng quy tắc nghiệp vụ trong phạm vi đã xác định.
+In the **Compliance** chapter, control objective mapping is the practice of linking requirements that must be met with control objectives, enforcement mechanisms, and evidence showing that those mechanisms protect the right business rules within a defined scope.
 
-Với bảo mật logic nghiệp vụ, một nhãn như “đã có phân quyền” chưa trả lời được hệ thống có chặn người dùng hoàn tiền cho đơn của người khác hay không. Một dòng “có idempotency” cũng chưa chứng minh rằng retry sau timeout không tạo hai khoản hoàn. Ánh xạ tốt biến những khẳng định chung đó thành chuỗi có thể kiểm tra:
+For business logic security, a label such as “authorization is in place” does not answer whether the system blocks a user from refunding someone else's order. A line saying “idempotency exists” also does not prove that a retry after a timeout will not create two refunds. Good mapping turns those broad claims into a verifiable chain:
 
 ```text
-Yêu cầu -> Rủi ro -> Mục tiêu kiểm soát -> Invariant nghiệp vụ
-        -> Kiểm soát cụ thể -> Đường thực thi -> Kiểm thử và bằng chứng
+Requirement -> Risk -> Control objective -> Business invariant
+            -> Specific control -> Execution path -> Testing and evidence
 ```
 
-Kết quả giúp đội phát triển biết phải bảo vệ điều gì, người vận hành biết phải theo dõi gì và người đánh giá có thể lần ngược từ kết luận về bằng chứng. Bảng ánh xạ chỉ ghi tên công nghệ mà không chỉ ra hành vi được ngăn chặn sẽ khó phát hiện lỗ hổng thực tế.
+The result helps developers know what to protect, operators know what to monitor, and assessors trace back from conclusions to evidence. A mapping table that only names technologies without specifying the prevented behavior will struggle to uncover real vulnerabilities.
 
-Bài học sử dụng một hệ thống hoàn tiền giả định. Mọi mã yêu cầu, mục tiêu và kiểm soát trong bài là **mã nội bộ minh họa**. Chúng không phải số điều khoản của một tiêu chuẩn, quy định hay chứng nhận bên ngoài. Khi tổ chức cần ánh xạ tới một bộ yêu cầu cụ thể, phải dùng đúng tài liệu, phiên bản, phạm vi áp dụng và cách diễn giải đã được người có trách nhiệm xác nhận.
+This lesson uses a hypothetical refund system. All requirement, objective, and control codes in this lesson are **illustrative internal codes**. They are not clause numbers of any external standard, regulation, or certification. When an organization needs to map to a specific set of requirements, it must use the exact document, version, applicable scope, and interpretation confirmed by the responsible parties.
 
-## 2. Phân biệt yêu cầu, mục tiêu, invariant và kiểm soát
+## 2. Distinguishing requirements, objectives, invariants, and controls
 
-| Thành phần | Trả lời điều gì? | Ví dụ trong luồng hoàn tiền |
+| Component | What does it answer? | Example in the refund flow |
 | --- | --- | --- |
-| Requirement — yêu cầu | Tổ chức cần đáp ứng điều gì và trong phạm vi nào? | Chỉ người được phép mới được thực hiện hoàn tiền của tenant mình |
-| Risk — rủi ro | Hành vi nào có thể gây tổn thất? | Nhân viên thay payment ID để hoàn tiền giao dịch của tenant khác |
-| Control objective — mục tiêu kiểm soát | Kết quả bảo vệ nào cần đạt? | Mọi lệnh hoàn tiền được ràng buộc với quyền trên giao dịch đích |
-| Business invariant | Điều kiện nghiệp vụ nào luôn phải đúng? | Actor có quyền thao tác payment trong đúng tenant ở thời điểm quyết định |
-| Control — kiểm soát | Cơ chế nào duy trì hoặc phát hiện vi phạm điều kiện đó? | Kiểm tra quyền theo payment, tenant và thao tác trên máy chủ |
-| Implementation — triển khai | Kiểm soát nằm ở đâu, được bật như thế nào? | Guard trong command handler dùng chung cho API và worker quản trị |
-| Test — kiểm thử | Làm sao chủ động kiểm tra kiểm soát? | Gửi refund với payment của tenant khác và xác nhận không có side effect |
-| Evidence — bằng chứng | Điều gì chứng minh thiết kế và hoạt động trong phạm vi đánh giá? | Kết quả test gắn build, cấu hình thực tế, dấu vết quyết định và giao dịch |
+| Requirement | What does the organization need to satisfy and within what scope? | Only authorized individuals may execute refunds for their own tenant |
+| Risk | What behavior could cause loss? | An employee alters a payment ID to refund another tenant's transaction |
+| Control objective | What protective outcome must be achieved? | Every refund command is bound to authorization over the target transaction |
+| Business invariant | What business condition must always hold true? | The actor is authorized to act on the payment within the right tenant at the decision point |
+| Control | What mechanism maintains or detects violations of that condition? | Server-side authorization check by payment, tenant, and operation |
+| Implementation | Where does the control live, and how is it enabled? | A guard in the command handler shared across the API and admin workers |
+| Test | How can the control be actively verified? | Submit a refund with another tenant's payment and verify there are no side effects |
+| Evidence | What proves design and operation within the assessment scope? | Build-bound test results, actual configuration, decision trails, and transaction records |
 
-Mục tiêu mô tả **kết quả**, còn kiểm soát mô tả **cách thực hiện**. “Sử dụng annotation phân quyền” là một lựa chọn triển khai; “ngăn mọi refund vượt quyền trên giao dịch đích” mới là kết quả cần bảo vệ.
+An objective describes the **outcome**, whereas a control describes **how it is achieved**. “Using an authorization annotation” is an implementation choice; “preventing any unauthorized refund on the target transaction” is the outcome to be protected.
 
-Một mục tiêu có thể cần nhiều kiểm soát. Chẳng hạn, chống hoàn tiền lặp cần khóa yêu cầu ở API, định danh ổn định khi gọi provider, ràng buộc dữ liệu, xử lý kết quả lặp và đối soát khi chưa rõ kết quả. Ngược lại, một kiểm soát quyền theo đối tượng có thể hỗ trợ nhiều mục tiêu ở các thao tác tạo, duyệt, hủy và xem hoàn tiền.
+One objective may require multiple controls. For example, preventing duplicate refunds requires request locking at the API, a stable identifier when calling the provider, data constraints, duplicate result handling, and reconciliation when the outcome is unknown. Conversely, an object-level authorization control can support multiple objectives across create, approve, cancel, and view refund operations.
 
-Việc ánh xạ vì vậy thường là quan hệ nhiều-nhiều. Không ép một ô kiểm soát thành lời giải đầy đủ cho mọi yêu cầu có chứa từ “access”, “transaction” hoặc “audit”.
+Mapping is therefore often a many-to-many relationship. Do not force a single control cell to serve as the complete answer for every requirement containing the words “access”, “transaction”, or “audit”.
 
-## 3. Ví dụ nghiệp vụ và các điều kiện phải bảo vệ
+## 3. Business example and conditions to protect
 
-Giả sử hệ thống có chính sách nội bộ sau:
+Suppose the system has the following internal policy:
 
-- Hoàn tiền chỉ áp dụng cho khoản thu đã xác nhận và đúng tenant.
-- Mỗi lệnh phải có người yêu cầu và người có quyền duyệt theo mức tiền. Khoản hoàn trên **1.000.000 VND** cần quản lý độc lập phê duyệt; người yêu cầu không được tự duyệt.
-- Phê duyệt gắn với đúng giao dịch gốc, số tiền, tiền tệ và phiên bản yêu cầu. Thay đổi dữ liệu đã được duyệt phải đi qua quy trình phù hợp trước khi thực hiện.
-- Tổng tiền đã hoàn cùng phần tiền đang giữ chỗ cho refund chưa kết thúc không vượt khoản thu hợp lệ có thể hoàn.
-- Gửi lại cùng một ý định hoàn tiền không tạo một khoản hoàn độc lập khác.
-- Mọi chuyển trạng thái quan trọng và kết quả tiền tệ phải có dấu vết để đối soát.
+- Refunds apply only to confirmed captures within the right tenant.
+- Each command must have a requester and an approver authorized for the amount tier. Refunds above **1,000,000 VND** require independent manager approval; the requester cannot self-approve.
+- Approval is bound to the exact original transaction, amount, currency, and request version. Modifying approved data must go through the appropriate workflow before execution.
+- Total refunded amount plus amounts reserved for unfinished refunds must not exceed the eligible refundable capture amount.
+- Resubmitting the same refund intent does not create another independent refund.
+- Every critical state transition and monetary outcome must leave a trail for reconciliation.
 
-Các ngưỡng và điều kiện này là giả định của ví dụ, không phải quy tắc chung cho mọi sản phẩm.
+These thresholds and conditions are assumptions of the example, not universal rules for every product.
 
-Với mô hình đơn giản chưa có phí, tranh chấp hoặc điều chỉnh khác:
+In a simplified model without fees, disputes, or other adjustments:
 
 ```text
 available_to_refund = captured_amount
@@ -55,82 +55,82 @@ available_to_refund = captured_amount
                     - reserved_pending_or_unknown_refund_amount
 ```
 
-Ví dụ đã thu 2.000.000 VND, đã hoàn 300.000 VND và có một refund 200.000 VND chưa rõ kết quả. Phần còn có thể giữ chỗ cho yêu cầu mới là 1.500.000 VND. Yêu cầu 1.200.000 VND vừa phải qua kiểm tra ngân sách này vừa cần quản lý độc lập duyệt. Yêu cầu 1.600.000 VND phải bị chặn vì vượt phần còn lại, kể cả khi có phê duyệt quản lý.
+For example, 2,000,000 VND has been captured, 300,000 VND has been refunded, and there is a 200,000 VND refund with an unknown outcome. The remaining amount available to reserve for new requests is 1,500,000 VND. A 1,200,000 VND request must both pass this budget check and receive independent manager approval. A 1,600,000 VND request must be blocked because it exceeds the remaining amount, even if manager approval exists.
 
-Khi refund thành công, transaction nội bộ phải chuyển phần giữ chỗ sang số đã hoàn mà không tính hai lần. Chỉ giải phóng phần giữ chỗ khi đã xác minh không có khoản hoàn được thực hiện. Timeout không phải bằng chứng đủ để giải phóng, vì provider có thể đã hoàn tiền rồi nhưng phản hồi bị mất.
+When a refund succeeds, an internal transaction must convert the reservation into the refunded amount without double-counting. Only release a reservation after verifying that no refund was executed. A timeout is not sufficient evidence to release, because the provider may have already refunded the money while the response was lost.
 
-Tiền được biểu diễn bằng số nguyên theo đơn vị mà tích hợp quy định. Máy chủ lấy khoản thu và số đã hoàn từ nguồn đáng tin cậy; không nhận tổng tiền còn lại do client tự tính làm căn cứ quyết định.
+Money is represented as integers in the unit specified by the integration. The server retrieves captured and refunded totals from a trusted source; it does not accept a client-calculated remaining total as the basis for decisions.
 
-## 4. Quy trình xây dựng ánh xạ
+## 4. Process for building the mapping
 
-### 4.1. Chốt phạm vi trước khi kết luận độ bao phủ
+### 4.1. Lock down scope before concluding coverage
 
-Phạm vi cần nêu sản phẩm, tenant hoặc loại tenant liên quan, môi trường, phiên bản dịch vụ, giai đoạn nghiệp vụ và thời kỳ đánh giá. Liệt kê toàn bộ đường có thể tạo cùng hiệu ứng:
+The scope must state the product, relevant tenants or tenant types, environment, service version, business stage, and assessment period. List every path that can produce the same effect:
 
-- API người dùng và API quản trị.
-- Worker nhận message hoặc webhook.
-- Tác vụ theo lô, công cụ hỗ trợ và script vận hành.
-- Đường phục hồi sau sự cố hoặc đối soát.
+- User-facing APIs and administrative APIs.
+- Workers consuming messages or webhooks.
+- Batch jobs, support tools, and operational scripts.
+- Incident recovery or reconciliation paths.
 
-Hai đường cùng gọi provider nhưng chỉ một đường đi qua command handler có kiểm soát là một khoảng trống. Ẩn nút hoàn tiền trên giao diện không bảo vệ đường API, script hoặc message có thể được gọi trực tiếp.
+Two paths that both call the provider while only one goes through the controlled command handler represent a gap. Hiding a refund button in the UI does not protect APIs, scripts, or messages that can be invoked directly.
 
-### 4.2. Viết mục tiêu kiểm tra được
+### 4.2. Write testable objectives
 
-Một mục tiêu hữu ích nêu đối tượng, hành vi và kết quả mong đợi. So sánh:
+A useful objective states the target, behavior, and expected outcome. Compare:
 
-| Mô tả quá chung | Mô tả có thể kiểm tra |
+| Too vague | Testable description |
 | --- | --- |
-| Hệ thống phải an toàn | Refund chỉ được thực hiện trên payment mà actor có quyền thao tác trong đúng tenant |
-| Có phê duyệt | Refund trên ngưỡng chỉ chuyển sang thực hiện nếu phê duyệt độc lập khớp phiên bản payload |
-| Có transaction | Hai yêu cầu đồng thời không giữ chỗ vượt phần tiền có thể hoàn |
-| Có log | Có thể truy ngược một refund từ yêu cầu, phê duyệt, lệnh provider đến kết quả ghi sổ |
+| The system must be secure | Refunds are executed only on payments the actor is authorized to act on within the right tenant |
+| Approval exists | Refunds above the threshold transition to execution only if an independent approval matches the payload version |
+| Transactions exist | Two concurrent requests cannot reserve more than the refundable amount |
+| Logging exists | A refund can be traced from request, approval, and provider command to ledger posting |
 
-Không cần mọi invariant trở thành một công thức. Tuy nhiên, phải có cách quan sát điều kiện đúng hoặc sai và xác định tác động khi nó bị phá vỡ.
+Not every invariant needs to be a formula. However, there must be a way to observe whether the condition holds or fails and to determine the impact when it is broken.
 
-### 4.3. Tìm cơ chế và bằng chứng ở từng đường thực thi
+### 4.3. Identify mechanisms and evidence on each execution path
 
-Với mỗi mục tiêu, xác định nơi thực thi, chủ sở hữu, điều kiện kích hoạt, xử lý đồng thời, hành vi khi dependency lỗi và các lối đi ngoại lệ. Sau đó liên kết test cùng bằng chứng phù hợp.
+For each objective, identify where it is enforced, the owner, trigger conditions, concurrency handling, behavior when dependencies fail, and exception paths. Then link appropriate tests and evidence.
 
-Đánh dấu mức hỗ trợ của từng liên kết, chẳng hạn:
+Mark the strength of support for each link, for example:
 
-- `DIRECT`: kiểm soát trực tiếp thực thi một phần điều kiện bảo vệ đã nêu.
-- `SUPPORTING`: hỗ trợ phát hiện, vận hành hoặc xác minh, nhưng không tự duy trì invariant.
-- `PARTIAL`: phạm vi hoặc điều kiện chỉ được bao phủ một phần, có giới hạn cụ thể.
-- `UNMAPPED`: chưa có kiểm soát phù hợp hoặc chưa xác định được nơi thực thi.
+- `DIRECT`: the control directly enforces part of the stated protective condition.
+- `SUPPORTING`: supports detection, operations, or verification, but does not maintain the invariant on its own.
+- `PARTIAL`: the scope or condition is only partially covered, with specific limitations.
+- `UNMAPPED`: no suitable control exists yet, or the enforcement point has not been identified.
 
-Đây là quy ước nội bộ cần định nghĩa nhất quán. Một liên kết `DIRECT` không tự chứng minh toàn bộ mục tiêu đã đạt; mục tiêu còn có thể cần nhiều điều kiện và nhiều đường xử lý khác.
+This is an internal convention that must be defined consistently. A `DIRECT` link does not by itself prove the entire objective is met; the objective may still require additional conditions and other processing paths.
 
-## 5. Ma trận ánh xạ cho luồng hoàn tiền
+## 5. Mapping matrix for the refund flow
 
-Bảng dưới mô tả các thành phần chính. Các kiểm soát là một tập phối hợp; cột bằng chứng chỉ nêu loại bằng chứng cần có, không khẳng định hệ thống giả định đã cung cấp chúng.
+The table below describes the core components. Controls form a coordinated set; the evidence column only states the types of evidence required, not that the hypothetical system already provides them.
 
-| Mục tiêu nội bộ | Invariant cần bảo vệ | Kiểm soát trực tiếp chủ yếu | Kiểm thử và bằng chứng cần liên kết |
+| Internal objective | Invariant to protect | Primary direct control | Tests and evidence to link |
 | --- | --- | --- | --- |
-| `OBJ-AUTHZ` — quyền đúng đối tượng | Actor có quyền hoàn payment của đúng tenant | `C-OBJECT-AUTHZ`: kiểm tra quyền ở server trên đối tượng đã resolve, áp dụng cho mọi command entry point | Test khác tenant, khác owner, vai trò bị thu hồi; cấu hình và dấu vết quyết định có object reference |
-| `OBJ-APPROVAL` — phê duyệt đúng ý định | Khoản trên ngưỡng có người duyệt độc lập và payload còn khớp | `C-APPROVAL-BINDING`: tách người yêu cầu/người duyệt, ràng buộc approval với phiên bản và dữ liệu quan trọng | Test tự duyệt, đổi amount sau duyệt, dùng lại approval của refund khác; bản ghi duyệt và phiên bản yêu cầu |
-| `OBJ-LIMIT` — không vượt phần tiền hợp lệ | Tổng hoàn đã xác nhận và giữ chỗ không vượt khoản thu có thể hoàn | `C-REFUND-RESERVATION`: tính tiền phía server, giữ chỗ nguyên tử bằng khóa hoặc cập nhật có điều kiện | Test hai refund đồng thời; bằng chứng transaction, số dư trước/sau và đối soát provider |
-| `OBJ-STATE` — chuyển bước hợp lệ | Chỉ refund đủ điều kiện mới đi tới lệnh thực hiện | `C-STATE-GUARD`: state machine phía server, kiểm tra phiên bản và điều kiện khi chuyển trạng thái | Test gọi thẳng bước submit, submit sau hủy, xử lý thông báo cũ; lịch sử chuyển trạng thái |
-| `OBJ-ONCE` — không tạo khoản hoàn trùng | Một ý định chỉ tạo một hiệu ứng hoàn tiền hợp lệ | `C-REQUEST-DEDUPE`, `C-PROVIDER-IDEMPOTENCY`, `C-RESULT-DEDUPE` và `C-RECONCILIATION` phối hợp | Test retry, mất phản hồi, worker chết, callback lặp; định danh operation, khoản hoàn provider và ghi sổ nội bộ |
-| `OBJ-TRACE` — giải thích được giao dịch | Có thể liên kết người yêu cầu, người duyệt, quyết định và kết quả | `C-AUDIT-LINKAGE`: lưu liên kết có kiểm soát truy cập; bảo vệ lịch sử cần thiết | Test truy vết một refund xuyên suốt, kiểm tra dữ liệu thiếu và quyền sửa log; manifest cùng mẫu audit được rà soát |
+| `OBJ-AUTHZ` — object-level authorization | Actor is authorized to refund the payment of the right tenant | `C-OBJECT-AUTHZ`: server-side authorization check on the resolved object, applied to every command entry point | Cross-tenant, cross-owner, and revoked-role tests; configuration and decision trails containing the object reference |
+| `OBJ-APPROVAL` — intent-bound approval | Amounts above threshold have an independent approver and matching payload | `C-APPROVAL-BINDING`: separate requester/approver, bind approval to version and critical fields | Self-approval, post-approval amount mutation, and approval reuse across refunds tests; approval records and request version |
+| `OBJ-LIMIT` — stay within eligible amount | Confirmed refunds plus reservations do not exceed refundable capture | `C-REFUND-RESERVATION`: server-side amount calculation, atomic reservation via locks or conditional updates | Concurrent refund tests; transaction evidence, before/after balances, and provider reconciliation |
+| `OBJ-STATE` — valid state transitions | Only eligible refunds proceed to the execution command | `C-STATE-GUARD`: server-side state machine checking version and preconditions on transition | Direct submit call, submit after cancel, and stale notification tests; state transition history |
+| `OBJ-ONCE` — no duplicate refunds | One intent produces at most one valid refund effect | `C-REQUEST-DEDUPE`, `C-PROVIDER-IDEMPOTENCY`, `C-RESULT-DEDUPE`, and `C-RECONCILIATION` working together | Retry, lost response, worker crash, and duplicate callback tests; operation ID, provider refund, and internal ledger posting |
+| `OBJ-TRACE` — explainable transactions | Requester, approver, decisions, and outcomes can be linked | `C-AUDIT-LINKAGE`: access-controlled linkage storage; protection of necessary history | End-to-end refund tracing test, missing-data and log-tampering checks; manifest and reviewed audit samples |
 
-Ví dụ `C-AUDIT-LINKAGE` hỗ trợ điều tra `OBJ-AUTHZ`, nhưng audit log không trực tiếp ngăn refund vượt quyền. Không thay thế kiểm soát phòng ngừa bằng log rồi tuyên bố hai cơ chế có hiệu lực tương đương.
+For example, `C-AUDIT-LINKAGE` supports investigating `OBJ-AUTHZ`, but an audit log does not directly prevent unauthorized refunds. Do not replace a preventive control with logging and claim the two mechanisms have equivalent effectiveness.
 
-Nếu cần ánh xạ sang bộ yêu cầu bên ngoài, thêm quan hệ riêng:
+If mapping to an external requirement set is needed, add a dedicated relationship:
 
 ```text
 requirement_source + requirement_version + requirement_id
-    -> phạm vi và cách diễn giải đã xác nhận
+    -> confirmed scope and interpretation
     -> objective_id
-    -> control_id cùng mức hỗ trợ và giới hạn
+    -> control_id with support strength and limitations
 ```
 
-Giữ trích dẫn hoặc tham chiếu đủ để người đánh giá tìm đúng yêu cầu. Không lấy một mã điều khoản từ phiên bản khác, tìm từ khóa giống nhau rồi mặc định kiểm soát kỹ thuật đáp ứng đầy đủ nghĩa vụ của điều khoản đó. Một yêu cầu có thể bao gồm quy trình quản trị, con người hoặc đánh giá định kỳ ngoài phạm vi mã nguồn.
+Keep sufficient citations or references so an assessor can locate the exact requirement. Do not take a clause code from another version, match similar keywords, and assume a technical control satisfies the entire obligation of that clause. A requirement may include governance processes, human procedures, or periodic reviews outside the codebase.
 
-## 6. Đặc tả kiểm soát đủ cụ thể để kiểm tra
+## 6. Specifying controls specifically enough to verify
 
-Mỗi kiểm soát cần có ít nhất: mục tiêu hỗ trợ, rủi ro xử lý, phạm vi, nơi thực thi, chủ sở hữu, điều kiện đúng/sai, hành vi khi lỗi, test, bằng chứng và giới hạn đã biết.
+Each control should have at least: supported objectives, addressed risk, scope, enforcement point, owner, pass/fail conditions, failure behavior, tests, evidence, and known limits.
 
-Ví dụ hồ sơ sau tập trung vào chống lặp ở phía provider. YAML là nội dung minh họa của bài học, không phải metadata trạng thái của bài:
+The following profile example focuses on provider-side deduplication. The YAML is illustrative lesson content, not status metadata for the lesson:
 
 ```yaml
 control_id: C-PROVIDER-IDEMPOTENCY
@@ -166,175 +166,175 @@ known_limits:
   - requires_result_deduplication_and_reconciliation
 ```
 
-Những giá trị `true` trong hồ sơ là yêu cầu thiết kế cần xác minh, không phải bằng chứng thực thi. Cần kiểm tra khóa đã được lưu bền vững trước lần gọi mạng đầu tiên, payload thật sự bất biến và phạm vi bảo vệ của provider có đúng như giả định không.
+The `true` values in the profile are design requirements to verify, not execution evidence. You must verify that the key is durably persisted before the first network call, the payload is truly immutable, and the provider's protection scope matches assumptions.
 
-Khi hết thời hạn idempotency mà kết quả refund vẫn chưa rõ, việc gửi lại dưới khóa cũ có thể không còn được chống trùng. Kiểm soát phải chỉ rõ đường đối soát hoặc xử lý ngoại lệ; không tự tạo khóa mới rồi gọi đó là retry an toàn.
+When the idempotency retention window expires while the refund outcome is still unknown, resending under the old key may no longer be deduplicated. The control must specify the reconciliation or exception-handling path; never generate a new key and call it a safe retry.
 
-Với `C-APPROVAL-BINDING`, hồ sơ cần nêu những trường được ràng buộc: payment gốc, amount, currency, phiên bản yêu cầu và đích hoàn tiền nếu sản phẩm cho phép lựa chọn. Không chỉ lưu một boolean `approved=true` rồi cho phép thay các trường đó trước submit.
+For `C-APPROVAL-BINDING`, the profile must state which fields are bound: original payment, amount, currency, request version, and refund destination if the product allows choosing one. Do not merely store a boolean `approved=true` and allow those fields to change before submission.
 
-Cũng phải định nghĩa mốc hiệu lực của quyền và phê duyệt. Chẳng hạn, quyết định có thẩm quyền được kiểm tra khi chuyển nguyên tử từ `APPROVED` sang chấp nhận lệnh thực hiện và ghi outbox. Nếu cần thu hồi lệnh sau mốc này, phải có quy trình rõ ràng, vì một yêu cầu bên ngoài có thể đã được gửi. Không hứa rằng thay đổi quyền cục bộ luôn có thể hủy một thao tác provider đã thực hiện.
+The validity boundary of authorization and approval must also be defined. For example, authoritative decisions are checked when atomically transitioning from `APPROVED` to accepting the execution command and writing the outbox. If a command must be revoked after this point, there must be a clear procedure, because an external request may already have been sent. Do not promise that local permission changes can always cancel an already-executed provider operation.
 
-## 7. Gắn kiểm soát với kiểm thử lạm dụng
+## 7. Linking controls to abuse testing
 
-Kiểm thử cần cố phá điều kiện nghiệp vụ, không chỉ gọi đường thành công. Mỗi test phải liên kết tới mục tiêu và kiểm soát mà nó đánh giá, đồng thời kiểm tra side effect tương ứng.
+Tests must try to break business conditions, not just call the happy path. Each test must link to the objective and control it evaluates, and verify the corresponding side effects.
 
-| Test minh họa | Thao tác thử | Assertion có ý nghĩa |
+| Illustrative test | Attempted action | Meaningful assertion |
 | --- | --- | --- |
-| `T-AUTHZ-CROSS-TENANT` | Actor tenant A gửi refund cho payment tenant B | Không có refund, giữ chỗ hoặc lệnh provider cho payment B; phản hồi không lộ thông tin ngoài quyền |
-| `T-APPROVAL-SELF` | Người yêu cầu tự duyệt khoản trên ngưỡng | Chuyển trạng thái bị chặn, không tạo ý định thực hiện |
-| `T-APPROVAL-MUTATION` | Duyệt 1.200.000 VND rồi sửa payload thành 1.500.000 VND | Phiên bản phê duyệt cũ không cho phép thực hiện payload mới |
-| `T-LIMIT-CONCURRENT` | Hai request cùng tranh phần còn lại 1.500.000 VND và mỗi request đòi 1.000.000 VND | Không thể giữ chỗ đồng thời cả hai khoản nếu tổng vượt ngân sách |
-| `T-STATE-SKIP` | Gọi thẳng submit khi thiếu phê duyệt bắt buộc | State guard phía server chặn dù client bỏ qua giao diện |
-| `T-REFUND-TIMEOUT-AFTER-EFFECT` | Provider hoàn tiền rồi mất phản hồi; worker retry | Không có khoản hoàn độc lập thứ hai; giữ chỗ không bị giải phóng chỉ vì timeout |
-| `T-REFUND-WORKER-RESTART` | Dừng worker sau hiệu ứng provider, trước commit kết quả nội bộ | Khởi động lại dùng định danh đã lưu; đối soát khôi phục một kết quả tiền tệ |
-| `T-RESULT-REDELIVERY` | Gửi callback trùng và hai event ID về cùng refund | Ghi sổ một lần, không nhân tiền đã hoàn hoặc phát side effect kép |
-| `T-ADMIN-ALTERNATE-PATH` | Thực hiện cùng hành vi qua công cụ hỗ trợ hoặc batch | Các invariant tương đương vẫn được thực thi; ngoại lệ được định nghĩa và kiểm tra riêng |
+| `T-AUTHZ-CROSS-TENANT` | Tenant A actor submits a refund for Tenant B's payment | No refund, reservation, or provider command for payment B; response leaks no out-of-scope info |
+| `T-APPROVAL-SELF` | Requester self-approves an above-threshold amount | State transition is blocked, no execution intent created |
+| `T-APPROVAL-MUTATION` | Approve 1,200,000 VND then modify payload to 1,500,000 VND | Old approval version cannot authorize execution of the new payload |
+| `T-LIMIT-CONCURRENT` | Two requests race for the remaining 1,500,000 VND, each requesting 1,000,000 VND | Both amounts cannot be reserved concurrently when their sum exceeds the budget |
+| `T-STATE-SKIP` | Call submit directly without mandatory approval | Server-side state guard blocks even when the client bypasses the UI |
+| `T-REFUND-TIMEOUT-AFTER-EFFECT` | Provider refunds then drops the response; worker retries | No second independent refund; reservation is not released solely due to timeout |
+| `T-REFUND-WORKER-RESTART` | Kill worker after provider effect, before committing local result | Restart uses persisted identifier; reconciliation restores a single monetary outcome |
+| `T-RESULT-REDELIVERY` | Send duplicate callbacks and two event IDs for the same refund | Posted once, without multiplying refunded totals or emitting duplicate side effects |
+| `T-ADMIN-ALTERNATE-PATH` | Perform the same action via a support tool or batch | Equivalent invariants remain enforced; exceptions are separately defined and tested |
 
-HTTP 403 trong test quyền là một tín hiệu, nhưng assertion phải xác nhận không có tác động tiền tệ hoặc dữ liệu ngoài quyền. HTTP 200 trong test retry cũng chưa chứng minh không hoàn hai lần: cần kiểm tra sổ provider hoặc fake provider độc lập cùng dữ liệu merchant.
+An HTTP 403 in an authorization test is one signal, but assertions must confirm there were no monetary effects or unauthorized data exposure. An HTTP 200 in a retry test also does not prove no double refund occurred: you must inspect the provider ledger or an independent fake provider alongside merchant data.
 
-Kiểm thử đồng thời nên dùng barrier để hai thao tác chạm đúng điểm tranh chấp. Kiểm thử giữ chỗ và unique constraint nên có bằng chứng với cơ sở dữ liệu thực của môi trường test. Một mock trả về giá trị mong muốn không kiểm chứng được cơ chế khóa hoặc isolation.
+Concurrency tests should use barriers so two operations hit the exact contention point. Reservation and unique-constraint tests should produce evidence against a real database for the test environment. A mock returning desired values does not verify locking or isolation mechanisms.
 
-Đối với thông báo đến sai thứ tự, state machine cần giữ sự thật đã xác minh. Ví dụ callback pending đến sau succeeded không được làm refund quay về trạng thái có thể thực hiện lần nữa. Khi kết quả đáng tin cậy mâu thuẫn, cần đối soát và xử lý ngoại lệ, không áp dụng quy tắc “sự kiện đến sau luôn thắng”.
+For out-of-order notifications, the state machine must preserve verified truth. For instance, a `pending` callback arriving after `succeeded` must not move the refund back to a state where it can be executed again. When trusted outcomes conflict, reconcile and handle the exception rather than applying a “latest event wins” rule.
 
-## 8. Bằng chứng thiết kế và bằng chứng vận hành
+## 8. Design evidence and operational evidence
 
-### 8.1. Đừng đánh đồng bốn kết luận khác nhau
+### 8.1. Do not conflate four different conclusions
 
-| Kết luận | Bằng chứng phù hợp | Điều chưa được chứng minh |
+| Conclusion | Appropriate evidence | What remains unproven |
 | --- | --- | --- |
-| Kiểm soát đã được thiết kế | Đặc tả invariant, phạm vi, state machine, threat scenario | Mã nguồn thực tế có thực hiện đúng hay không |
-| Kiểm soát đã được triển khai | Code reference gắn commit, cấu hình, nơi gọi và điều kiện bật | Build đó đang chạy đúng cấu hình ở production hay không |
-| Kiểm soát vượt qua kiểm thử | Test result gắn build, môi trường, dữ liệu và assertion | Hoạt động liên tục trong toàn kỳ đánh giá |
-| Kiểm soát hoạt động trong phạm vi vận hành được đánh giá | Bằng chứng triển khai, quan sát theo kỳ, mẫu giao dịch, đối soát và xử lý ngoại lệ | Mọi luồng ngoài phạm vi hoặc mọi thời điểm không có dữ liệu |
+| Control is designed | Invariant specification, scope, state machine, threat scenarios | Whether actual source code implements it properly |
+| Control is implemented | Commit-bound code references, configuration, call sites, and enablement conditions | Whether that build is running with the right config in production |
+| Control passes testing | Build-bound test results, environment, data, and assertions | Continuous operation throughout the entire assessment period |
+| Control operates within the assessed operational scope | Deployment evidence, periodic observations, transaction samples, reconciliation, and exception handling | Out-of-scope flows or periods without data |
 
-Một file test tồn tại trong repository chưa chứng minh test đã chạy. Báo cáo test từ build cũ chưa chứng minh build mới giữ nguyên hiệu lực. Log đầy đủ trong một ngày cũng không tự chứng minh cả quý có cùng cấu hình và độ bao phủ.
+A test file existing in the repository does not prove the test ran. A test report from an old build does not prove a new build retains the same effectiveness. Complete logs for a single day also do not prove the entire quarter had the same configuration and coverage.
 
-### 8.2. Chuỗi bằng chứng cho một refund
+### 8.2. Evidence chain for a refund
 
-Với một operation được lấy mẫu, người đánh giá nên lần được:
+For a sampled operation, an assessor should be able to trace:
 
 ```text
 Refund request + actor + tenant + payment
-  -> quyết định quyền và dữ liệu tiền phía server
-  -> approval gắn payload/version khi cần
-  -> transaction giữ chỗ và chuyển trạng thái
+  -> server-side authorization decision and monetary data
+  -> approval bound to payload/version when required
+  -> reservation and state transition transaction
   -> outbox + provider idempotency key/reference
-  -> kết quả provider hoặc trạng thái chưa rõ
-  -> ghi sổ + giải quyết giữ chỗ + lịch sử đối soát
+  -> provider outcome or unknown status
+  -> ledger posting + reservation settlement + reconciliation history
 ```
 
-Điều này không đòi hỏi mọi dữ liệu nằm trong một bảng. Cần liên kết ổn định, có quyền truy cập phù hợp và hiểu nguồn nào chứng minh điều gì. Dòng log “refund started” chỉ chứng minh bước bắt đầu được ghi nhận; nó không xác nhận provider đã hoàn tiền hay transaction đã commit.
+This does not require all data to sit in one table. What is needed are stable links, appropriate access control, and an understanding of which source proves what. A log line saying “refund started” only proves that initiation was recorded; it does not confirm the provider refunded the money or the transaction committed.
 
-Nếu thao tác chưa rõ kết quả, bằng chứng phải thể hiện công việc đối soát đang tồn tại và khoản giữ chỗ còn được bảo vệ. Không thay `UNKNOWN` bằng `FAILED` để làm báo cáo sạch hơn.
+If an operation has an unknown outcome, the evidence must show that reconciliation work exists and the reservation remains protected. Do not replace `UNKNOWN` with `FAILED` just to make the report look cleaner.
 
-### 8.3. Chất lượng, thời kỳ và khả năng kiểm tra lại
+### 8.3. Quality, period, and re-verifiability
 
-Hồ sơ bằng chứng cần ghi nguồn, cửa sổ thời gian, cách chọn mẫu, phiên bản dịch vụ và cấu hình, thời điểm thu thập, kết quả cùng giới hạn. Nếu chỉ lấy mẫu giao dịch thành công, có thể bỏ lỡ refund bị từ chối sai, retry trùng hoặc đường phục hồi bỏ qua quyền.
+Evidence records must state the source, time window, sampling method, service and configuration versions, collection timestamp, results, and limitations. Sampling only successful transactions can miss wrongly rejected refunds, duplicate retries, or recovery paths that bypassed authorization.
 
-Chọn mẫu theo rủi ro nên bao gồm trường hợp trên ngưỡng, thao tác quản trị, tenant khác, retry, timeout và xử lý ngoại lệ khi chúng xuất hiện trong kỳ. Không phát sinh trong kỳ không tự chứng minh nhánh đó đúng; có thể cần bằng chứng test phù hợp và phải ghi rõ giới hạn của bằng chứng vận hành.
+Risk-based sampling should include above-threshold cases, administrative actions, cross-tenant scenarios, retries, timeouts, and exception handling when they occur during the period. Non-occurrence during a period does not by itself prove a branch is correct; appropriate test evidence may be needed, and the limitations of operational evidence must be explicitly documented.
 
-Bảo vệ bằng chứng khỏi sửa đổi trái phép, giữ tham chiếu nguồn và ghi nhận truy cập. Hash giúp phát hiện bản trích xuất thay đổi sau khi lưu, nhưng không tự chứng minh nguồn ban đầu đúng hoặc đầy đủ. Hạn chế dữ liệu cá nhân và không đưa secret, CVV, token có thể dùng lại hay payload thanh toán nhạy cảm vào bảng ánh xạ.
+Protect evidence from unauthorized modification, preserve source references, and log access. Hashes help detect changes to an extract after storage, but do not by themselves prove the original source was accurate or complete. Minimize personal data and do not include secrets, CVVs, reusable tokens, or sensitive payment payloads in the mapping table.
 
-## 9. Đánh giá độ bao phủ và trách nhiệm chia sẻ
+## 9. Coverage assessment and shared responsibility
 
-### 9.1. Đếm theo mục tiêu và phạm vi có ý nghĩa
+### 9.1. Count by meaningful objectives and scope
 
-Số hàng trong ma trận không phải thước đo an toàn. Một mục tiêu có mười liên kết log vẫn có thể thiếu kiểm soát trực tiếp. Một kiểm soát có nhiều test tương tự vẫn có thể bỏ sót script quản trị.
+Row count in a matrix is not a measure of security. An objective with ten logging links may still lack a direct control. A control with many similar tests may still miss an administrative script.
 
-Một đơn vị rà soát thực dụng là:
+A practical review unit is:
 
 ```text
-mục tiêu × đường thực thi × môi trường × phiên bản liên quan
+objective × execution_path × environment × relevant_version
 ```
 
-Với từng đơn vị, ghi riêng:
+For each unit, record separately:
 
-- Mức hoàn chỉnh của ánh xạ: đã tìm được kiểm soát phù hợp hay còn trống.
-- Trạng thái triển khai: đã triển khai và bật trong phạm vi đó hay chưa.
-- Kết quả đánh giá: có bằng chứng hiệu lực, có lỗi hoặc chưa đủ dữ liệu.
-- Ngoại lệ và rủi ro còn lại: điều gì chưa được bảo vệ, ai chịu trách nhiệm xử lý.
+- Mapping completeness: whether a suitable control has been identified or a gap remains.
+- Implementation status: whether it is implemented and enabled in that scope.
+- Assessment result: whether valid evidence exists, defects exist, or data is insufficient.
+- Exceptions and residual risk: what remains unprotected and who is responsible for handling it.
 
-Ví dụ có tám đường tạo refund, bảy đường kiểm tra quyền trên payment, còn script xử lý theo lô chỉ kiểm tra vai trò nhân viên. Tỷ lệ bảy trên tám giúp nhận ra một khoảng trống, nhưng không chứng minh mục tiêu quyền đã đạt ở cấp sản phẩm. Nếu script có thể hoàn tiền không giới hạn cho mọi tenant, đường thiếu đó có mức rủi ro rất lớn dù tỷ lệ có vẻ cao.
+For example, suppose eight paths create refunds, seven check payment-level authorization, and a batch script checks only an employee role. A ratio of seven out of eight helps identify a gap, but does not prove the authorization objective is met at the product level. If the script can issue unlimited refunds across any tenant, that missing path carries huge risk despite a seemingly high percentage.
 
-Đặt các trạng thái chưa biết cạnh trạng thái lỗi thay vì gộp vào “đạt”. Không có bằng chứng không nhất thiết đồng nghĩa kiểm soát chắc chắn hỏng, nhưng cũng chưa tạo căn cứ kết luận kiểm soát hoạt động hiệu quả.
+Place unknown states alongside failing states rather than folding them into “pass”. Lack of evidence does not necessarily mean the control is broken, but it also provides no basis to conclude the control operates effectively.
 
-### 9.2. Kiểm soát dùng chung cần có điều kiện kế thừa
+### 9.2. Shared controls require inheritance conditions
 
-Một command handler dùng chung có thể thực thi quyền và state machine cho nhiều entry point. Muốn kế thừa kết quả đánh giá, cần chứng minh các đường đó thực sự đi qua handler, truyền đúng principal/tenant và không có cờ bỏ qua điều kiện kiểm tra.
+A shared command handler can enforce authorization and state machines for many entry points. To inherit assessment results, you must prove those paths actually route through the handler, pass the right principal/tenant, and have no flags bypassing checks.
 
-Tương tự, một provider hỗ trợ idempotency không tự làm ứng dụng trở nên idempotent. Merchant vẫn chịu trách nhiệm tạo khóa đúng scope, lưu trước khi gửi, giữ nguyên payload, hiểu thời hạn bảo vệ và đối soát kết quả. Nếu retry luôn sinh khóa mới, khả năng chống trùng của provider không được sử dụng cho cùng ý định nghiệp vụ.
+Similarly, a provider supporting idempotency does not automatically make the application idempotent. The merchant remains responsible for generating keys at the right scope, persisting them before sending, keeping payloads immutable, understanding retention windows, and reconciling outcomes. If retries always generate a new key, the provider's deduplication capability is never used for the same business intent.
 
-Trong bảng ánh xạ, ghi rõ phần trách nhiệm thuộc ứng dụng, nền tảng dùng chung, vận hành và provider. Bằng chứng từ một dịch vụ bên ngoài chỉ hỗ trợ phần nằm trong phạm vi của bằng chứng đó; nó không tự chứng minh kiểm tra quyền, phê duyệt hoặc tính tiền ở merchant là đúng.
+In the mapping table, clearly assign responsibilities belonging to the application, shared platform, operations, and provider. Evidence from an external service only supports what lies within that evidence's scope; it does not by itself prove merchant-side authorization, approval, or amount calculation are correct.
 
-### 9.3. Kiểm soát phát hiện không tự thay thế kiểm soát phòng ngừa
+### 9.3. Detective controls do not automatically replace preventive controls
 
-Một cảnh báo “có refund vượt ngưỡng” có thể hỗ trợ phát hiện sai lệch, nhưng nếu tiền đã được hoàn trước cảnh báo thì mục tiêu ngăn thực hiện khi thiếu duyệt chưa được bảo vệ trực tiếp. Nếu thiết kế dựa vào phát hiện và can thiệp, phải mô tả độ trễ, hành động chặn hoặc khôi phục cùng rủi ro còn lại.
+An alert saying “above-threshold refund occurred” can support detecting anomalies, but if money was already refunded before the alert fired, the objective of preventing execution without approval was not directly protected. If a design relies on detection and intervention, it must describe latency, blocking or recovery actions, and residual risk.
 
-Rà soát thủ công có thể là một phần của hệ thống kiểm soát, nhưng cần bằng chứng người rà soát có đủ dữ liệu, thẩm quyền, tính độc lập và thực hiện đúng tần suất. Một dòng “ops sẽ kiểm tra” chưa phải cơ chế có thể đánh giá.
+Manual review can be part of a control system, but requires evidence that reviewers have sufficient data, authority, independence, and execute at the right cadence. A line saying “ops will check” is not an assessable mechanism.
 
-## 10. Quản lý khoảng trống và ngoại lệ
+## 10. Managing gaps and exceptions
 
-Mỗi khoảng trống nên liên kết lại mục tiêu, đường thực thi, rủi ro, kế hoạch sửa, người chịu trách nhiệm và thời hạn. Không chỉ thêm ghi chú chung ở cuối bảng rồi giữ nguyên trạng thái đạt.
+Each gap should link back to the objective, execution path, risk, remediation plan, owner, and due date. Do not merely append a general note at the bottom of the table while leaving the status as passing.
 
-| Khoảng trống phát hiện | Ý nghĩa nghiệp vụ | Hướng xử lý cụ thể |
+| Discovered gap | Business implication | Concrete remediation |
 | --- | --- | --- |
-| Script quản trị bỏ qua quyền theo payment | Vai trò rộng có thể thao tác sai tenant | Đưa script qua kiểm soát dùng chung; giới hạn khả năng thực hiện trong lúc sửa |
-| Approval chỉ gắn với refund ID, amount vẫn sửa được | Người dùng duyệt số nhỏ rồi thực hiện số lớn | Khóa hoặc kiểm tra phiên bản payload; yêu cầu duyệt lại khi dữ liệu quan trọng thay đổi |
-| Kiểm tra ngân sách không có bảo vệ đồng thời | Hai request cùng tiêu phần tiền còn lại | Giữ chỗ nguyên tử, ràng buộc dữ liệu và test cạnh tranh trên database |
-| Retry refund tạo provider key mới | Timeout có thể dẫn đến khoản hoàn độc lập thứ hai | Lưu khóa theo operation trước khi gọi; giữ trạng thái chưa rõ và đối soát |
-| Chỉ có log khởi tạo refund | Không biết khoản tiền đã được thực hiện hay chưa | Bổ sung liên kết kết quả provider, ghi sổ và đối soát |
-| Bằng chứng không bao phủ một vùng triển khai | Chưa biết cấu hình vùng đó có đúng hay không | Thu thập cấu hình, phiên bản và test/quan sát phù hợp với vùng còn thiếu |
+| Admin script bypasses payment-level authorization | Broad roles can act on the wrong tenant | Route script through the shared control; restrict execution capability during remediation |
+| Approval binds only to refund ID; amount remains editable | User approves a small amount then executes a large amount | Lock or verify payload version; require re-approval when critical fields change |
+| Budget check lacks concurrency protection | Two requests spend the same remaining funds | Use atomic reservation, data constraints, and database contention tests |
+| Refund retry generates a new provider key | Timeout can lead to a second independent refund | Persist per-operation key before calling; keep unknown state and reconcile |
+| Only refund-initiation log exists | Cannot tell whether money was actually refunded | Add links to provider outcome, ledger posting, and reconciliation |
+| Evidence does not cover one deployment region | Unclear whether that region's configuration is correct | Collect configuration, version, and tests/observations for the missing region |
 
-Trong ví dụ script quản trị, biện pháp tạm thời có thể là chặn chức năng refund của script và chuyển các yêu cầu cần thiết qua luồng đã có kiểm soát. Nếu tổ chức chọn một biện pháp bù khác, cần chỉ rõ nó hỗ trợ mục tiêu nào, có giới hạn gì và bằng chứng vận hành ra sao.
+In the admin script example, an interim measure could be disabling the script's refund function and routing necessary requests through the controlled flow. If the organization chooses another compensating measure, it must specify which objective it supports, what limits it has, and what operational evidence is required.
 
-Hồ sơ ngoại lệ thường cần: phạm vi, lý do, tác động có thể xảy ra, thời hạn, biện pháp giảm thiểu, chủ thể có thẩm quyền chấp nhận và điều kiện xem xét lại. Không để người triển khai tự ghi “chấp nhận rủi ro” thay cho quyết định đúng thẩm quyền.
+An exception record typically requires: scope, rationale, potential impact, expiration, mitigations, authorized approver, and review conditions. Do not let implementers write “risk accepted” themselves in place of a duly authorized decision.
 
-Chấp nhận rủi ro không biến invariant bị vi phạm thành invariant đã được bảo vệ. Nó cũng không tự chứng minh yêu cầu bên ngoài cho phép ngoại lệ đó. Trong báo cáo, tách rõ tình trạng kiểm soát, quyết định xử lý rủi ro và kết luận đáp ứng yêu cầu.
+Risk acceptance does not turn a violated invariant into a protected invariant. Nor does it prove an external requirement permits that exception. In reports, keep control status, risk-treatment decisions, and requirement-compliance conclusions separate.
 
-## 11. Duy trì ánh xạ khi hệ thống thay đổi
+## 11. Maintaining the mapping as the system evolves
 
-Bảng ánh xạ cần được rà soát khi có thay đổi ảnh hưởng điều kiện bảo vệ, chẳng hạn:
+The mapping table should be reviewed when changes affect protective conditions, such as:
 
-- Thêm endpoint, worker, script hoặc đường phục hồi mới.
-- Đổi ngưỡng duyệt, loại tiền tệ, mô hình tenant hoặc quyền ủy nhiệm.
-- Thay provider, hợp đồng idempotency hoặc quy trình đối soát.
-- Chuyển refund từ đồng bộ sang bất đồng bộ, thêm retry hoặc queue.
-- Thay schema, isolation, cơ chế khóa hay nơi tính phần tiền có thể hoàn.
-- Có sự cố hoặc kết quả test chứng minh một giả định cũ không đúng.
+- Adding a new endpoint, worker, script, or recovery path.
+- Changing approval thresholds, currencies, tenant models, or delegation permissions.
+- Changing providers, idempotency contracts, or reconciliation workflows.
+- Moving refunds from synchronous to asynchronous, or adding retries or queues.
+- Changing schemas, isolation levels, locking mechanisms, or where refundable amounts are computed.
+- Incidents or test results disproving an old assumption.
 
-Một vòng cập nhật thực dụng gồm:
+A practical update cycle includes:
 
-1. Xác định requirement, objective và invariant nào bị thay đổi.
-2. Liệt kê các entry point và kiểm soát bị ảnh hưởng, kể cả thành phần dùng chung.
-3. Cập nhật thiết kế, triển khai, test và giới hạn của ánh xạ.
-4. Liên kết bằng chứng mới với build/cấu hình đã triển khai.
-5. Ghi nhận phần chưa đánh giá lại và xử lý khoảng trống trước khi đưa ra kết luận mới.
+1. Identify which requirements, objectives, and invariants changed.
+2. List affected entry points and controls, including shared components.
+3. Update design, implementation, tests, and mapping limitations.
+4. Link new evidence to the deployed build/configuration.
+5. Record un-reassessed portions and address gaps before issuing a new conclusion.
 
-Nếu chỉ đổi chính sách ngưỡng tiền từ 1.000.000 sang 2.000.000 VND, vẫn phải kiểm tra giá trị nào áp dụng cho yêu cầu đã tạo, phê duyệt đã cấp và worker đang chờ. Không để API dùng chính sách mới nhưng worker dùng ngưỡng cũ mà ma trận chỉ ghi chung “có approval”.
+Even if only the monetary threshold policy changes from 1,000,000 to 2,000,000 VND, you must still verify which value applies to already-created requests, already-granted approvals, and queued workers. Do not leave the API using the new policy while workers use the old threshold while the matrix simply says “approval exists”.
 
-Với bằng chứng nhiều thời điểm, giữ phiên bản chính sách và khoảng hiệu lực. Có thể cần phân tích riêng trước và sau thay đổi thay vì dùng một ảnh chụp cấu hình cuối kỳ để mô tả toàn bộ thời kỳ.
+For multi-point-in-time evidence, retain policy versions and effective windows. Separate analyses before and after the change may be needed instead of using an end-of-period configuration snapshot to describe the entire period.
 
-Luôn kiểm tra theo cả hai hướng:
+Always check in both directions:
 
-- Từ yêu cầu xuống triển khai: mỗi phần mục tiêu có kiểm soát, test và bằng chứng thích hợp không?
-- Từ đường thực thi lên mục tiêu: endpoint, worker hoặc script nào tạo hiệu ứng nhạy cảm nhưng chưa nằm trong phạm vi ánh xạ?
+- Top-down from requirements to implementation: does every part of each objective have suitable controls, tests, and evidence?
+- Bottom-up from execution paths to objectives: which endpoints, workers, or scripts create sensitive effects without being inside the mapping scope?
 
-Hướng thứ hai đặc biệt hữu ích với business logic security, vì một đường đi ngoại lệ có thể bỏ qua toàn bộ lớp bảo vệ của luồng chính.
+The second direction is especially useful for business logic security, because a single exception path can bypass every protective layer of the main flow.
 
-## 12. Bài thực hành và tiêu chí hoàn thành
+## 12. Hands-on exercise and completion criteria
 
-Hãy lập ánh xạ cho luồng hoàn tiền của ví dụ với ba đường: API quản trị, worker thực hiện refund và script khôi phục. Giả sử API đã kiểm tra quyền theo payment, worker dùng khóa provider ổn định, nhưng script nhận trực tiếp payment ID và amount từ người vận hành rồi gọi provider.
+Build a mapping for the example refund flow across three paths: an admin API, a refund execution worker, and a recovery script. Suppose the API already checks payment-level authorization and the worker uses a stable provider key, while the script takes a payment ID and amount directly from an operator and calls the provider.
 
-Sản phẩm thực hành cần thể hiện:
+The deliverable must show:
 
-1. Phạm vi, giả định nghiệp vụ và các entry point có thể tạo hiệu ứng.
-2. Các mục tiêu về quyền, phê duyệt, giới hạn tiền, trạng thái, chống lặp và truy vết.
-3. Invariant, kiểm soát, mức hỗ trợ và chủ sở hữu cho từng mục tiêu.
-4. Những liên kết thiếu hoặc chỉ bao phủ một phần, đặc biệt ở script khôi phục.
-5. Test lạm dụng có assertion về dữ liệu và side effect, không chỉ mã HTTP.
-6. Loại bằng chứng cần thu thập để đánh giá thiết kế, triển khai và vận hành.
-7. Kế hoạch xử lý khoảng trống, ngoại lệ nếu có và điều kiện đánh giá lại.
+1. Scope, business assumptions, and entry points capable of producing effects.
+2. Objectives covering authorization, approval, monetary limits, state, deduplication, and traceability.
+3. Invariants, controls, support strength, and owners for each objective.
+4. Missing or partially covered links, especially in the recovery script.
+5. Abuse tests with data and side-effect assertions, not just HTTP status codes.
+6. Types of evidence to collect for assessing design, implementation, and operations.
+7. Remediation plans for gaps, exceptions if any, and reassessment conditions.
 
-Một nhận định phù hợp là: “Worker có cơ chế idempotency hỗ trợ chống gửi lặp của cùng operation; chưa đủ kết luận toàn luồng không hoàn tiền trùng vì script tạo operation riêng và thiếu đối soát.” Nhận định này mô tả được phần đã có và phần còn thiếu mà không suy diễn từ một tính năng đơn lẻ.
+An appropriate assessment statement is: “The worker has an idempotency mechanism supporting deduplication of retries for the same operation; this is insufficient to conclude the entire flow prevents duplicate refunds because the script creates separate operations and lacks reconciliation.” This statement describes what exists and what is missing without extrapolating from a single feature.
 
-Trước khi hoàn thành ma trận, kiểm tra rằng người đọc có thể chọn bất kỳ mục tiêu nào và lần tới đúng kiểm soát, đường thực thi, test cùng bằng chứng. Họ cũng phải nhìn thấy các khoảng chưa biết, đường ngoại lệ và rủi ro còn lại. Một ánh xạ có giá trị là bản mô tả kiểm chứng được về cách hệ thống bảo vệ nghiệp vụ trong phạm vi cụ thể.
+Before finalizing the matrix, verify that a reader can pick any objective and trace down to the exact controls, execution paths, tests, and evidence. They must also see unknown areas, exception paths, and residual risks. A valuable mapping is a verifiable description of how the system protects its business logic within a specific scope.

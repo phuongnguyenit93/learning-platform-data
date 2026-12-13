@@ -1,77 +1,77 @@
-# Specification pattern — Đặc tả điều kiện để bảo vệ logic nghiệp vụ
+# Specification Pattern — Specifying Conditions to Protect Business Logic
 
-Bài học thuộc chương **Implementation Patterns** của module bảo mật logic nghiệp vụ (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`). Chủ đề là cách biểu diễn điều kiện nghiệp vụ thành những đặc tả có tên, có thể kết hợp và kiểm thử, sau đó cưỡng chế chúng trên đúng dữ liệu và đúng đường cập nhật.
+This lesson belongs to the **Implementation Patterns** chapter of the business logic security module (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`). The topic is how to express business conditions as named, composable, testable specifications, and then enforce them on the right data and the right update paths.
 
-Một hệ thống có thể kiểm tra role tại API nhưng vẫn cho người dùng tự duyệt yêu cầu của mình, duyệt đối tượng ngoài tenant hoặc duyệt số tiền đã bị sửa. Khi các điều kiện nằm rải rác trong controller, batch và consumer, mỗi đường vào dễ thực hiện một phiên bản khác nhau của cùng quy tắc.
+A system may check roles at the API layer yet still allow users to self-approve their own requests, approve objects outside their tenant, or approve modified amounts. When conditions are scattered across controllers, batches, and consumers, each entry point easily implements a slightly different version of the same rule.
 
-**Specification pattern** tách điều kiện "một đối tượng/ngữ cảnh có thỏa yêu cầu không" khỏi đối tượng được đánh giá và thao tác sử dụng kết quả đó. Tài liệu gốc của Eric Evans và Martin Fowler mô tả specification qua việc đánh giá candidate, với các cách hiện thực bằng mã, tham số và tổ hợp. [Evans & Fowler: Specifications](https://www.martinfowler.com/apsupp/spec.pdf).
+The **Specification pattern** separates the condition "does an object/context satisfy a requirement" from the object being evaluated and the operation acting on that result. The original paper by Eric Evans and Martin Fowler describes specifications via candidate evaluation, along with implementations in code, parameters, and composition. [Evans & Fowler: Specifications](https://www.martinfowler.com/apsupp/spec.pdf).
 
-Trong bài này, candidate là **ngữ cảnh một lần duyệt hoàn tiền**, gồm actor đã xác minh, request được tải phía server, thời điểm đánh giá và version người duyệt đã xem. Specification giúp diễn đạt quyết định; nó không tự cung cấp authentication, transaction, khóa dữ liệu hay idempotency.
+In this lesson, the candidate is **the context of a refund approval attempt**, consisting of a verified actor, a server-loaded request, an evaluation timestamp, and the versions viewed by the approver. Specifications express the decision; they do not by themselves provide authentication, transactions, locking, or idempotency.
 
-Ví dụ Java dùng cú pháp Java 21. Phần liên hệ persistence tham chiếu Spring Data JPA 4.0 và PostgreSQL 18 như những mốc minh họa, không suy cấu hình hay phiên bản dự án từ tên module.
+Java examples use Java 21 syntax. Persistence references cite Spring Data JPA 4.0 and PostgreSQL 18 as illustrative anchors, without inferring project configuration or versions from the module name.
 
-Sau bài học, bạn cần có thể:
+After this lesson, you should be able to:
 
-- Chia một quy tắc duyệt thành các điều kiện có ý nghĩa trong miền nghiệp vụ.
-- Ghép `AND`, `OR`, `NOT` mà vẫn giữ các ràng buộc bắt buộc như tenant và phân tách nhiệm vụ.
-- Đánh giá trên facts có nguồn đáng tin, không dùng cờ quyền hoặc giá từ client làm kết luận.
-- Đặt specification ở use case và bảo vệ tính nhất quán giữa kiểm tra với cập nhật.
-- Phân biệt domain specification với query specification của Spring Data JPA.
-- Thiết kế lý do từ chối, audit và kiểm thử các trường hợp lạm dụng logic.
+- Break an approval rule into conditions meaningful within the business domain.
+- Combine `AND`, `OR`, and `NOT` while preserving mandatory constraints such as tenant isolation and separation of duties.
+- Evaluate against facts from trustworthy sources without trusting permission flags or prices from the client.
+- Place specifications in the use case and protect consistency between checks and updates.
+- Distinguish domain specifications from Spring Data JPA query specifications.
+- Design denial reasons, audits, and tests for logic abuse scenarios.
 
-## 1. Vì sao cần một specification có tên?
+## 1. Why Do We Need Named Specifications?
 
-Giả sử một checker được phép duyệt request hoàn tiền khi đồng thời thỏa các điều kiện:
+Suppose a checker is allowed to approve a refund request when all of the following conditions hold simultaneously:
 
 ~~~text
-Actor có membership đang hoạt động trong tenant của request.
-Actor có quyền refund.approve đối với phạm vi đang xét.
-Người duyệt khác người tạo theo person identity đáng tin.
-Số tiền và tiền tệ nằm trong thẩm quyền của checker.
-Request đang chờ duyệt và chưa hết hạn duyệt.
-Row version và content version khớp dữ liệu người duyệt đã xem.
+The actor has an active membership in the request's tenant.
+The actor holds the refund.approve permission for the scope under consideration.
+The approver is different from the creator according to a trustworthy person identity.
+The amount and currency fall within the checker's authority limit.
+The request is pending approval and its approval deadline has not expired.
+The row version and content version match the data viewed by the approver.
 ~~~
 
-Nếu cùng điều kiện được viết lại ở ba controller, một job và một script quản trị, sửa chính sách ở một nơi có thể bỏ sót nơi khác. Đặt tên như `SameTenant`, `IndependentChecker` hoặc `WithinApprovalLimit` làm rõ điều kiện cần review và dữ liệu cần kiểm thử.
+If the same conditions are rewritten across three controllers, a batch job, and an admin script, updating policy in one place can miss another. Naming them such as `SameTenant`, `IndependentChecker`, or `WithinApprovalLimit` clarifies which conditions require review and which data requires testing.
 
-Một specification nên trả lời một câu hỏi. Ví dụ `WithinApprovalLimit` so sánh tiền của request với hạn mức được cấp; nó không đồng thời gửi email, cập nhật số dư hay đánh dấu request đã duyệt.
+A specification should answer a single question. For example, `WithinApprovalLimit` compares the request amount against the granted limit; it does not simultaneously send emails, update balances, or mark the request approved.
 
-### 1.1. Tách các trách nhiệm liên quan
+### 1.1. Separating Related Responsibilities
 
-| Trách nhiệm | Câu hỏi | Ví dụ |
+| Responsibility | Question | Example |
 |---|---|---|
-| Input validation | Command có đúng hình dạng không? | ID đúng kiểu, expected version không âm |
-| Authentication | Caller là ai? | Token được xác minh, mapping thành danh tính nội bộ |
-| Authorization policy | Actor được làm gì trên đối tượng này? | Đúng tenant, quyền duyệt, phạm vi và hạn mức |
-| Transition precondition | Đối tượng có thể chuyển trạng thái lúc này không? | Đang chờ duyệt, còn hạn, đúng version |
-| Invariant trong miền | Điều gì phải luôn được giữ khi thay đổi? | Approval gắn đúng revision, không tự duyệt, số tiền hợp lệ |
-| Concurrency control | Quyết định còn đúng khi ghi dữ liệu không? | Khóa, conditional update, version hoặc cơ chế tuần tự hóa phù hợp |
+| Input validation | Is the command well-formed? | Valid ID type, non-negative expected version |
+| Authentication | Who is the caller? | Verified token mapped to an internal identity |
+| Authorization policy | What may the actor do on this object? | Matching tenant, approval permission, scope, and limit |
+| Transition precondition | Can the object transition state right now? | Pending approval, within deadline, matching version |
+| Domain invariant | What must always hold when changing state? | Approval bound to exact revision, no self-approval, valid amount |
+| Concurrency control | Is the decision still valid when writing data? | Locking, conditional update, versioning, or appropriate serialization |
 
-Specification có thể biểu diễn một phần điều kiện trong authorization hoặc transition. Hệ thống vẫn cần nơi bắt buộc sử dụng kết quả trước mutation. Một class tên `CanApproveSpecification` không bảo vệ được endpoint gọi thẳng repository.
+A specification can represent part of the conditions in authorization or transition checks. The system still needs a place that mandates using the result before mutation. A class named `CanApproveSpecification` cannot protect an endpoint that calls the repository directly.
 
-### 1.2. Khi nào một câu lệnh if đã đủ?
+### 1.2. When Is an `if` Statement Enough?
 
-Một điều kiện cục bộ, ít thay đổi và chỉ dùng tại một nơi có thể được giữ bằng `if` hoặc method có tên rõ. Specification hữu ích khi điều kiện cần tái sử dụng, tổ hợp theo chính sách, đánh giá độc lập hoặc kiểm thử nhiều biến thể.
+A local, rarely changing condition used in only one place can stay an `if` statement or a clearly named method. Specifications are helpful when conditions need reuse, policy-driven composition, independent evaluation, or testing across many variants.
 
-Không cần tạo hàng chục class chỉ để bọc từng phép so sánh. Điều quan trọng là hợp đồng của điều kiện và nơi cưỡng chế, không phải số lượng abstraction.
+There is no need to create dozens of classes just to wrap individual comparisons. What matters is the condition's contract and its enforcement point, not the number of abstractions.
 
-## 2. Phép ghép logic là một phần của chính sách bảo mật
+## 2. Logical Combinators Are Part of the Security Policy
 
-| Phép ghép | Ý nghĩa trên dữ liệu đầy đủ | Ví dụ |
+| Combinator | Meaning on Complete Data | Example |
 |---|---|---|
-| `A AND B` | Cả hai điều kiện đều bắt buộc | Đúng tenant và có quyền duyệt |
-| `A OR B` | Một trong hai nhánh đủ để đạt điều kiện chung | Thuộc nhóm xử lý A hoặc nhóm xử lý B trong cùng tenant |
-| `NOT A` | Phủ định một mệnh đề có nghĩa xác định | Không phải cùng person identity với maker |
+| `A AND B` | Both conditions are mandatory | Matching tenant and approval permission |
+| `A OR B` | Either branch suffices for the combined condition | Belongs to processing group A or processing group B within the same tenant |
+| `NOT A` | Negates a proposition with well-defined meaning | Not the same person identity as the maker |
 
-### 2.1. Một OR đặt sai có thể mở quyền xuyên tenant
+### 2.1. A Misplaced OR Can Open Cross-Tenant Access
 
-Giả sử `T` là đúng tenant, `O` là được phân công đối tượng và `S` là supervisor. Nếu supervisor được xử lý mọi request **trong tenant của mình**, biểu thức đúng là:
+Suppose `T` is matching tenant, `O` is assigned to the object, and `S` is supervisor. If supervisors may handle every request **within their own tenant**, the correct expression is:
 
 ~~~text
 T AND (O OR S)
 ~~~
 
-Biểu thức sau mở một đường supervisor không cần thỏa tenant:
+The following expression opens a supervisor path that bypasses the tenant check:
 
 ~~~text
 (T AND O) OR S
@@ -79,14 +79,14 @@ Biểu thức sau mở một đường supervisor không cần thỏa tenant:
 
 | T | O | S | `(T AND O) OR S` | `T AND (O OR S)` |
 |---|---|---|---|---|
-| false | false | true | true — vượt tenant | false |
+| false | false | true | true — cross-tenant bypass | false |
 | true | false | true | true | true |
 | true | false | false | false | false |
 | true | true | false | true | true |
 
-Trong Java, chuỗi method `sameTenant.and(assigned).or(supervisor)` tạo biểu thức sai ở trên. Không có quy tắc ưu tiên toán tử nào tự chuyển chuỗi gọi đó thành biểu thức mong muốn.
+In Java, method chaining `sameTenant.and(assigned).or(supervisor)` produces the wrong expression above. No operator precedence rule automatically converts that call chain into the intended grouping.
 
-Một cấu trúc dễ review hơn là:
+A structure that is easier to review is:
 
 ~~~java
 BusinessSpec<ApprovalContext> mandatoryScope = sameTenant.and(activeMember);
@@ -94,19 +94,19 @@ BusinessSpec<ApprovalContext> eligibleAssignee = assigned.or(supervisor);
 BusinessSpec<ApprovalContext> allowed = mandatoryScope.and(eligibleAssignee);
 ~~~
 
-Ngoại lệ về người được phân công không mặc nhiên miễn tenant, state, checker độc lập hoặc hạn mức. Mỗi ngoại lệ cần xác định nó thay thế điều kiện nào. Với quy trình khẩn cấp, nên có use case và bằng chứng riêng thay vì thêm `or(isAdmin)` vào toàn bộ policy.
+An assignee exception does not implicitly waive tenant, state, independent checker, or limit checks. Each exception must specify which condition it replaces. For emergency procedures, use a dedicated use case and separate evidence instead of appending `or(isAdmin)` to the entire policy.
 
-### 2.2. Không biến "không biết" thành "được phép"
+### 2.2. Never Turn "Unknown" Into "Allowed"
 
-Một lời gọi tra cứu blacklist có thể thất bại. Khi đó hệ thống chưa biết caller có nằm trong blacklist không. Nếu bắt exception và trả `false` từ `isBlacklisted`, rồi gọi `isBlacklisted.not()`, kết quả sẽ trở thành `true`.
+A blacklist lookup call may fail. At that moment, the system does not know whether the caller is on the blacklist. If an exception is caught and `isBlacklisted` returns `false`, then calling `isBlacklisted.not()` turns the result into `true`.
 
-Với API boolean trong bài, dữ liệu bắt buộc phải đầy đủ và hợp lệ **trước khi** đánh giá. Lỗi tải facts hoặc lỗi đánh giá phải dừng use case trước mutation; không thay lỗi thành một kết quả có thể bị phủ định để cấp quyền. Có thể phân biệt lỗi hạ tầng với từ chối nghiệp vụ ở hợp đồng response và log, nhưng cả hai đều không cho phép tác động chưa được chấp thuận.
+With the boolean API in this lesson, mandatory facts must be complete and valid **before** evaluation. Fact-loading failures or evaluation errors must halt the use case before mutation; never turn an error into a result that negation can convert into permission. Infrastructure errors and business denials can be distinguished in response contracts and logs, yet neither permits an unapproved effect.
 
-Nếu miền thật sự cần ba trạng thái `ALLOW`, `DENY`, `INDETERMINATE`, hãy định nghĩa bảng tổ hợp riêng và chỉ tạo tác động khi kết quả cuối là `ALLOW`. Không đem một hàm `not()` boolean áp lên trạng thái chưa xác định. Tránh phủ định một policy authorization tổng hợp để xây policy cho hành động khác; "không được duyệt" không đồng nghĩa "được hủy".
+If a domain genuinely needs three states `ALLOW`, `DENY`, and `INDETERMINATE`, define a dedicated combining table and produce effects only when the final outcome is `ALLOW`. Never apply a boolean `not()` to an indeterminate state. Avoid negating a composite authorization policy to build a policy for another action; "not allowed to approve" does not mean "allowed to cancel".
 
-## 3. Hiện thực một domain specification tối thiểu trong Java
+## 3. Implementing a Minimal Domain Specification in Java
 
-Interface sau là mã do ứng dụng định nghĩa. Nó không phụ thuộc Spring hoặc persistence:
+The interface below is application-defined code. It has no dependency on Spring or persistence:
 
 ~~~java
 import java.util.Objects;
@@ -133,24 +133,24 @@ public interface BusinessSpec<T> {
 }
 ~~~
 
-Java đã có `Predicate<T>` với `test`, `and`, `or` và `negate`; có thể dùng nó nếu tên và hợp đồng phù hợp. Các phép `and`/`or` của `Predicate` có short-circuit và truyền exception về caller. [Java SE 21: Predicate](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/function/Predicate.html).
+Java already provides `Predicate<T>` with `test`, `and`, `or`, and `negate`; it can be used if the naming and contract fit. `Predicate`'s `and`/`or` methods short-circuit and propagate exceptions to the caller. [Java SE 21: Predicate](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/function/Predicate.html).
 
-`BusinessSpec` dùng tên `isSatisfiedBy` để làm rõ ý nghĩa miền. Các phép ghép trong mẫu cũng có short-circuit: nhánh phải có thể không chạy. Vì vậy:
+`BusinessSpec` uses the name `isSatisfiedBy` to clarify domain intent. The combinators in this sample also short-circuit: the right-hand branch might not execute. Therefore:
 
-- Không đặt ghi audit bắt buộc, tăng bộ đếm hoặc gọi provider trong một leaf specification.
-- Không dựa vào việc mọi leaf đều chạy để tải facts cần dùng ở leaf sau.
-- Không đặt truy vấn database hoặc HTTP tùy ý trong từng predicate rồi kỳ vọng chi phí không đổi.
-- Không bắt exception trong leaf để trả một boolean tùy tiện.
+- Do not place mandatory audit writes, counter increments, or provider calls inside a leaf specification.
+- Do not rely on every leaf running to load facts needed by a subsequent leaf.
+- Do not place arbitrary database queries or HTTP calls inside individual predicates and expect constant cost.
+- Do not catch exceptions inside a leaf to return an arbitrary boolean.
 
-Mỗi lần đánh giá nên dùng cùng snapshot, cùng thời điểm và cùng bộ tham số policy. Nếu một leaf đọc `Instant.now()` riêng và leaf khác đọc entity vừa thay đổi, kết quả tổng không còn mô tả một ngữ cảnh nhất quán.
+Each evaluation should use the same snapshot, the same timestamp, and the same policy parameter set. If one leaf reads its own `Instant.now()` and another reads a newly mutated entity, the combined result no longer describes a consistent context.
 
-Một specification có thể là lambda, class hoặc record giữ tham số bất biến. Ví dụ `WithinApprovalLimit(limit, currency)` phù hợp khi cùng quy tắc dùng nhiều cấu hình. Không sửa tham số dùng chung trong singleton để phục vụ từng request; dữ liệu của caller phải thuộc context riêng của lần gọi.
+A specification can be a lambda, class, or record holding immutable parameters. For example, `WithinApprovalLimit(limit, currency)` fits when the same rule uses multiple configurations. Never mutate shared parameters inside a singleton to serve individual requests; caller data must belong to the invocation's own context.
 
-## 4. Candidate là facts đã được giải quyết phía server
+## 4. The Candidate Consists of Server-Resolved Facts
 
-Context không nên chỉ là entity `RefundRequest`, vì quyền duyệt còn phụ thuộc actor, tenant, thẩm quyền và thời điểm. Cũng không nên chỉ là DTO client tự khai actor hoặc `canApprove = true`.
+The context should not just be the `RefundRequest` entity, because approval authority also depends on the actor, tenant, authority limits, and timestamp. Nor should it be a client DTO self-declaring an actor or `canApprove = true`.
 
-Các kiểu minh họa sau được đặt trong các tệp Java tương ứng khi triển khai. Các constructor chỉ kiểm tra tính đầy đủ/hình dạng cơ bản; việc xác minh nguồn dữ liệu thuộc adapter và application service.
+The illustrative types below go into corresponding Java files when implemented. Their constructors only check basic completeness/shape; verifying data sources belongs to adapters and application services.
 
 ~~~java
 import java.util.Objects;
@@ -226,25 +226,25 @@ public record ApprovalContext(
 }
 ~~~
 
-### 4.1. Nguồn của từng nhóm dữ liệu
+### 4.1. Sources for Each Group of Facts
 
-| Facts | Nguồn cần có thẩm quyền | Điều cần tránh |
+| Facts | Authoritative Source Required | What to Avoid |
 |---|---|---|
-| Person identity, tenant membership | Principal đã xác minh kết hợp mapping/membership phía server | So sánh account ID do client gửi rồi coi đó là phân tách con người |
-| Permission và hạn mức được cấp | Policy/grant store hoặc claim được chấp nhận theo hợp đồng và độ cũ cho phép | Nhận `approvalLimit` hay role từ body |
-| Số tiền, tiền tệ, maker, trạng thái, version | Request được tải phía server trong scope đã xác minh | Kiểm tra giá từ request rồi cập nhật số tiền khác trong database |
-| Expected row/content version | Command từ client, dùng để đối chiếu với dữ liệu server | Coi version đúng là bằng chứng có quyền |
-| Thời điểm đánh giá | Clock phía server lấy một lần theo hợp đồng thời gian | Dùng ngày giờ client để kéo dài hạn duyệt |
+| Person identity, tenant membership | Verified principal combined with server-side mapping/membership | Comparing client-supplied account IDs and treating that as human separation |
+| Permissions and granted limit | Policy/grant store or claims accepted under contract and allowed staleness | Accepting `approvalLimit` or role from the body |
+| Amount, currency, maker, state, version | Server-loaded request within verified scope | Checking price from the request and updating a different amount in the database |
+| Expected row/content version | Client command, used to compare against server data | Treating a matching version as proof of authorization |
+| Evaluation timestamp | Server clock captured once under the time contract | Using client date/time to extend the approval window |
 
-`Set.copyOf` giúp snapshot không bị sửa qua collection permission ban đầu. Record không tự biến dữ liệu giả thành đáng tin: một caller trong code vẫn có thể dựng `ActorFacts` bất kỳ. Không bind trực tiếp request HTTP vào các kiểu facts này.
+`Set.copyOf` prevents the snapshot from being mutated through the original permissions collection. Records do not make fake data trustworthy: arbitrary code can still construct any `ActorFacts`. Do not bind HTTP requests directly into these fact types.
 
-Mẫu biểu diễn tiền bằng số nguyên đơn vị nhỏ nhất theo hợp đồng tiền tệ của ứng dụng; chỉ so sánh khi tiền tệ khớp. Không mặc định mọi currency đều có hai chữ số thập phân. Nếu có quy đổi, nguồn tỷ giá, quy tắc làm tròn và version tỷ giá phải là phần rõ ràng của quyết định.
+The sample represents money as integer minor units according to the application's currency contract; comparisons only happen when currencies match. Do not assume every currency has two decimal places. If currency conversion is involved, the exchange-rate source, rounding rules, and rate version must be explicit parts of the decision.
 
-String `state` giúp ví dụ ngắn; state không được nhận diện sẽ không thỏa rule chờ duyệt. Khi triển khai mô hình miền có thể dùng enum/state type và chính sách migration tương ứng.
+A String `state` keeps the example concise; unrecognized states will not satisfy the pending-approval rule. In a full domain model implementation, enums/state types and corresponding migration policies can be used.
 
-## 5. Ghép policy duyệt từ các đặc tả nhỏ
+## 5. Composing the Approval Policy from Small Specifications
 
-Các specification sau dùng ba record ở phần 4. Mẫu giả định grant `refund.approve` có hiệu lực trong toàn tenant đã được xác minh, kèm hạn mức của checker. Nếu hệ thống còn phân quyền theo chi nhánh, nhóm được phân công hoặc loại hoàn tiền, phải bổ sung facts và rule tương ứng; permission action tổng quát không tự mô tả các scope đó.
+The specifications below use the three records from Section 4. The sample assumes the `refund.approve` grant applies across the verified tenant along with the checker's limit. If the system also scopes permissions by branch, assigned group, or refund type, corresponding facts and rules must be added; a coarse action permission does not express those scopes on its own.
 
 ~~~java
 public final class ApprovalSpecs {
@@ -299,37 +299,37 @@ public final class ApprovalSpecs {
 }
 ~~~
 
-Tách `actorMayApprove` với `transitionIsValid` giúp application service phân biệt quyền của actor với trạng thái có thể thay đổi. Khi caller chưa có quyền biết request tồn tại, không trả chi tiết transition cho caller đó.
+Separating `actorMayApprove` from `transitionIsValid` helps the application service distinguish actor permissions from mutable state conditions. When a caller is not even authorized to know a request exists, do not return transition details to that caller.
 
-### 5.1. Một số hợp đồng quan trọng của mẫu
+### 5.1. Key Contracts of the Sample
 
-- `membershipActive` là kết quả giải quyết membership cho chính `actor.tenantId`, không phải một cờ active toàn hệ thống.
-- `personId` biểu diễn con người theo mapping đáng tin; một người tạo hai account không trở thành hai người duyệt độc lập.
-- `WITHIN_LIMIT` kiểm tra cùng currency trước khi so sánh. Mẫu không cấp quyền bằng cách đổi currency hoặc cho hạn mức âm.
-- Deadline là biên loại trừ: tại đúng `approvalDeadline`, rule trả `false`. Cần công bố biên thời gian này trong nghiệp vụ.
-- `reviewedContentVersion` do client gửi chỉ có nghĩa khi so với version server. Nó không chứng minh actor đã thực sự đọc mọi field trên giao diện.
+- `membershipActive` is the resolved membership specifically for `actor.tenantId`, not a system-wide active flag.
+- `personId` represents the human being under a trustworthy mapping; one person creating two accounts does not become two independent approvers.
+- `WITHIN_LIMIT` checks matching currency before comparing. The sample does not grant approval by converting currencies or allowing negative limits.
+- The deadline is an exclusive boundary: at exactly `approvalDeadline`, the rule returns `false`. This time boundary should be documented in business specifications.
+- `reviewedContentVersion` sent by the client is only meaningful when compared against the server version. It does not prove the actor actually read every field in the UI.
 
-Mọi thay đổi nội dung trọng yếu như số tiền, tiền tệ hoặc người nhận phải tăng content version theo hợp đồng server. Approval phải lưu revision/snapshot đã được duyệt. Nếu có đường sửa người nhận nhưng không tăng version, `REVIEWED_CONTENT` không thể phát hiện thay đổi đó.
+Any material content change—such as amount, currency, or recipient—must increment the content version under the server contract. Approvals must record the approved revision/snapshot. If a path modifies the recipient without incrementing the version, `REVIEWED_CONTENT` cannot detect that modification.
 
-`mayApprove` là câu trả lời tổng hợp cho facts hiện tại. Một kết quả `true` không nên được giữ vô thời hạn để dùng cho request khác, actor khác hoặc lần cập nhật khác.
+`mayApprove` is the combined answer for current facts. A `true` result must never be retained indefinitely for another request, another actor, or another update.
 
-## 6. Đặt đánh giá tại ranh giới use case và bảo vệ đến lúc ghi
+## 6. Placing Evaluation at the Use-Case Boundary and Protecting Until Write
 
-### 6.1. Dòng thực thi mong muốn
+### 6.1. Desired Execution Flow
 
 ~~~text
-Command từ HTTP / batch / consumer
-  → Xác thực caller và giải quyết tenant được phép
-  → Bắt đầu transaction theo hợp đồng hạ tầng
-  → Tải facts actor/policy và request đúng scope
-  → Kiểm tra quyền theo đối tượng bằng specification
-  → Kiểm tra state, version, nội dung và thời hạn
-  → Aggregate thực hiện transition hợp lệ
-  → Ghi request + approval + evidence nhất quán
+Command from HTTP / batch / consumer
+  → Authenticate caller and resolve permitted tenant
+  → Begin transaction per infrastructure contract
+  → Load actor/policy facts and request within proper scope
+  → Check object-level permissions with specification
+  → Check state, version, content, and deadline
+  → Aggregate executes valid transition
+  → Persist request + approval + evidence consistently
   → Commit
 ~~~
 
-Pseudocode Java dưới đây minh họa orchestration; `transactions`, resolver, repository, aggregate, receipt và exception là các port/kiểu do ứng dụng tự định nghĩa. `transactions.required` biểu diễn việc thân xử lý chạy trong transaction có rollback khi thất bại, không phải tên một API mặc định của Spring.
+The Java pseudocode below illustrates orchestration; `transactions`, resolver, repository, aggregate, receipt, and exceptions are application-defined ports/types. `transactions.required` denotes running the body inside a transaction that rolls back on failure, not a default Spring API name.
 
 ~~~java
 public ApprovalReceipt approve(ApproveCommand command) {
@@ -366,30 +366,30 @@ public ApprovalReceipt approve(ApproveCommand command) {
 }
 ~~~
 
-`ApproveCommand` chỉ cần request ID và các expected version cần thiết, không nhận actor, quyền hoặc số tiền làm nguồn sự thật. `request.toFacts()` phải phản ánh chính aggregate sẽ bị cập nhật. `approve` tạo approval gắn đúng request, tenant, revision, checker và thời điểm; không tự tạo tác động chuyển tiền.
+`ApproveCommand` only needs the request ID and required expected versions, never taking actor, permissions, or amount as sources of truth. `request.toFacts()` must reflect the exact aggregate being updated. `approve` creates an approval bound to the right request, tenant, revision, checker, and timestamp; it does not directly trigger a payout.
 
-Aggregate vẫn bảo vệ các bất biến và transition mà nó sở hữu, chẳng hạn chỉ duyệt từ trạng thái chờ và gắn approval vào đúng content version. Có thể tái sử dụng cùng đặc tả thuần khi phù hợp. Không cần làm aggregate truy cập SecurityContext để biết caller; application service truyền danh tính đã giải quyết và các dữ kiện cần cho hành vi miền.
+The aggregate still enforces the invariants and transitions it owns, such as approving only from the pending state and binding the approval to the exact content version. Pure specifications can be reused there where appropriate. The aggregate does not need to access `SecurityContext` to discover the caller; the application service passes the resolved identity and required facts to domain behavior.
 
-Hợp đồng của mẫu là request, approval và evidence thành công được lưu trong cùng tài nguyên giao dịch. Nếu evidence hoặc sự kiện đi tới dịch vụ ngoài, cần thiết kế nhất quán riêng, chẳng hạn outbox. Không coi tên method `save` hoặc `lockByTenantAndId` là bằng chứng hạ tầng đã hiện thực đúng transaction/lock.
+The sample's contract requires request, approval, and success evidence to be saved in the same transactional resource. If evidence or events go to an external service, a separate consistency design—such as an outbox—is required. Do not treat method names like `save` or `lockByTenantAndId` as proof that the infrastructure actually implemented transactions or locking properly.
 
-### 6.2. Bài toán kiểm tra rồi mới dùng dữ liệu đã thay đổi
+### 6.2. The Time-of-Check to Time-of-Use Problem on Mutated Data
 
 ~~~text
-T1: đọc request số tiền 100, checker có hạn mức 200 → specification cho phép.
-T2: sửa request thành 1.000 và commit.
-T1: ghi approval cho request hiện tại mà không kiểm tra version → duyệt sai.
+T1: reads request with amount 100, checker limit is 200 → specification permits.
+T2: modifies request to 1,000 and commits.
+T1: writes approval for the current request without checking version → invalid approval.
 ~~~
 
-Specification của T1 có thể hoàn toàn đúng với snapshot cũ. Lỗi nằm ở việc dùng kết quả đó cho dữ liệu khác. Có hai hướng thường gặp:
+T1's specification may have been completely accurate for the old snapshot. The bug lies in applying that result to different data. Two common approaches exist:
 
-| Hướng | Điều cần bảo đảm |
+| Approach | What Must Be Guaranteed |
 |---|---|
-| Khóa request rồi đánh giá | Đọc đúng dữ liệu sau khi có lock; giữ lock đến hết transaction; mọi đường ghi phải tuân theo cơ chế cạnh tranh của database |
-| Optimistic/conditional write | Write kiểm tra version/state đã đánh giá; nếu không còn khớp thì không commit approval và cần tải lại để quyết định mới |
+| Lock request then evaluate | Read fresh data after acquiring the lock; hold the lock until transaction end; all write paths must obey the database concurrency mechanism |
+| Optimistic/conditional write | The write verifies the evaluated version/state; if no longer matching, do not commit approval and reload for a fresh decision |
 
-Ví dụ PostgreSQL mô tả row lock `FOR UPDATE` chặn các cập nhật/khóa xung đột trên cùng hàng đến khi transaction kết thúc. Mức isolation và lỗi cạnh tranh vẫn cần xử lý theo cấu hình thật. [PostgreSQL 18: Row-Level Locks](https://www.postgresql.org/docs/18/explicit-locking.html#LOCKING-ROWS).
+PostgreSQL's row lock `FOR UPDATE` blocks conflicting updates/locks on the same row until the transaction finishes. Isolation levels and concurrency errors still need handling according to the real configuration. [PostgreSQL 18: Row-Level Locks](https://www.postgresql.org/docs/18/explicit-locking.html#LOCKING-ROWS).
 
-Một conditional update minh họa cho phần state/version:
+An illustrative conditional update for the state/version portion:
 
 ~~~sql
 UPDATE refund_request
@@ -403,35 +403,35 @@ WHERE tenant_id = :verified_tenant_id
   AND content_version = :evaluated_content_version;
 ~~~
 
-Phải kiểm tra số hàng được cập nhật bằng một. Nếu bằng không, không ghi nhận thành công; nếu approval đã được insert trước đó trong cùng transaction thì phải rollback transaction khi điều kiện này thất bại. Ví dụ SQL chỉ bảo vệ những điều kiện ghi rõ, chưa hiện thực toàn bộ policy, deadline, membership, hạn mức tổng hoặc bằng chứng duyệt.
+You must verify that the updated row count equals one. If it is zero, do not record success; if an approval was inserted earlier in the same transaction, the transaction must roll back when this update fails. This SQL example only protects the explicitly listed conditions; it does not implement the full policy, deadline, membership, aggregate limit, or approval evidence.
 
-Nếu dùng expected version từ context để conditional write, version đó phải đại diện mọi thay đổi request có liên quan. Các guard thời gian cũng cần thời điểm có hiệu lực đã chọn: mẫu xét tại quyết định, không tự hứa deadline vẫn còn tại commit hay lúc worker thực thi lâu sau đó.
+If expected versions from the context are used in conditional writes, those versions must represent every relevant change to the request. Time guards also require a well-defined effective timestamp: the sample checks at decision time, which does not automatically guarantee the deadline still holds at commit or when a worker executes much later.
 
-### 6.3. Các bất biến vượt quá một request
+### 6.3. Invariants Spanning More Than One Request
 
-Hai request riêng lẻ đều có thể thỏa `amount <= checkerLimit`, nhưng tổng hai request vượt ngân sách còn lại. Một specification kiểm tra tổng bằng snapshot đọc thông thường chưa ngăn hai transaction cùng tiêu cùng hạn mức.
+Two individual requests may each satisfy `amount <= checkerLimit`, yet their sum exceeds the remaining budget. A specification checking sums via ordinary snapshot reads does not prevent two transactions from consuming the same budget concurrently.
 
-Cần cơ chế cập nhật nhất quán trên tài nguyên hạn mức, reservation/conditional decrement, hoặc chiến lược isolation và retry phù hợp với bất biến. Khóa một request không tự khóa membership, bảng policy hay số dư tổng.
+You need a consistent update mechanism on the limit resource, reservation/conditional decrement, or an isolation and retry strategy matching the invariant. Locking a single request does not automatically lock memberships, policy tables, or aggregate balances.
 
-Việc thu hồi grant cũng cần hợp đồng hiệu lực rõ. Nếu quyền phải còn hiệu lực đến thời điểm cập nhật, phải phối hợp việc đọc/kiểm tra version của dữ liệu quyền với đường ghi và đường thu hồi. Ghi policy version vào audit chỉ giúp truy vết, không tự loại bỏ race.
+Grant revocation also requires an explicit effective-time contract. If permission must remain valid up to the moment of update, reading/checking permission versions must be coordinated with both the write path and the revocation path. Recording the policy version in an audit aids traceability; it does not eliminate races by itself.
 
-## 7. Domain specification và Spring Data JPA Specification
+## 7. Domain Specifications and Spring Data JPA Specifications
 
-Spring Data JPA có `Specification<T>` để tạo predicate Criteria API và `JpaSpecificationExecutor` để thực thi query. Đây là công cụ biểu diễn điều kiện ở tầng persistence; phần dưới tham chiếu API `Specification` trong nhánh tài liệu 4.0. [Spring Data JPA 4.0: Specifications](https://docs.spring.io/spring-data/jpa/reference/4.0/jpa/specifications.html).
+Spring Data JPA provides `Specification<T>` to build Criteria API predicates and `JpaSpecificationExecutor` to execute queries. This is a persistence-layer query condition tool; the reference below cites the `Specification` API in the 4.0 documentation branch. [Spring Data JPA 4.0: Specifications](https://docs.spring.io/spring-data/jpa/reference/4.0/jpa/specifications.html).
 
-| Khía cạnh | `BusinessSpec<ApprovalContext>` trong bài | `org.springframework.data.jpa.domain.Specification<RefundEntity>` |
+| Aspect | `BusinessSpec<ApprovalContext>` in This Lesson | `org.springframework.data.jpa.domain.Specification<RefundEntity>` |
 |---|---|---|
-| Dữ liệu đầu vào | Facts actor + request + thời điểm + version | Root/query/CriteriaBuilder để tạo query predicate |
-| Kết quả trực tiếp | Boolean trên một context đã có | Predicate được provider dùng khi sinh query |
-| Trách nhiệm chính | Diễn đạt điều kiện miền cần đánh giá | Lọc/chọn dữ liệu ở database |
-| Đồng thời và commit | Không tự cung cấp | Không tự cung cấp chỉ vì được gọi là Specification |
-| Phụ thuộc persistence | Không bắt buộc | Có |
+| Input data | Actor + request facts + timestamp + versions | Root/query/CriteriaBuilder to construct a query predicate |
+| Direct result | Boolean on a provided context | Predicate used by the provider when generating a query |
+| Primary responsibility | Express domain conditions to evaluate | Filter/select rows in the database |
+| Concurrency and commit | Not provided automatically | Not provided automatically just by being named Specification |
+| Persistence dependency | Not required | Yes |
 
-Không import nhầm hai interface hoặc kéo JPA Criteria vào policy thuần chỉ để dùng chung một tên. Có thể đặt tên riêng như `RefundApprovalSpecs` và `RefundQuerySpecs`.
+Do not confuse the two interfaces or pull JPA Criteria into pure policies just to share a name. Distinct names such as `RefundApprovalSpecs` and `RefundQuerySpecs` can be used.
 
-### 7.1. Query có tenant scope bắt buộc
+### 7.1. Queries With Mandatory Tenant Scope
 
-Ví dụ sau giả định entity có thuộc tính `tenantId` kiểu UUID và `state` kiểu String. `RefundEntity` là entity ứng dụng cần tự định nghĩa.
+The example below assumes the entity has a `UUID` `tenantId` property and a `String` `state` property. `RefundEntity` is an application-defined entity.
 
 ~~~java
 import java.util.Objects;
@@ -465,7 +465,7 @@ public interface RefundRepository
 }
 ~~~
 
-Với repository đó, query minh họa:
+With that repository, an illustrative query is:
 
 ~~~java
 var scoped = RefundQuerySpecs.inTenant(verifiedTenant)
@@ -473,72 +473,72 @@ var scoped = RefundQuerySpecs.inTenant(verifiedTenant)
 var page = repository.findAll(scoped, pageable);
 ~~~
 
-Tenant truyền vào phải đã được xác minh với principal. Những filter do người dùng chọn chỉ được thu hẹp trong scope bắt buộc. Không ghép `.or(userFilter)` phía ngoài tenant condition, không bỏ tenant filter khi tenant vắng, và không dùng một kết quả null làm đại diện cho điều kiện tenant bắt buộc.
+The tenant passed in must be verified against the principal. User-selected filters may only narrow results inside the mandatory scope. Never attach `.or(userFilter)` outside the tenant condition, omit the tenant filter when tenant is absent, or use a null return value to stand in for a mandatory tenant condition.
 
-Query có scope giảm nguy cơ tải dữ liệu ngoài tenant, nhưng request "đang chờ duyệt trong tenant" vẫn có thể do chính checker tạo hoặc vượt thẩm quyền của họ. Nó chưa đủ để cho phép một command duyệt.
+A scoped query reduces the risk of loading cross-tenant data, yet a request "pending approval in the tenant" could still have been created by the checker themselves or exceed their authority limit. It is not enough on its own to authorize an approval command.
 
-### 7.2. Không mặc định predicate trên Java và SQL tương đương
+### 7.2. Do Not Assume Java and SQL Predicates Are Equivalent
 
-Domain model có thể bắt buộc non-null nhưng dữ liệu cũ trong database vẫn có null. SQL có logic ba giá trị: `NOT NULL` vẫn là unknown thay vì true. Thứ tự đánh giá các toán hạng SQL cũng không được bảo đảm như chuỗi short-circuit Java. [PostgreSQL 18: Logical Operators](https://www.postgresql.org/docs/18/functions-logical.html).
+A domain model may enforce non-null fields while legacy database rows still contain nulls. SQL uses three-valued logic: `NOT NULL` comparisons can still evaluate to unknown rather than true. Evaluation order of SQL operands is also not guaranteed to match Java's short-circuit chaining. [PostgreSQL 18: Logical Operators](https://www.postgresql.org/docs/18/functions-logical.html).
 
-Khi chuyển một rule thành query, cần xác định null, join, timezone, currency, precision và collation tương ứng. Không đặt một hàm SQL có tác động phụ rồi trông đợi tenant predicate sẽ luôn chạy trước nó.
+When translating a rule into a query, verify corresponding handling of nulls, joins, timezones, currencies, precision, and collation. Never put a side-effecting SQL function in a query expecting the tenant predicate to always run before it.
 
-Nếu query chỉ dùng để gợi ý danh sách có thể duyệt, hãy coi kết quả là hint tại thời điểm đọc và kiểm tra lại trong command. Nếu query là ranh giới read authorization, phải bảo vệ cả projection, count, tổng hợp và phân trang theo cùng scope.
+If a query only suggests a list of potentially approvable items, treat the results as a read-time hint and re-check inside the command. If a query serves as a read-authorization boundary, projections, counts, aggregations, and pagination must all enforce the same scope.
 
-Khi hai cách hiện thực được tuyên bố tương đương, dùng cùng bộ trường hợp nghiệp vụ để đối chiếu kết quả. Không vì cùng có tên `Specification` mà suy rằng một lambda Java tự dịch được sang SQL hoặc luôn có cùng ngữ nghĩa.
+When two implementations are claimed to be equivalent, verify them against the same suite of business cases. Do not assume that because both are named `Specification`, a Java lambda translates cleanly to SQL or carries identical semantics.
 
-## 8. Lý do từ chối và audit không nên làm thay đổi kết quả policy
+## 8. Denial Reasons and Audits Must Not Alter Policy Outcomes
 
-Boolean đủ cho câu hỏi "có thỏa không", nhưng vận hành thường cần biết rule nào đã chặn. Có thể bổ sung kết quả quyết định gồm action, decision ID, rule code và policy version, hoặc dùng cây rule có tên thay vì lambda không có metadata.
+A boolean answers "is it satisfied", yet operations often need to know which rule blocked the request. You can enrich the decision result with action, decision ID, rule code, and policy version, or use a named rule tree rather than metadata-free lambdas.
 
-| Rule code nội bộ | Ý nghĩa | Thông điệp public có thể dùng |
+| Internal Rule Code | Meaning | Safe Public Message Option |
 |---|---|---|
-| `TENANT_SCOPE_MISMATCH` | Request không thuộc scope đã xác minh | Không tìm thấy hoặc không được phép theo hợp đồng |
-| `APPROVE_GRANT_MISSING` | Không có quyền hành động | Không được phép thực hiện |
-| `SAME_PERSON_AS_MAKER` | Không đạt checker độc lập | Không được phép duyệt yêu cầu này |
-| `APPROVAL_LIMIT_EXCEEDED` | Vượt thẩm quyền theo giá trị/tiền tệ | Cần người có thẩm quyền phù hợp, nếu caller được biết dữ liệu |
-| `CONTENT_VERSION_STALE` | Nội dung không khớp revision đã xem | Cần tải lại dữ liệu, sau khi quyền truy cập đã được xác nhận |
-| `APPROVAL_WINDOW_CLOSED` | Hết cửa sổ duyệt | Không thể duyệt ở thời điểm này, nếu được phép tiết lộ |
+| `TENANT_SCOPE_MISMATCH` | Request is outside verified scope | Not found or not permitted per API contract |
+| `APPROVE_GRANT_MISSING` | Lacks permission for the action | Operation not permitted |
+| `SAME_PERSON_AS_MAKER` | Fails independent checker requirement | Not permitted to approve this request |
+| `APPROVAL_LIMIT_EXCEEDED` | Exceeds authority by value/currency | Requires appropriate authority, if caller is allowed to see data |
+| `CONTENT_VERSION_STALE` | Content does not match viewed revision | Reload data required, after access permission is confirmed |
+| `APPROVAL_WINDOW_CLOSED` | Approval window expired | Cannot approve at this time, if disclosure is permitted |
 
-Không trả toàn bộ điều kiện thất bại cho mọi caller. Danh sách đó có thể tiết lộ tenant, số tiền, maker hoặc trạng thái của một object mà caller không được biết.
+Do not return all failing conditions to every caller. That list can leak tenant, amount, maker, or state of an object the caller is not permitted to know about.
 
-### 8.1. Chú ý ngữ nghĩa khi thu thập lý do
+### 8.1. Semantics When Collecting Reasons
 
-Với `A AND B`, một điều kiện sai có thể đủ để từ chối. Với `A OR B`, nhánh A sai chưa phải lý do từ chối tổng nếu B đúng. Nếu triển khai kết quả có lý do, cần giữ cấu trúc cây và ngữ nghĩa kết hợp, không gom mọi leaf sai rồi kết luận deny.
+With `A AND B`, one false condition may suffice to deny. With `A OR B`, branch A failing is not an overall denial reason if B succeeds. If returning detailed reasons, preserve the tree structure and combining semantics rather than collecting every failing leaf and concluding deny.
 
-Short-circuit có thể khiến một số rule không được đánh giá. Audit không nên ghi "tất cả rule đều đã chạy" khi thực tế chưa chạy. Nếu cần chẩn đoán sâu cho người vận hành có quyền, có thể đánh giá thêm các rule thuần trên cùng facts sau khi đã xác định quyền truy cập; cân nhắc chi phí và dữ liệu nhạy cảm.
+Short-circuiting may skip evaluating some rules. Audits must not claim "all rules passed/ran" when some did not execute. If deep diagnostics are needed for authorized operators, pure rules can be evaluated further on the same facts after access permission has been verified; weigh cost and sensitive data exposure.
 
-Ghi sự kiện quyết định ở tầng điều phối sau khi có kết quả, không tạo side effect trong từng leaf. Evidence thành công lưu cùng transaction nghiệp vụ khi thiết kế cho phép. Sự kiện từ chối cần cơ chế giữ lại sau rollback nếu muốn truy vết lần tấn công; không trông chờ một bản ghi trong transaction bị rollback vẫn tồn tại.
+Emit decision events in the orchestration layer after obtaining the result, rather than creating side effects inside individual leaves. Success evidence commits in the same business transaction when the design allows. Denial events require a mechanism that survives rollback if attack attempts must be traced; do not expect a row written inside a rolled-back transaction to persist.
 
-Nhãn `refund-approval-v1` trong pseudocode là version minh họa của logic policy. Triển khai thật cần quản lý version theo thay đổi quy tắc và ghi thêm version/nguồn của grant hoặc cấu hình liên quan nếu cần tái dựng quyết định. Không ghi bearer token, secret hoặc toàn bộ dữ liệu tài chính vào log chỉ để giải thích một boolean.
+The label `refund-approval-v1` in the pseudocode is an illustrative version of policy logic. Real implementations need version management tracking rule changes and should record relevant grant or configuration versions/sources when decision reconstruction is required. Never log bearer tokens, secrets, or complete financial payloads just to explain a boolean.
 
-## 9. Các giới hạn của pattern trong workflow thực tế
+## 9. Limitations of the Pattern in Real Workflows
 
-### 9.1. Idempotency là một giao thức cập nhật, không chỉ là predicate
+### 9.1. Idempotency Is an Update Protocol, Not Just a Predicate
 
-Một rule `NotProcessedYet` đọc thấy command chưa xử lý có thể trả true cho hai request đồng thời. Specification không tự claim key hay bảo đảm một lệnh chỉ tạo một tác động.
+A `NotProcessedYet` rule reading that a command has not yet been processed can return true for two concurrent requests. A specification does not claim keys or guarantee an effect executes only once.
 
-Để hỗ trợ retry, ledger cần scope key phù hợp, ví dụ tenant + actor/delegation scope + action + idempotency key. Key phải gắn fingerprint của command và kết quả tối thiểu; claim key cùng mutation cần cơ chế nhất quán và ràng buộc duy nhất phù hợp. Cùng key nhưng đổi request ID hoặc nội dung command phải được xử lý như xung đột theo hợp đồng.
+To support retries, the ledger needs an appropriate key scope, such as tenant + actor/delegation scope + action + idempotency key. The key must bind the command fingerprint and minimal result; claiming the key alongside mutation requires consistent coordination and an appropriate unique constraint. The same key with a changed request ID or command payload must be handled as a conflict under the contract.
 
-Nhánh trả kết quả đã lưu vẫn phải xác thực caller và kiểm tra quyền đọc receipt trong scope hiện tại. Không áp nguyên xi rule `PENDING_APPROVAL` cho một lần replay đã hoàn tất, vì lần đầu thành công đã đổi state. Tách quyền truy cập kết quả khỏi điều kiện tạo transition mới; cả hai đều có kiểm soát rõ.
+The branch returning a stored result must still authenticate the caller and check read permissions on the receipt under current scope. Do not blindly apply the `PENDING_APPROVAL` rule to a replay of an already completed command, because the initial success changed state. Separate access checks for reading results from preconditions for creating new transitions; both must have explicit controls.
 
-Nếu phát lệnh tới provider, cần deduplicate và đối soát riêng khi delivery lặp hoặc timeout không rõ kết quả. `mayApprove == true` không có nghĩa provider chỉ nhận một lệnh, và transaction database không tự rollback được chuyển tiền bên ngoài.
+When dispatching commands to an external provider, deduplication and separate reconciliation are needed for duplicate deliveries or ambiguous timeouts. `mayApprove == true` does not mean the provider receives only one call, and a database transaction cannot roll back an external transfer.
 
-### 9.2. Tái sử dụng có chủ đích giữa các hành động
+### 9.2. Intentional Reuse Across Actions
 
-`SameTenant` có thể dùng lại khi đọc, sửa, hủy hoặc duyệt. Policy tổng cho từng action vẫn khác nhau. Người được hủy một bản nháp không mặc nhiên được duyệt; người được duyệt không mặc nhiên được đổi giá hay người nhận.
+`SameTenant` can be reused across read, edit, cancel, or approve flows. Overall policies for each action still differ. Someone permitted to cancel a draft is not implicitly allowed to approve; someone permitted to approve is not implicitly allowed to alter the amount or recipient.
 
-Một state machine có thể khai báo các transition `DRAFT → PENDING_APPROVAL → APPROVED`. Mỗi transition xác định actor, input hợp lệ và guard riêng. Specification diễn đạt điều kiện của transition; nó không thay thế việc aggregate hạn chế các transition không tồn tại, như nhảy thẳng từ DRAFT sang APPROVED.
+A state machine may declare transitions `DRAFT → PENDING_APPROVAL → APPROVED`. Each transition defines its actor, valid inputs, and guards. Specifications express transition conditions; they do not replace the aggregate blocking nonexistent transitions such as jumping directly from DRAFT to APPROVED.
 
-Mọi entry point như HTTP, batch và consumer phải đi qua use case hoặc cơ chế cưỡng chế tương đương. Consumer cần principal máy/ủy quyền được xác minh; không tự dựng actor đặc quyền từ JSON và không bỏ kiểm tra vì lệnh được gọi là "nội bộ".
+Every entry point—HTTP, batch, and consumer—must go through the use case or an equivalent enforcement boundary. Consumers require a verified machine/delegation principal; never synthesize a privileged actor from JSON or skip checks just because a command is labeled "internal".
 
-### 9.3. Chính sách cấu hình động cần giữ ranh giới bắt buộc
+### 9.3. Dynamically Configured Policies Must Preserve Mandatory Boundaries
 
-Nếu rule được lắp từ JSON hoặc màn hình quản trị, hệ thống cần kiểm soát ai được thay rule, điều gì được thay, version, phê duyệt và cách rollback cấu hình. Cho phép sửa tham số hạn mức không đồng nghĩa cho phép xóa tenant guard.
+If rules are assembled from JSON or an admin screen, the system must control who may alter rules, what may be changed, versioning, approval of changes, and configuration rollback. Allowing limit thresholds to be adjusted does not mean allowing the tenant guard to be deleted.
 
-Chỉ chấp nhận loại rule/toán tử/field đã định nghĩa; giới hạn độ sâu, số node và chi phí. Rule không nhận diện hoặc cấu hình thiếu không được âm thầm bỏ qua. Không thực thi chuỗi biểu thức tùy ý do client gửi như mã đặc quyền.
+Accept only defined rule types, operators, and fields; enforce bounds on depth, node count, and evaluation cost. Unrecognized rules or missing configuration must never be silently ignored. Never execute arbitrary client-supplied expression strings as privileged code.
 
-Có thể tách phần bắt buộc do hệ thống sở hữu khỏi phần cấu hình được phép thay đổi:
+Mandatory system-owned rules can be separated from configurable eligibility rules:
 
 ~~~text
 policy = mandatoryTenantAndIdentityRules
@@ -546,40 +546,40 @@ policy = mandatoryTenantAndIdentityRules
          AND mandatoryTransitionRules
 ~~~
 
-Cấu hình eligibility cũng cần policy action rõ ràng. Một nhánh OR do người quản trị tenant chọn không được phủ lên toàn bộ root để vô hiệu hóa các phần bắt buộc.
+Configuring eligibility also requires an explicit action policy. An OR branch chosen by a tenant administrator must never wrap the entire root and disable mandatory checks.
 
-### 9.4. Cache và hiệu năng phải giữ đúng facts
+### 9.4. Caching and Performance Must Preserve Exact Facts
 
-Cache một boolean theo `requestId` có thể tái sử dụng kết quả của checker khác hoặc revision khác. Nếu phải cache quyết định, khóa và thời hạn hiệu lực cần phản ánh actor/tenant, action, request/version, grant/policy version và thời điểm hết hạn liên quan; đồng thời có cơ chế vô hiệu hóa hoặc giới hạn độ cũ được chấp nhận.
+Caching a boolean by `requestId` can reuse another checker's or another revision's result. If decisions must be cached, keys and lifetimes must reflect actor/tenant, action, request/version, grant/policy version, and relevant deadlines, paired with invalidation or bounded staleness.
 
-Thường dễ kiểm soát hơn khi cache dữ liệu tham chiếu có version và vẫn đánh giá lại các guard nhạy cảm tại mutation. Với danh sách lớn, tải facts cần thiết theo lô thay vì để từng specification truy vấn database gây N+1. Lọc ở query có thể giảm dữ liệu, nhưng không thay việc đánh giá command trên dữ liệu có tính nhất quán phù hợp.
+It is usually easier to control by caching versioned reference data while still re-evaluating sensitive guards at mutation time. For large lists, batch-load required facts instead of letting individual specifications trigger N+1 database queries. Query-level filtering reduces retrieved rows, yet it does not replace evaluating commands on data with appropriate consistency.
 
-## 10. Kiểm thử từ quy tắc tới tác động bền vững
+## 10. Testing From Rules to Durable Effects
 
-### 10.1. Ma trận tình huống cần bao phủ
+### 10.1. Scenario Coverage Matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Checker khác maker, đúng tenant, đủ quyền, đúng version, còn hạn | Đạt policy của mẫu |
-| Có permission nhưng request tenant khác | Từ chối dù các điều kiện khác đúng |
-| Cùng tenant nhưng membership đã bị thu hồi | Áp dụng đúng hợp đồng hiệu lực quyền, không dùng cờ client để bật lại |
-| Maker dùng account thứ hai cùng person identity | Không đạt checker độc lập |
-| Số tiền bằng hạn mức / lớn hơn hạn mức một đơn vị nhỏ nhất | Trường hợp đầu đạt, trường hợp sau bị chặn nếu các rule khác đúng |
-| Số tiền có currency khác hạn mức | Không so sánh như cùng đơn vị và không cấp quyền theo mẫu |
-| Client sửa `approvalLimit`, `makerId` hoặc giá trong body | Không làm thay đổi facts có thẩm quyền |
-| Version nội dung đã cũ dù caller có permission | Không duyệt revision mới bằng quyết định cũ |
-| Request không ở trạng thái chờ duyệt | Không tạo transition duyệt |
-| Thời điểm trước deadline / đúng deadline / sau deadline | Chỉ trường hợp trước deadline có thể đạt rule thời gian của mẫu |
-| Supervisor ngoài tenant trong policy có OR | Tenant bắt buộc vẫn từ chối |
-| Lỗi tải membership/policy hoặc facts bắt buộc vắng | Không tạo approval và không biến lỗi thành allow qua NOT |
-| Hai transaction kiểm tra cùng một version | Không commit hai transition trái bất biến |
-| Hai request cùng tiêu phần hạn mức tổng cuối | Cơ chế đồng thời bảo vệ tổng, không chỉ từng request |
-| Replay key từ actor khác hoặc fingerprint khác | Không đọc kết quả riêng tư và không tạo tác động mới trái hợp đồng |
-| Gọi qua batch/consumer thay cho API | Không bỏ qua cùng policy và guard tương ứng |
+| Checker distinct from maker, matching tenant, valid permission, matching version, within deadline | Satisfies the sample policy |
+| Holds permission but request belongs to another tenant | Denied even when all other conditions pass |
+| Same tenant but membership was revoked | Enforces permission validity contract; client flags cannot re-enable it |
+| Maker uses a second account sharing the same person identity | Fails independent checker check |
+| Amount equal to limit / one minor unit above limit | First passes, second blocked when other rules pass |
+| Amount currency differs from limit currency | Not compared as equal units and not permitted by the sample |
+| Client modifies `approvalLimit`, `makerId`, or price in body | Does not alter authoritative facts |
+| Content version is stale even though caller has permission | Cannot approve new revision using old decision |
+| Request is not in pending-approval state | Cannot produce approval transition |
+| Timestamp before deadline / at deadline / after deadline | Only before-deadline satisfies the sample's time rule |
+| Out-of-tenant supervisor in a policy containing OR | Mandatory tenant guard still denies |
+| Membership/policy load failure or missing required facts | No approval created and error never turned into allow via NOT |
+| Two transactions evaluate the same version | Cannot commit two invariant-violating transitions |
+| Two requests consume the final remaining aggregate budget | Concurrency control protects the total, not just individual requests |
+| Key replay from a different actor or different fingerprint | Does not disclose private results and produces no unauthorized effect |
+| Invoked via batch/consumer instead of HTTP API | Cannot bypass the corresponding policy and guards |
 
-### 10.2. Ví dụ unit test cho policy thuần
+### 10.2. Unit Test Examples for Pure Policies
 
-Các test sau dùng JUnit Jupiter và những kiểu ở phần 3–5. UUID cố định chỉ là dữ liệu fixture. Bộ test nhỏ này kiểm tra vài biên có ý nghĩa nghiệp vụ; không thay thế toàn bộ ma trận hoặc kiểm thử transaction.
+The tests below use JUnit Jupiter and the types from Sections 3–5. Fixed UUIDs serve merely as fixture data. This small suite tests several business-meaningful boundaries; it does not replace the full matrix or transaction testing.
 
 ~~~java
 import java.time.Instant;
@@ -653,31 +653,31 @@ class ApprovalSpecsTest {
 }
 ~~~
 
-Nếu policy có thêm nhánh supervisor/assignment, bổ sung tổ hợp đủ để chứng minh một nhánh ngoại lệ không vượt điều kiện tenant hoặc checker độc lập. Không chỉ thêm happy path cho role mới.
+If a policy adds a supervisor/assignment branch, add enough combinations to prove an exception branch cannot bypass tenant or independent-checker conditions. Do not add only happy-path tests for the new role.
 
-### 10.3. Kiểm thử ranh giới tích hợp
+### 10.3. Testing Integration Boundaries
 
-Unit test boolean không chứng minh application service đã dùng rule, repository có lock hay rollback có hiệu lực. Cần kiểm thử đường gọi thật với dữ liệu thật phù hợp môi trường test:
+Boolean unit tests do not prove the application service invokes the rule, the repository locks rows, or rollbacks take effect. You must test real call paths against real data suited to the test environment:
 
-1. Gửi command không có quyền và xác minh state/version, approval, outbox và tác động ngoài không thay đổi trái hợp đồng.
-2. Đổi dữ liệu giữa hai bước có điều phối để kiểm tra conditional write/lock; hai lần gọi tuần tự không đại diện cho một race.
-3. Làm save hoặc evidence thất bại và đọc lại bằng transaction/connection mới để quan sát kết quả sau rollback.
-4. Kiểm tra cả HTTP, batch và consumer để phát hiện đường bỏ qua policy.
-5. Với read query có scope, kiểm tra cả item lẫn count/tổng hợp/phân trang, đặc biệt khi thêm join hoặc filter OR.
+1. Submit an unauthorized command and verify state/version, approval, outbox, and external effects do not change against contract.
+2. Coordinate data modification between two steps to test conditional writes/locks; two sequential calls do not represent a race.
+3. Force save or evidence persistence to fail and re-read via a fresh transaction/connection to observe post-rollback state.
+4. Test HTTP, batch, and consumer entry points to catch policy bypasses.
+5. For scoped read queries, check both items and counts/aggregations/pagination, especially when adding joins or OR filters.
 
-Một ca từ chối có thể tạo security event được thiết kế trước, nhưng không được tạo approval thành công hoặc lệnh chuyển tiền ngoài ý muốn. Chỉ kiểm tra status HTTP hay exception class chưa đủ để chứng minh điều đó.
+A denied request may produce a pre-designed security event, yet it must never produce a successful approval or unintended payout command. Checking HTTP status codes or exception classes alone is insufficient to prove that.
 
-Các đoạn mã là ví dụ phục vụ bài học; chúng chưa được biên dịch hoặc chạy trong một dự án ứng dụng cụ thể ở bước biên soạn này.
+The code snippets are lesson examples; they have not been compiled or executed inside a specific application project during authoring.
 
-## 11. Bài thực hành: hoàn thiện policy duyệt theo chi nhánh
+## 11. Practice Exercise: Completing a Branch-Scoped Approval Policy
 
-Mở rộng tình huống: checker chỉ được duyệt request trong chi nhánh được phân công; supervisor có thể duyệt mọi chi nhánh **trong tenant của mình**. Cả hai vẫn phải khác maker, nằm trong hạn mức và duyệt đúng revision đang chờ.
+Extend the scenario: a checker may only approve requests in their assigned branch; a supervisor may approve any branch **within their own tenant**. Both must still differ from the maker, stay within limits, and approve the exact pending revision.
 
-1. Xác định facts cần thêm, nguồn có thẩm quyền và cách ràng buộc branch assignment với tenant. Không lấy danh sách chi nhánh được phép trực tiếp từ body.
-2. Viết biểu thức logic trên giấy. Tách rõ điều kiện bắt buộc và nhánh lựa chọn giữa checker được phân công với supervisor.
-3. Đặt tên các leaf và tạo policy tổng. Giữ kiểm tra state/version, snapshot và thời gian cho mọi nhánh có thể cho phép.
-4. Mô tả transaction/version/lock bảo vệ quyết định đến write; nêu riêng cách xử lý thu hồi phân công đồng thời.
-5. Viết ca supervisor ngoài tenant, checker đúng tenant nhưng sai chi nhánh, maker có role supervisor, sửa người nhận sau khi mở màn hình và hai lần duyệt đồng thời.
-6. Thiết kế kết quả từ chối public cùng bằng chứng nội bộ, đồng thời chỉ ra nhánh replay được kiểm tra quyền đọc receipt như thế nào.
+1. Identify the additional facts needed, their authoritative sources, and how to bind branch assignments to a tenant. Never take allowed branch lists directly from the request body.
+2. Write the logical expression on paper. Clearly separate mandatory conditions from the alternative between an assigned checker and a supervisor.
+3. Name the leaves and compose the overall policy. Keep state/version, snapshot, and deadline checks mandatory across every permissive branch.
+4. Describe the transaction/version/lock protecting the decision until write time; explicitly state how concurrent assignment revocation is handled.
+5. Write test cases for an out-of-tenant supervisor, a same-tenant checker on the wrong branch, a maker with a supervisor role, modifying the recipient after opening the screen, and two concurrent approvals.
+6. Design the public denial result alongside internal evidence, and show how the replay path checks receipt read permissions.
 
-Sản phẩm cần có là biểu thức chính sách, facts có nguồn rõ ràng, nơi cưỡng chế trong use case và các kiểm tra tác động có thể quan sát. Khi đánh giá một thiết kế Specification, hãy kiểm tra đủ ba điểm: **điều kiện đúng, dữ liệu đánh giá đúng, và kết quả được sử dụng đúng lúc trước tác động**.
+Deliverables should include the policy expression, clearly sourced facts, use-case enforcement points, and observable effect assertions. When reviewing a Specification design, verify all three points: **right conditions, trustworthy evaluation data, and timely enforcement before effect**.

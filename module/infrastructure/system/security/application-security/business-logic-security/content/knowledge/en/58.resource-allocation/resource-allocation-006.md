@@ -1,70 +1,70 @@
-# Allocation transfer — Chuyển phân bổ tài nguyên an toàn
+# Allocation transfer — Safe Resource Allocation Transfer
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Resource Allocation**, allocation transfer là nghiệp vụ chuyển một phần hạn mức đã phân bổ từ một đối tượng sang đối tượng khác. Ví dụ: chuyển 8 đơn vị quota từ dự án A sang dự án B, điều chuyển số chỗ được cấp giữa hai nhóm, hoặc chuyển một phần ngân sách sử dụng tài nguyên giữa các bộ phận.
+In the **Resource Allocation** chapter, an allocation transfer is the business operation of moving a portion of allocated quota from one object to another. For example: moving 8 units of quota from project A to project B, transferring allocated slots between two teams, or shifting part of a resource usage budget between departments.
 
-Trong phạm vi bảo mật logic nghiệp vụ, câu hỏi cần giải quyết là: **ai được chuyển, được chuyển bao nhiêu, từ đâu đến đâu, ở trạng thái nào, và làm thế nào để một ý định chuyển chỉ tạo ra một hiệu ứng?** Một yêu cầu hợp lệ về cú pháp vẫn có thể phá vỡ hệ thống nếu nó vượt quyền ở nguồn, làm âm phần khả dụng, bỏ qua phê duyệt hoặc được thực thi hai lần.
+Within business-logic security, the question to solve is: **who is allowed to transfer, how much can be transferred, from where to where, in what state, and how can a single transfer intent produce only one effect?** A syntactically valid request can still break the system if it exceeds permissions at the source, drives the available amount negative, bypasses approval, or executes twice.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Mô hình hóa các bất biến bảo toàn hạn mức và phần tài nguyên đang sử dụng.
-- Kiểm tra quyền trên cả đối tượng nguồn và đối tượng đích.
-- Thiết kế vòng đời đề nghị chuyển và ràng buộc phê duyệt với đúng nội dung.
-- Thực thi cập nhật hai phía bằng transaction, xử lý tranh chấp và retry.
-- Phân biệt idempotency của yêu cầu với tính duy nhất của hiệu ứng nghiệp vụ.
-- Xây dựng các tình huống kiểm thử lạm dụng luồng chuyển phân bổ.
+- Model invariants that conserve quota and resources currently in use.
+- Verify permissions on both the source and destination objects.
+- Design the transfer request lifecycle and bind approvals to the exact content.
+- Execute two-sided updates in a transaction, handling contention and retries.
+- Distinguish request idempotency from the uniqueness of a business effect.
+- Build test cases for abuse scenarios against the allocation transfer flow.
 
-Ví dụ trong bài sử dụng hai allocation thuộc **cùng tenant, cùng pool tài nguyên, cùng loại tài nguyên và cùng đơn vị đo**. Trường hợp chuyển giữa các miền quản trị độc lập được phân tích riêng vì không thể mặc nhiên dùng cùng một transaction.
+The examples in this lesson use two allocations belonging to the **same tenant, same resource pool, same resource type, and same unit of measure**. Transfers across independent administrative domains are analyzed separately because they cannot implicitly share a single transaction.
 
-## 2. Chuyển phân bổ khác với chuyển tài nguyên đang chạy
+## 2. Transferring allocation differs from moving running resources
 
-Một allocation có thể được mô hình hóa bằng các đại lượng:
+An allocation can be modeled using the following quantities:
 
-| Đại lượng | Ý nghĩa |
+| Quantity | Meaning |
 | --- | --- |
-| `quota` | Tổng hạn mức đã cấp cho đối tượng |
-| `used` | Phần đã được công việc đang chạy sử dụng |
-| `reserved` | Phần đã dành cho công việc nhưng chưa chuyển thành sử dụng thực tế |
-| `outboundHeld` | Phần tạm giữ cho các đề nghị chuyển đi chưa hoàn tất, nếu hệ thống hỗ trợ giữ trước |
-| `free` | Phần còn có thể sử dụng hoặc điều chuyển |
+| `quota` | Total quota granted to the object |
+| `used` | Portion already consumed by running jobs |
+| `reserved` | Portion reserved for jobs but not yet converted into active usage |
+| `outboundHeld` | Portion temporarily held for incomplete outbound transfer requests, if the system supports pre-holds |
+| `free` | Portion remaining that can be used or transferred |
 
-Với các tập tài nguyên được đếm riêng, không chồng lấn:
+With separately counted, non-overlapping resource sets:
 
 ```text
 free = quota - used - reserved - outboundHeld
 ```
 
-`reserved` ở đây là giữ chỗ cho công việc. `outboundHeld` là giữ cho một giao dịch điều chuyển. Nếu mô hình dữ liệu đã đưa giữ chuyển đi vào một trường reservation chung, không trừ cùng phần giữ lần thứ hai.
+`reserved` here represents reservations for jobs. `outboundHeld` is a hold for a transfer transaction. If the data model already includes outbound transfer holds in a shared reservation field, do not subtract the same hold a second time.
 
-Chuyển phân bổ chỉ thay đổi `quota` của hai bên. Nó không tự động chuyển workload, dữ liệu, hóa đơn hay quyền sở hữu những tài nguyên đã được tạo. Muốn giảm quota xuống thấp hơn phần đang sử dụng cần một nghiệp vụ thu hồi hoặc di chuyển tài nguyên riêng với điều kiện an toàn tương ứng.
+An allocation transfer only changes the `quota` of the two parties. It does not automatically move workloads, data, billing, or ownership of already-created resources. Lowering quota below the amount currently in use requires a separate resource revocation or migration operation with corresponding safety conditions.
 
-Ví dụ pool có tổng hạn mức 100 đơn vị:
+Example pool with a total quota of 100 units:
 
-| Đối tượng | Quota | Đang dùng | Giữ cho công việc | Giữ chuyển đi | Khả dụng |
+| Object | Quota | Used | Reserved for jobs | Outbound held | Free |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Dự án A | 60 | 45 | 5 | 0 | 10 |
-| Dự án B | 40 | 35 | 0 | 0 | 5 |
+| Project A | 60 | 45 | 5 | 0 | 10 |
+| Project B | 40 | 35 | 0 | 0 | 5 |
 
-Chuyển 8 đơn vị từ A sang B tạo ra:
+Transferring 8 units from A to B produces:
 
 ```text
 quota(A): 60 → 52
 quota(B): 40 → 48
 free(A):  10 → 2
 used(A):  45 → 45
-tổng quota: 100 → 100
+total quota: 100 → 100
 ```
 
-Chuyển 12 đơn vị phải bị từ chối dù A có quota 60, vì chỉ 10 đơn vị chưa bị ràng buộc. Kiểm tra `amount <= quota` là chưa đủ.
+Transferring 12 units must be rejected even though A has a quota of 60, because only 10 units are uncommitted. Checking `amount <= quota` is insufficient.
 
-Các đại lượng phải dùng cùng đơn vị chuẩn. Có thể lưu dung lượng theo byte, thời lượng theo một đơn vị nguyên hoặc giá trị thập phân chính xác với scale được quy định. Không dùng số thực nhị phân cho các phép tính cần bảo toàn chính xác; đồng thời phải kiểm tra giới hạn để tránh tràn khi cộng quota phía nhận.
+Quantities must use the same standard unit. Storage can be stored in bytes, duration in an integer unit, or exact decimals with a defined scale. Do not use binary floating-point numbers for calculations that require exact conservation; also check bounds to prevent overflow when adding quota on the receiving side.
 
-## 3. Các bất biến phải giữ sau mọi lần commit
+## 3. Invariants that must hold after every commit
 
-### 3.1. Bảo toàn lượng phân bổ
+### 3.1. Conservation of allocated quantity
 
-Với lượng chuyển `q`:
+For a transfer amount `q`:
 
 ```text
 q > 0
@@ -75,103 +75,103 @@ source.quota' + destination.quota'
     = source.quota + destination.quota
 ```
 
-Nếu pool chỉ gồm các allocation đã cấp, tổng quota của chúng không đổi qua một lần chuyển. Nếu pool có phần chưa phân bổ, công thức đầy đủ là:
+If the pool consists solely of granted allocations, their total quota does not change across a transfer. If the pool has an unallocated portion, the full equation is:
 
 ```text
 pool.capacity = pool.unallocated + SUM(allocation.quota)
 ```
 
-Chuyển giữa hai allocation không làm thay đổi `pool.unallocated`. Cấp thêm từ pool hoặc trả quota về pool là nghiệp vụ khác, cần ghi nhận riêng để tránh biến endpoint chuyển thành cách tự tăng tổng hạn mức.
+Transferring between two allocations does not alter `pool.unallocated`. Allocating more from the pool or returning quota to the pool are distinct operations and must be recorded separately to avoid turning the transfer endpoint into a way to self-increase total quota.
 
-### 3.2. Không lấy phần đang bị ràng buộc
+### 3.2. Do not take the committed portion
 
-Trong mô hình chưa giữ trước cho transfer:
+In a model without pre-holds for transfers:
 
 ```text
 source.quota - q >= source.used + source.reserved
 ```
 
-Nếu có giữ trước, mọi quota sau cập nhật vẫn phải bao phủ phần đang dùng, giữ cho công việc và các khoản giữ chuyển đi còn hiệu lực. Không chỉ kiểm tra `quota >= 0`; một quota dương nhưng thấp hơn số tài nguyên đang dùng vẫn sai.
+If pre-holds exist, every post-update quota must still cover active usage, job reservations, and active outbound transfer holds. Do not only check `quota >= 0`; a positive quota that is lower than the resources currently in use is still invalid.
 
-### 3.3. Không vượt biên giới nghiệp vụ
+### 3.3. Do not cross business boundaries
 
-Nguồn và đích phải khớp các ràng buộc được nghiệp vụ cho phép:
+Source and destination must satisfy the constraints permitted by business rules:
 
-- Cùng tenant và cùng pool trong mô hình của bài.
-- Cùng loại tài nguyên, đơn vị đo và điều kiện sử dụng.
-- Còn hoạt động, cho phép điều chuyển, không bị khóa hoặc ngừng cấp phát.
-- Không vượt trần nhận, mức tối thiểu phải giữ lại hoặc giới hạn chuyển theo kỳ, nếu các quy tắc này tồn tại.
+- Same tenant and same pool in this lesson's model.
+- Same resource type, unit of measure, and usage terms.
+- Active, transferable, and not locked or suspended from allocation.
+- Does not exceed receiving caps, minimum retained quota, or periodic transfer limits, if those rules exist.
 
-Không cộng quota CPU với quota lưu trữ chỉ vì cả hai cùng có trường `quantity`. Tương tự, quota khuyến mại không mặc nhiên có thể chuyển thành quota trả phí với thời hạn dài hơn. Loại hạn mức, thời hạn và nguồn gốc có thể là một phần của danh tính tài nguyên cần bảo toàn.
+Do not add CPU quota to storage quota just because both have a `quantity` field. Likewise, promotional quota cannot implicitly be converted into paid quota with a longer expiration. Quota type, expiration, and origin may be part of the resource identity that must be preserved.
 
-### 3.4. Một đề nghị chỉ được thực thi một lần
+### 3.4. A request is executed at most once
 
-Với một `transferId`:
+For a given `transferId`:
 
 ```text
-số lần tạo hiệu ứng chuyển đã commit <= 1
+number of committed transfer effects <= 1
 ```
 
-Bản ghi hoàn tất, hai thay đổi quota và dấu vết nghiệp vụ phải cùng phản ánh một kết quả. Không được có trạng thái `COMPLETED` khi phía nhận chưa được cộng, hoặc một lần cộng quota không truy ra được transfer tương ứng.
+The completion record, both quota changes, and the business audit trail must all reflect a single outcome. There must never be a `COMPLETED` state when the receiver has not been credited, or a quota addition that cannot be traced back to a corresponding transfer.
 
-### 3.5. Quyền và phê duyệt phải còn hợp lệ khi thực thi
+### 3.5. Permissions and approvals must still be valid at execution time
 
-Quyền tạo đề nghị không đồng nghĩa với quyền thực hiện ngay. Nội dung đã được phê duyệt phải chính là nội dung được dùng khi cập nhật quota. Nếu số lượng, nguồn, đích hoặc thuộc tính ảnh hưởng đến chính sách thay đổi, không được tái sử dụng phê duyệt cũ.
+Permission to create a request does not equate to permission to execute immediately. The approved content must be the exact content used when updating quotas. If the amount, source, destination, or policy-affecting attributes change, the old approval must not be reused.
 
-## 4. Kiểm tra quyền trên cả nguồn lẫn đích
+## 4. Checking permissions on both source and destination
 
-Một lỗi phổ biến là kiểm tra người gọi có quyền với đích rồi tin `sourceAllocationId` trong request. Kẻ tấn công có thể chọn nguồn là dự án của nhóm khác và chuyển quota về dự án mình quản lý. Chiều ngược lại cũng có rủi ro: quyền giảm quota ở nguồn chưa chắc cho phép cấp quota vào một dự án bị cấm nhận.
+A common mistake is checking whether the caller has permission on the destination and then trusting `sourceAllocationId` from the request. An attacker can pick another team's project as the source and transfer quota into a project they manage. The reverse also carries risk: permission to reduce quota at the source does not necessarily allow granting quota into a project barred from receiving.
 
-Backend cần lấy danh tính người gọi từ ngữ cảnh xác thực và tải đối tượng trong phạm vi tenant đã xác định. Không dùng `actorId`, `tenantId`, `role`, `approvedBy` hoặc `status` do client tự khai làm căn cứ cấp quyền.
+The backend must obtain the caller's identity from the authentication context and load objects within the verified tenant scope. Do not use client-supplied `actorId`, `tenantId`, `role`, `approvedBy`, or `status` as the basis for authorization.
 
-Ví dụ phân tách quyền:
+Example separation of permissions:
 
-| Hành động | Điều kiện quyền mẫu |
+| Action | Sample permission condition |
 | --- | --- |
-| Tạo đề nghị | Được đề xuất chuyển từ nguồn và được đề xuất cấp vào đích |
-| Phê duyệt | Có quyền phê duyệt cho phạm vi tài nguyên và mức chuyển tương ứng |
-| Thực thi | Được thực thi transfer cụ thể; hai allocation vẫn đủ điều kiện tại thời điểm commit |
-| Hủy | Có quyền hủy ở trạng thái hiện tại; không thể hủy transfer đã hoàn tất |
-| Đọc kết quả | Có quyền xem transfer hoặc phạm vi quản trị liên quan |
+| Create request | Allowed to propose transfers from the source and propose grants into the destination |
+| Approve | Has approval authority for the corresponding resource scope and transfer amount |
+| Execute | Allowed to execute the specific transfer; both allocations still qualify at commit time |
+| Cancel | Allowed to cancel in the current state; cannot cancel an already-completed transfer |
+| Read result | Allowed to view the transfer or the related administrative scope |
 
-Tên quyền chỉ có tính minh họa. Trong một tổ chức, người quản trị pool có thể được phép chuyển giữa các dự án mà không phải là thành viên từng dự án. Điều quan trọng là chính sách phải nêu rõ căn cứ cho cả hai phía, không suy diễn rằng một quyền chung trên endpoint đã bao phủ mọi đối tượng.
+Permission names are illustrative only. Within an organization, a pool administrator might be allowed to transfer between projects without being a member of each project. What matters is that policy explicitly defines the basis for both sides, rather than assuming a generic endpoint permission covers every object.
 
-Khi trả kết quả của một yêu cầu đã chạy trước đó, vẫn phải kiểm tra quyền đọc hiện tại. Một idempotency key bị lộ không được trở thành vé truy cập kết quả của tenant hoặc người dùng khác.
+When returning the result of a previously executed request, current read permission must still be verified. A leaked idempotency key must not become a ticket to access another tenant's or user's results.
 
-Quyền lúc tạo đề nghị có thể khác quyền lúc thực thi. Nếu quyền được lưu cùng cơ sở dữ liệu, cần phối hợp kiểm tra với phiên bản chính sách hoặc khóa thích hợp. Nếu quyền đến từ dịch vụ khác, phải xác định rõ thời hạn quyết định quyền và cách vô hiệu hóa nó; transaction trên quota không tự giải quyết việc thu hồi quyền ở hệ thống bên ngoài.
+Permissions at request creation time may differ from permissions at execution time. If permissions are stored in the same database, coordinate checks with policy versions or appropriate locks. If permissions come from another service, define the decision's validity window and how it is invalidated; a transaction on quota does not automatically address permission revocation in an external system.
 
-## 5. Vòng đời đề nghị và phê duyệt
+## 5. Request and approval lifecycle
 
-### 5.1. Trạng thái hợp lệ
+### 5.1. Valid states
 
-Một vòng đời có thể gồm:
+A lifecycle may include:
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PENDING_APPROVAL: Gửi duyệt
-    DRAFT --> APPROVED: Chính sách cho phép tự động duyệt
-    PENDING_APPROVAL --> APPROVED: Đủ phê duyệt hợp lệ
-    PENDING_APPROVAL --> REJECTED: Từ chối
-    DRAFT --> CANCELLED: Hủy
-    PENDING_APPROVAL --> CANCELLED: Hủy
-    APPROVED --> CANCELLED: Hủy trước thực thi
-    PENDING_APPROVAL --> EXPIRED: Hết thời hạn
-    APPROVED --> EXPIRED: Hết thời hạn
-    APPROVED --> COMPLETED: Chuyển nguyên tử
+    DRAFT --> PENDING_APPROVAL: Submit for approval
+    DRAFT --> APPROVED: Policy allows auto-approval
+    PENDING_APPROVAL --> APPROVED: Sufficient valid approvals
+    PENDING_APPROVAL --> REJECTED: Reject
+    DRAFT --> CANCELLED: Cancel
+    PENDING_APPROVAL --> CANCELLED: Cancel
+    APPROVED --> CANCELLED: Cancel before execution
+    PENDING_APPROVAL --> EXPIRED: Expired
+    APPROVED --> EXPIRED: Expired
+    APPROVED --> COMPLETED: Atomic transfer
     COMPLETED --> [*]
     REJECTED --> [*]
     CANCELLED --> [*]
     EXPIRED --> [*]
 ```
 
-Nhánh tự động duyệt do backend quyết định bằng chính sách. Client không được truyền `requiresApproval=false` để chọn nhánh này.
+The auto-approval branch is decided by the backend via policy. The client must not pass `requiresApproval=false` to choose this branch.
 
-Endpoint thực thi phải kiểm tra trạng thái `APPROVED` và điều kiện duyệt liên quan. Không coi việc UI đã ẩn nút là kiểm soát trạng thái. Gọi trực tiếp API, đổi thứ tự request hoặc sử dụng endpoint cũ đều phải gặp cùng quy tắc.
+The execution endpoint must verify the `APPROVED` state and related approval conditions. Do not treat hiding a button in the UI as state enforcement. Direct API calls, reordered requests, or legacy endpoints must all encounter the same rules.
 
-### 5.2. Ràng buộc phê duyệt với nội dung
+### 5.2. Binding approval to content
 
-Một đề nghị nên có dữ liệu như:
+A request should contain fields such as:
 
 ```text
 transferId, tenantId, poolId
@@ -181,62 +181,62 @@ revision, policyVersion, expiresAt
 requestedBy, state
 ```
 
-Phê duyệt phải gắn với `transferId` và `revision`, hoặc một biểu diễn nội dung chuẩn tương đương. Các trường ảnh hưởng đến quyết định duyệt phải được cố định khi gửi duyệt.
+Approval must bind to `transferId` and `revision`, or an equivalent canonical content representation. Fields affecting the approval decision must be immutable once submitted for approval.
 
-Ví dụ tấn công:
+Attack example:
 
-1. Gửi đề nghị chuyển 2 đơn vị từ A sang B.
-2. Nhận phê duyệt cho revision 1.
-3. Gọi API sửa thành 20 đơn vị hoặc đổi đích sang C.
-4. Gọi API execute với approval của revision 1.
+1. Submit a request to transfer 2 units from A to B.
+2. Obtain approval for revision 1.
+3. Call the API to edit the amount to 20 units or change the destination to C.
+4. Call the execute API with the approval from revision 1.
 
-Backend phải từ chối bước 3 đối với đề nghị đã gửi, hoặc tạo revision mới và vô hiệu hóa phê duyệt trước. Không chỉ kiểm tra trường `approved=true`.
+The backend must reject step 3 for a submitted request, or create a new revision and invalidate the prior approval. Do not merely check an `approved=true` field.
 
-Nếu áp dụng nguyên tắc người tạo không được tự duyệt, kiểm tra danh tính thực tế trên server. Việc người tạo có thêm một vai trò khác không làm mất ràng buộc tách nhiệm vụ. Các ngưỡng phê duyệt theo tổng lượng chuyển trong ngày cũng cần tính trên phạm vi liên quan và được kiểm soát đồng thời; chỉ xét từng request sẽ cho phép chia nhỏ để vượt giới hạn tổng.
+If a rule prevents creators from self-approving, check the actual identity on the server. Having an additional role does not negate separation-of-duties constraints. Approval thresholds based on daily total transfer volume must also be calculated across the relevant scope and controlled concurrently; evaluating each request in isolation allows splitting to bypass aggregate limits.
 
-### 5.3. Được duyệt chưa chắc còn đủ quota
+### 5.3. Being approved does not guarantee sufficient quota remains
 
-Giữa lúc duyệt và lúc execute, công việc mới có thể đã tiêu thụ phần khả dụng. Vì vậy, phê duyệt là sự cho phép về chính sách; nó không tự tạo ra một khoản giữ quota.
+Between approval and execution, new jobs may have consumed the free portion. Therefore, approval is a policy authorization; it does not by itself create a quota hold.
 
-Trong mô hình không giữ trước, execute phải tính lại phần khả dụng dưới cơ chế đồng bộ. Nếu thiếu, không thay đổi quota và không đánh dấu `COMPLETED`. Có thể giữ đề nghị ở `APPROVED` cho lần thử tiếp theo nếu chính sách cho phép và chưa hết hạn. Quyết định có cho thử lại hay bắt buộc tạo đề nghị mới phải được quy định rõ.
+In a model without pre-holds, execution must recompute free capacity under a synchronization mechanism. If insufficient, do not change quotas and do not mark `COMPLETED`. The request may remain in `APPROVED` for a subsequent attempt if policy permits and it has not expired. Whether retries are allowed or a new request is required must be explicitly specified.
 
-Nếu một phê duyệt bị thu hồi cùng lúc execute, hai thao tác phải tranh chấp trên cùng trạng thái hoặc phiên bản đề nghị. Trường hợp execute thắng và commit trước khi hủy có hiệu lực, thao tác hủy phải phản hồi rằng transfer đã hoàn tất; không được trả thành công hủy cho cùng một hiệu ứng đã commit.
+If an approval is revoked concurrently with execution, the two operations must contend on the same request state or revision. If execution wins and commits before cancellation takes effect, the cancel operation must respond that the transfer is already completed; never return cancellation success for an effect that has already committed.
 
-## 6. Cập nhật hai phía bằng một transaction
+## 6. Two-sided updates in a single transaction
 
-### 6.1. Những cách triển khai dễ bị khai thác
+### 6.1. Exploitable implementations
 
-Ví dụ sau không an toàn nếu hai lần lưu là hai transaction độc lập:
+The following example is unsafe if the two saves are independent transactions:
 
 ```java
-// Mã minh họa cách làm sai.
+// Illustrative example of an incorrect approach.
 if (source.getFree() >= amount) {
     source.setQuota(source.getQuota() - amount);
-    allocationRepository.save(source);       // Có thể đã commit.
+    allocationRepository.save(source);       // May have already committed.
 
     destination.setQuota(destination.getQuota() + amount);
-    allocationRepository.save(destination);  // Có thể lỗi hoặc mất kết nối.
+    allocationRepository.save(destination);  // May fail or lose connection.
 }
 ```
 
-Nếu lần lưu thứ hai thất bại sau khi lần đầu đã commit, tổng quota giảm. Nếu đảo thứ tự và cấp cho đích trước, lỗi tiếp theo có thể làm tổng quota tăng. Nếu ORM trì hoãn ghi, hành vi cụ thể khác đi, nhưng việc thiếu ranh giới transaction rõ ràng vẫn không chứng minh được tính nguyên tử.
+If the second save fails after the first commits, total quota shrinks. If the order is reversed and the destination is credited first, a subsequent failure can inflate total quota. If the ORM defers writes, specific behavior differs, yet the lack of clear transaction boundaries still fails to guarantee atomicity.
 
-Ngay cả khi đặt toàn bộ đoạn mã vào một transaction, thao tác đọc rồi kiểm tra vẫn có thể tranh chấp nếu không khóa hoặc kiểm soát phiên bản. Hai transaction cùng đọc `free=10`, cùng cho phép chuyển 8, rồi cập nhật dựa trên dữ liệu cũ. Tùy cách ghi, hệ thống có thể làm âm phần khả dụng hoặc mất một lần trừ trong khi cả hai đích đã được cộng.
+Even when placing the whole block in a single transaction, read-then-check operations can still race without locking or version control. Two transactions can both read `free=10`, both allow transferring 8, and then update based on stale data. Depending on how writes are issued, the system can drive free capacity negative or lose one subtraction while both destinations get credited.
 
-Một mutex trong một tiến trình Java cũng không đủ khi có nhiều instance, worker hoặc đường ghi dữ liệu khác.
+An in-process Java mutex is also insufficient when multiple instances, workers, or other write paths exist.
 
-### 6.2. Mô hình thực thi tối thiểu
+### 6.2. Minimal execution model
 
-Ví dụ dưới đây dùng mã giả gần Java, với các quy ước:
+The example below uses Java-like pseudocode with these conventions:
 
-- Hai allocation và đề nghị chuyển nằm trong cùng cơ sở dữ liệu giao dịch.
-- Các phương thức `lock...` lấy khóa ghi và giữ khóa đến hết transaction.
-- Mọi thao tác tăng `used`, tăng `reserved`, thay đổi quota hoặc trạng thái đối tượng đều phối hợp bằng cùng cơ chế khóa hoặc kiểm soát xung đột tương đương.
-- Luồng này **chưa dùng giữ trước cho transfer**; phần giữ trước được bổ sung ở mục 8.
-- `execute` nhận định danh đề nghị và revision kỳ vọng; số lượng, nguồn và đích được đọc từ đề nghị đã duyệt.
+- Both allocations and the transfer request reside in the same transactional database.
+- `lock...` methods acquire write locks and hold them until the transaction ends.
+- All operations that increment `used`, increment `reserved`, change quota, or alter object state coordinate via the same locking mechanism or equivalent conflict control.
+- This flow **does not yet use transfer pre-holds**; pre-holds are added in section 8.
+- `execute` takes the request identifier and expected revision; amount, source, and destination are read from the approved request.
 
 ```java
-// Mã giả: các API transaction, authorization và repository cần được hiện thực.
+// Pseudocode: transaction, authorization, and repository APIs must be implemented.
 ExecuteResult executeTransfer(ExecuteCommand command, Principal principal) {
     AuthContext auth = authenticateAndResolveTenant(principal);
     validateExecuteCommand(command);
@@ -264,7 +264,7 @@ ExecuteResult executeTransfer(ExecuteCommand command, Principal principal) {
         );
         authorization.requireCanAccessTransfer(auth, transfer);
 
-        // Một key khác vẫn không được làm cùng transfer chạy lần thứ hai.
+        // A different key still must not cause the same transfer to run a second time.
         if (transfer.isCompleted()) {
             authorization.requireCanReadResult(auth, transfer.id());
             ExecuteResult result = transfer.originalResult();
@@ -276,7 +276,7 @@ ExecuteResult executeTransfer(ExecuteCommand command, Principal principal) {
         transfer.requireApprovedAndNotExpired(transaction.currentTime());
         approvals.requireValidForCurrentRevision(transfer);
 
-        // Tất cả transfer lấy khóa allocation theo cùng thứ tự ổn định.
+        // All transfers acquire allocation locks in the same stable order.
         AllocationPair pair = allocations.lockPairInStableOrder(
             transfer.tenantId(), transfer.poolId(),
             transfer.sourceId(), transfer.destinationId()
@@ -302,7 +302,7 @@ ExecuteResult executeTransfer(ExecuteCommand command, Principal principal) {
         allocations.setQuota(source, sourceAfter);
         allocations.setQuota(destination, destinationAfter);
 
-        // Một bản ghi hiệu ứng duy nhất cho mỗi transferId.
+        // A unique effect record per transferId.
         movements.insertUniqueTransferEffect(transfer, amount);
         ExecuteResult result = transfer.completeWithResult(
             sourceAfter, destinationAfter, transaction.currentTime()
@@ -315,90 +315,90 @@ ExecuteResult executeTransfer(ExecuteCommand command, Principal principal) {
 }
 ```
 
-Chỉ trả thành công sau khi transaction đã commit. Ngoại lệ trong phép cộng chính xác, kiểm tra chính sách, ghi movement hay cập nhật trạng thái phải làm rollback toàn bộ thay đổi của transaction này.
+Return success only after the transaction has committed. Exceptions in exact arithmetic, policy checks, movement recording, or state updates must roll back every change in this transaction.
 
-`claimOrLock` cần dựa trên ràng buộc duy nhất ở cơ sở dữ liệu và cơ chế chờ hoặc xử lý xung đột. Mẫu “SELECT không thấy key, rồi INSERT” mà không có ràng buộc duy nhất vẫn cho phép hai request cùng nhận mình là request đầu tiên.
+`claimOrLock` must rely on a database unique constraint and a wait or conflict-handling mechanism. A "SELECT does not find key, then INSERT" pattern without a unique constraint still lets two requests both claim to be the first request.
 
-Các hàm kiểm tra trong ví dụ không nên gọi mạng lâu trong lúc giữ khóa. Nếu cần quyết định từ bên ngoài, phải xác định cách chuẩn bị quyết định trước, ràng buộc nó với dữ liệu và xác minh hiệu lực khi thực thi. Một lời gọi dịch vụ rời rạc không tạo ra transaction chung.
+The check functions in the example should not make long network calls while holding locks. If an external decision is needed, define how to prepare the decision beforehand, bind it to the data, and verify its validity at execution time. A separate service call does not create a shared transaction.
 
-### 6.3. Thứ tự khóa và các đường ghi liên quan
+### 6.3. Lock ordering and related write paths
 
-Khi A chuyển sang B và B chuyển sang A đồng thời, khóa theo thứ tự “nguồn rồi đích” có thể gây deadlock. Nên xác định thứ tự ổn định, chẳng hạn theo `(tenantId, poolId, allocationId)`, rồi lấy khóa theo thứ tự đó bất kể chiều chuyển.
+When A transfers to B and B transfers to A concurrently, locking in "source then destination" order can cause deadlocks. Define a stable order—such as by `(tenantId, poolId, allocationId)`—and acquire locks in that order regardless of transfer direction.
 
-Thứ tự này cần nằm trong một quy ước rộng hơn: thứ tự khóa request, transfer, allocation, bộ đếm chính sách hoặc pool phải nhất quán ở các luồng liên quan. Chỉ sắp xếp hai allocation chưa loại trừ deadlock với luồng khác lấy các loại khóa theo chiều ngược lại. Khi cơ sở dữ liệu báo deadlock hoặc xung đột cần retry, thực hiện lại **toàn bộ transaction** với cùng ý định và kiểm soát idempotency.
+This ordering must be part of a broader convention: lock ordering across requests, transfers, allocations, policy counters, or pools must be consistent across related flows. Simply sorting the two allocations does not prevent deadlocks with another flow acquiring lock types in the reverse order. When the database reports a deadlock or conflict requiring retry, re-run **the entire transaction** with the same intent and idempotency controls.
 
-Đặc biệt, luồng tạo workload cũng phải tính lại khả dụng dưới cơ chế phối hợp. Khóa transfer không ngăn một endpoint cấp phát khác tăng `used` dựa trên snapshot cũ.
+In particular, workload creation flows must also recompute free capacity under a coordinated mechanism. Locking transfers does not stop another allocation endpoint from increasing `used` based on a stale snapshot.
 
-Ví dụ A còn 10 đơn vị, hai transfer T1 và T2 cùng muốn chuyển 8:
+Example where A has 10 units free, and two transfers T1 and T2 both want to transfer 8:
 
-| Thời điểm | T1 | T2 |
+| Step | T1 | T2 |
 | --- | --- | --- |
-| 1 | Khóa A và đích của T1 | Chờ khóa A |
-| 2 | Đọc khả dụng 10, chuyển 8, commit | Tiếp tục chờ |
-| 3 | Hoàn tất | Đọc lại khả dụng 2 |
-| 4 | — | Từ chối chuyển 8, không cộng vào đích |
+| 1 | Locks A and T1's destination | Waits for lock on A |
+| 2 | Reads free = 10, transfers 8, commits | Continues waiting |
+| 3 | Completed | Re-reads free = 2 |
+| 4 | — | Rejects transferring 8, does not credit destination |
 
-Nếu áp dụng optimistic locking, mỗi cập nhật phải kiểm tra version; xung đột ở bất kỳ phía nào phải rollback cả hai phía rồi đọc và đánh giá lại. Không được chỉ retry câu lệnh cập nhật phía bị xung đột bằng giá trị đã tính trước.
+If optimistic locking is applied, every update must check the version; a conflict on either side must roll back both sides, then re-read and re-evaluate. Never retry only the conflicted side's update statement with precomputed values.
 
-Nếu chỉ thực hiện một phép trừ có điều kiện như `free >= amount` ở nguồn, vẫn cần transaction để gắn nó với phép cộng ở đích, ghi hiệu ứng và hoàn tất đề nghị.
+If performing only a conditional subtraction such as `free >= amount` at the source, a transaction is still required to tie it to the addition at the destination, movement recording, and request completion.
 
-### 6.4. Ràng buộc lưu trữ là lớp bảo vệ bổ sung
+### 6.4. Storage constraints as an additional layer of defense
 
-| Dữ liệu | Ràng buộc cần cân nhắc |
+| Data | Constraints to consider |
 | --- | --- |
-| Allocation | Đại lượng không âm; quota đủ bao phủ các phần bị ràng buộc trên cùng bản ghi |
-| Transfer | Số lượng dương; nguồn khác đích; trạng thái thuộc tập cho phép |
-| Quan hệ đối tượng | Khóa ngoại ghép hoặc kiểm tra tương đương để không tham chiếu allocation ngoài tenant và pool |
-| Request idempotency | Unique trên phạm vi đã chọn và key |
-| Movement | Unique trên định danh hiệu ứng của transfer |
-| Outbox | Định danh sự kiện duy nhất cho lần hoàn tất tương ứng |
+| Allocation | Non-negative quantities; quota sufficient to cover committed portions on the same record |
+| Transfer | Positive amount; source distinct from destination; state within allowed set |
+| Object relationships | Composite foreign keys or equivalent checks so allocations cannot be referenced outside the tenant and pool |
+| Request idempotency | Unique on the chosen scope and key |
+| Movement | Unique on the transfer's effect identifier |
+| Outbox | Unique event identifier for the corresponding completion |
 
-Không phải mọi quy tắc đều biểu diễn được bằng một `CHECK` trên một hàng. Bảo toàn tổng giữa nhiều allocation hoặc giới hạn chuyển theo ngày cần thiết kế transaction, bộ đếm hoặc cơ chế kiểm soát phù hợp. Ràng buộc cơ sở dữ liệu cũng không thay thế kiểm tra quyền theo đối tượng.
+Not every rule can be expressed by a single-row `CHECK`. Conserving totals across multiple allocations or enforcing daily transfer limits requires appropriate transactions, counters, or control mechanisms. Database constraints also do not replace object-level authorization checks.
 
-## 7. Idempotency: xử lý retry và timeout
+## 7. Idempotency: handling retries and timeouts
 
-### 7.1. Hai lớp định danh khác nhau
+### 7.1. Two distinct layers of identifiers
 
-`Idempotency-Key` đại diện cho một lần gọi có thể được gửi lại. `transferId` đại diện cho một đề nghị nghiệp vụ cụ thể. Cần cả hai vì chúng giải quyết các tình huống khác nhau:
+`Idempotency-Key` represents an invocation that may be retried. `transferId` represents a specific business request. Both are needed because they solve different scenarios:
 
-- Client gửi lại cùng lệnh tạo sau timeout: key giúp trả đúng đề nghị đã tạo, tránh sinh hai transfer.
-- Client gọi execute hai lần với hai key khác nhau: trạng thái và hiệu ứng duy nhất của `transferId` vẫn phải ngăn chuyển hai lần.
-- Client thực sự muốn tạo hai đề nghị khác nhau có cùng nội dung: hệ thống có thể cho phép nếu chính sách cho phép; không nên mặc nhiên gộp chỉ vì payload giống nhau.
+- Client resends the same create command after a timeout: the key returns the already-created request, avoiding spawning two transfers.
+- Client calls execute twice with two different keys: the state and unique effect of `transferId` must still prevent transferring twice.
+- Client genuinely wants to create two distinct requests with the same payload: the system can allow this if policy permits; it should not implicitly merge them solely because payloads match.
 
-Ở lệnh tạo, fingerprint cần bao phủ nội dung chuẩn hóa như nguồn, đích, số lượng, đơn vị và các thuộc tính ảnh hưởng nghiệp vụ. Ở lệnh execute trong ví dụ, fingerprint bao phủ `transferId` và revision kỳ vọng. Phạm vi key còn gắn tenant, người gọi và loại thao tác. Không băm nguyên văn JSON nếu hai cách biểu diễn tương đương có thể tạo ra ý nghĩa khác trong cơ chế so sánh.
+On create, the fingerprint must cover canonicalized content such as source, destination, amount, unit, and business-affecting attributes. On execute in the example, the fingerprint covers `transferId` and expected revision. Key scope also binds tenant, caller, and operation type. Do not hash raw JSON verbatim if two equivalent representations could produce different meanings in comparison.
 
-### 7.2. Quy tắc phản hồi
+### 7.2. Response rules
 
-| Tình huống | Cách xử lý mong đợi |
+| Scenario | Expected handling |
 | --- | --- |
-| Cùng key, cùng nội dung, lần trước đã commit | Kiểm tra quyền đọc rồi trả kết quả đã lưu |
-| Cùng key, nội dung khác | Từ chối do xung đột key, không thực thi nội dung mới |
-| Cùng key, request đầu đang chạy | Chờ có giới hạn hoặc trả trạng thái đang xử lý theo hợp đồng API |
-| Hai key khác nhau cùng execute một transfer | Chỉ một hiệu ứng; lời gọi còn lại nhận kết quả gốc hoặc phản hồi đã hoàn tất |
-| Kết nối mất sau commit | Lần gửi lại tìm thấy kết quả đã lưu, không chuyển tiếp lần nữa |
-| Transaction rollback trước commit | Không có hiệu ứng; có thể chạy lại sau khi đọc lại điều kiện hiện tại |
+| Same key, same payload, previous attempt committed | Check read permission, then return stored result |
+| Same key, different payload | Reject due to key conflict, do not execute new payload |
+| Same key, first request still running | Wait with a bound or return in-progress status per API contract |
+| Two different keys execute the same transfer | Only one effect; the other call receives the original result or an already-completed response |
+| Connection lost after commit | Resent request finds the stored result, does not transfer again |
+| Transaction rolls back before commit | No effect; may be re-run after re-reading current conditions |
 
-Mã giả ở mục 6 lưu kết quả thành công cùng transaction nghiệp vụ. Nếu transaction thất bại thì bản ghi claim mới trong transaction đó cũng rollback. Đây là một hợp đồng đơn giản: lỗi chưa commit có thể được đánh giá lại ở lần gọi sau. Nếu cần ghi nhớ cả lỗi để luôn trả cùng kết quả, phải thiết kế vòng đời request và transaction lưu lỗi rõ ràng, không tự suy ra rằng mẫu trên đã làm điều đó.
+The pseudocode in section 6 stores the success result in the same business transaction. If the transaction fails, the newly claimed record in that transaction also rolls back. This is a simple contract: uncommitted failures can be re-evaluated on a subsequent call. If failures must also be remembered so the same result is always returned, design the request lifecycle and failure-persisting transaction explicitly; do not assume the pattern above already does so.
 
-Kết quả lưu nên có `transferId`, trạng thái và dữ liệu phản hồi của lần thực thi gốc. Quota hiện tại có thể đã thay đổi do các nghiệp vụ sau đó; không được đọc quota mới rồi trình bày nó như snapshot của lần chuyển trước.
+The stored result should contain `transferId`, state, and response data from the original execution. Current quotas may have changed due to subsequent operations; do not read current quotas and present them as the snapshot of the previous transfer.
 
-Nếu lưu một trạng thái `PROCESSING` bằng transaction riêng để hỗ trợ tác vụ dài, cần cơ chế phục hồi worker chết, xác định chủ sở hữu và ngăn hai worker tiếp quản cùng lúc. Không xóa một bản ghi đang xử lý chỉ vì timeout rồi cho phép chạy lại mà chưa đối chiếu hiệu ứng thực tế.
+If storing a `PROCESSING` state in a separate transaction to support long-running operations, provide worker-crash recovery, owner identification, and prevention of two workers taking over simultaneously. Never delete an in-progress record merely because of a timeout and allow re-execution without reconciling the actual effect.
 
-Thời gian lưu key phải phù hợp cửa sổ retry. Khi key tạo đề nghị hết hạn, cùng payload có thể tạo đề nghị mới; nếu hợp đồng yêu cầu một tham chiếu ngoài chỉ được tạo một transfer trong suốt vòng đời nghiệp vụ, cần ràng buộc riêng trên tham chiếu đó. Idempotency có thời hạn không tự cung cấp tính duy nhất vĩnh viễn.
+Key retention duration must match the retry window. Once a create-request key expires, the same payload may create a new request; if the contract requires an external reference to create at most one transfer across its business lifecycle, add a separate constraint on that reference. Time-limited idempotency does not by itself provide permanent uniqueness.
 
-## 8. Khi cần giữ quota trước khi hoàn tất
+## 8. When quota must be held before completion
 
-Một số nghiệp vụ muốn bảo đảm nguồn còn đủ quota trong lúc chờ bước tiếp theo. Khi đó có thể tạo một hold gắn với transfer. Việc giữ phải thực hiện nguyên tử sau khi kiểm tra khả dụng, không chỉ thêm một cờ vào đề nghị.
+Some workflows need to guarantee the source still retains enough quota while awaiting the next step. In that case, a hold tied to the transfer can be created. Holding must occur atomically after checking free capacity, not merely by adding a flag to the request.
 
-Giả sử lượng chuyển là `q`, tổng hold chuyển đi hiện tại là `H`:
+Suppose the transfer amount is `q` and total current outbound holds are `H`:
 
-| Thao tác | Quota nguồn | Tổng hold nguồn | Quota đích |
+| Operation | Source quota | Total source holds | Destination quota |
 | --- | --- | --- | --- |
-| Tạo hold | Không đổi | `H + q` | Không đổi |
-| Hoàn tất từ hold đó | Giảm `q` | Giảm `q` | Tăng `q` |
-| Hủy hoặc hết hạn trước hoàn tất | Không đổi | Giảm `q` | Không đổi |
+| Create hold | Unchanged | `H + q` | Unchanged |
+| Complete from that hold | Decrease by `q` | Decrease by `q` | Increase by `q` |
+| Cancel or expire before completion | Unchanged | Decrease by `q` | Unchanged |
 
-Khi hoàn tất, phải tiêu thụ **đúng hold thuộc transfer**, cùng việc trừ quota nguồn và cộng quota đích. Với một hold đã tồn tại, phần khả dụng sau chuyển là:
+On completion, **the exact hold belonging to the transfer** must be consumed alongside subtracting source quota and adding destination quota. With an existing hold, free capacity after transfer is:
 
 ```text
 free' = (quota - q) - used - reserved - (H - q)
@@ -406,138 +406,136 @@ free' = (quota - q) - used - reserved - (H - q)
       = free
 ```
 
-Điều này giải thích vì sao không kiểm tra `free >= q` lần thứ hai để tiêu thụ chính khoản đã giữ: `free` đã loại `q` ra rồi. Thay vào đó, phải xác minh hold còn hiệu lực, đúng nguồn, đúng số lượng, đúng revision, chưa được tiêu thụ hoặc giải phóng, và các bất biến còn lại vẫn đúng.
+This explains why `free >= q` is not checked a second time to consume the already-held amount: `free` has already excluded `q`. Instead, verify that the hold is still active, matches the source, amount, and revision, has not yet been consumed or released, and that the remaining invariants still hold.
 
-Ngược lại, khi tạo hold ban đầu, phải kiểm tra phần khả dụng chưa bị giữ có đủ `q`. Không được coi một hold bất kỳ cùng số lượng là bằng chứng cho transfer hiện tại.
+Conversely, when initially creating the hold, verify that unheld free capacity is at least `q`. Never treat any arbitrary hold of the same amount as proof for the current transfer.
 
-Các ràng buộc cần có:
+Required constraints:
 
-- Một hold đang hoạt động gắn với đúng transfer và phiên bản được phép thực thi.
-- Tiêu thụ hold, giải phóng hold và thay đổi trạng thái được phối hợp trong transaction.
-- Worker hết hạn và request execute tranh chấp trên cùng hold hoặc trạng thái transfer; chỉ một nhánh được commit.
-- Sau hoàn tất, worker hết hạn không được giải phóng thêm quota khả dụng lần nữa.
-- Hủy chỉ giải phóng hold, không cộng lại quota nguồn nếu quota chưa từng bị trừ.
+- An active hold is tied to the exact transfer and authorized revision.
+- Hold consumption, hold release, and state changes are coordinated inside a transaction.
+- The expiration worker and the execute request contend on the same hold or transfer state; only one branch commits.
+- After completion, the expiration worker must not release free quota a second time.
+- Cancellation only releases the hold; it does not add back source quota if quota was never subtracted.
 
-Thời điểm hết hạn phải dựa trên đồng hồ phía server hoặc nguồn thời gian được quy định, không nhận `now` của client. Nếu hệ thống ghi tổng hold trên allocation, việc giải phóng khi hết hạn phải cập nhật tổng đó nhất quán. Chỉ xóa một bản ghi cache bằng TTL không chứng minh được quota đã được giải phóng đúng.
+Expiration time must be based on a server-side clock or designated time source, not a client-supplied `now`. If the system tracks total holds on the allocation, releasing upon expiration must update that total consistently. Merely deleting a cache record via TTL does not prove quota was released properly.
 
-Hold cũng là tài nguyên có thể bị lạm dụng. Người dùng có thể tạo hàng nghìn đề nghị chưa hoàn tất để khóa toàn bộ phần còn trống. Cần thời hạn giữ, giới hạn số lượng và tổng lượng đang giữ theo phạm vi phù hợp, cùng quyền tạo hold. Có thể chọn chỉ giữ sau khi đủ phê duyệt nếu điều đó phù hợp trải nghiệm nghiệp vụ.
+Holds are also a resource susceptible to abuse. Users could create thousands of incomplete requests to lock up all free capacity. Set hold durations, limits on count and total held quantity within appropriate scopes, and hold-creation permissions. Optionally hold only after full approval if that fits the business experience.
 
-## 9. Sự kiện, hệ thống ngoài và chuyển ngược
+## 9. Events, external systems, and reverse transfers
 
-### 9.1. Phát sự kiện sau chuyển
+### 9.1. Emitting events after transfer
 
-Sau khi hoàn tất, hệ thống có thể cần cập nhật báo cáo hoặc thông báo dịch vụ khác. Nếu commit quota rồi mới gửi sự kiện trực tiếp, tiến trình chết giữa hai bước có thể làm mất sự kiện. Nếu gửi trước commit, consumer có thể nhận một transfer sau đó bị rollback.
+After completion, the system may need to update reports or notify other services. If quota commits first and the event is sent directly afterward, a process crash between the two steps can lose the event. If sent before commit, a consumer might receive a transfer that subsequently rolls back.
 
-Một cách triển khai là ghi outbox trong cùng transaction với transfer. Worker đọc outbox và phát sự kiện sau commit. Vì việc gửi có thể lặp lại, consumer phải xử lý trùng dựa trên định danh sự kiện hoặc định danh hiệu ứng.
+One implementation writes to an outbox in the same transaction as the transfer. A worker reads the outbox and emits events after commit. Because delivery may repeat, consumers must deduplicate using the event identifier or effect identifier.
 
-Trong mô hình ở mục 6, sự kiện hoàn tất chỉ thông báo kết quả: quota đích đã được cộng trong transaction gốc. Consumer không được cộng lại quota đích khi nhận sự kiện. Nếu thiết kế phân tán giao việc cộng quota cho consumer thì cần một mô hình ownership và trạng thái khác, không ghép hai cách một cách tùy tiện.
+In the model in section 6, the completion event only reports the outcome: the destination quota was already credited in the original transaction. Consumers must not credit the destination quota again upon receiving the event. If a distributed design delegates crediting quota to a consumer, a different ownership and state model is needed; do not arbitrarily mix the two approaches.
 
-### 9.2. Hai cơ sở dữ liệu không tự có tính nguyên tử chung
+### 9.2. Two databases do not automatically share atomicity
 
-Nếu nguồn và đích thuộc hai hệ thống không có transaction chung, không thể bọc hai lời gọi HTTP trong một annotation transaction rồi coi đó là chuyển nguyên tử.
+If source and destination belong to two systems without a shared transaction, wrapping two HTTP calls in a transaction annotation does not make it an atomic transfer.
 
-Cần một giao thức nghiệp vụ, ví dụ giữ ở nguồn, ghi nhận lượng đang chuyển trong một tài khoản trung gian, cấp ở đích bằng lệnh có định danh duy nhất và xác nhận kết quả. Khi mô hình hóa lượng đang chuyển, bất biến có thể là:
+A business protocol is needed—for example, holding at the source, recording the in-transit amount in an intermediary account, granting at the destination via a command with a unique identifier, and confirming the outcome. When modeling the in-transit amount, the invariant can be:
 
 ```text
-quota nguồn + lượng đang chuyển + quota đích = tổng được quản lý
+source quota + in-transit amount + destination quota = managed total
 ```
 
-Phải xác định nguồn dữ liệu có thẩm quyền cho từng lượng và quy tắc chuyển quyền sở hữu giữa các bước. Không cộng đồng thời một lượng vào cả quota đích và lượng đang chuyển khi tính tổng logic. Các bản sao dùng cho báo cáo có thể cập nhật chậm; chúng không nên được dùng như quyết định cấp phát có hiệu lực.
+Define the authoritative data source for each quantity and ownership transition rules between steps. Do not count an amount in both the destination quota and the in-transit amount simultaneously when computing the logical total. Reporting replicas may lag; they should not be used for authoritative allocation decisions.
 
-Các lệnh và xác nhận có thể bị gửi lại, vì vậy mỗi bước cần chống tạo hiệu ứng trùng. Khi nguồn timeout lúc gọi đích, kết quả là **chưa biết**, không mặc nhiên là thất bại. Nếu hoàn quota về nguồn trong khi đích thực tế đã cấp thành công, tổng quota sử dụng được sẽ tăng.
+Commands and confirmations can be resent, so each step must prevent duplicate effects. When the source times out while calling the destination, the outcome is **unknown**, not implicitly failed. Returning quota to the source when the destination actually succeeded will increase total usable quota.
 
-Một saga cần quy định trạng thái trung gian, cách tra cứu kết quả theo định danh, cách tiếp tục hoặc bù trừ, cùng đối soát các bước treo. Bù trừ cũng là thao tác nghiệp vụ có thể thất bại; nó không tương đương rollback của transaction cơ sở dữ liệu. Nếu bài toán chưa cần chuyển khác hệ thống, giới hạn chuyển trong cùng miền giao dịch thường giúp các bất biến rõ ràng hơn.
+A saga must specify intermediate states, how to query outcomes by identifier, how to resume or compensate, and reconciliation for stuck steps. Compensation is also a business operation that can fail; it is not equivalent to a database transaction rollback. If the problem does not yet require cross-system transfers, confining transfers within the same transactional domain generally keeps invariants clearer.
 
-### 9.3. Chuyển ngược không phải sửa lịch sử
+### 9.3. Reverse transfer is not rewriting history
 
-Sau khi transfer đã `COMPLETED`, không đổi nó về `CANCELLED` và sửa quota trực tiếp để che mất hiệu ứng. Nếu nghiệp vụ cho phép hoàn chuyển, tạo một transfer mới theo chiều ngược, tham chiếu transfer gốc và áp dụng quyền, phê duyệt, khả dụng hiện tại.
+After a transfer is `COMPLETED`, do not change it to `CANCELLED` and directly edit quotas to hide the effect. If business rules allow reversal, create a new transfer in the reverse direction referencing the original transfer, applying current permissions, approvals, and free capacity.
 
-Ví dụ B đã dùng phần quota vừa nhận để chạy workload. Một lệnh hoàn chuyển cưỡng ép có thể làm quota của B thấp hơn phần đang dùng. Trường hợp này cần quy trình thu hồi hoặc xử lý ngoại lệ riêng, không thể luôn trừ lại đúng lượng ban đầu ngay lập tức.
+For example, B may have already used the newly received quota to run workloads. A forced reversal could drop B's quota below its active usage. This case requires a dedicated revocation or exception-handling workflow; the original amount cannot always be subtracted back immediately.
 
-## 10. Các tình huống lạm dụng cần kiểm thử
+## 10. Abuse scenarios to test
 
-Kiểm thử phải quan sát trạng thái lưu trữ sau commit hoặc rollback, không chỉ mã HTTP. Với mô hình cùng cơ sở dữ liệu, kiểm tra cả quota hai phía, trạng thái transfer, movement và kết quả idempotency.
+Tests must inspect persisted state after commit or rollback, not just HTTP status codes. For the single-database model, verify both sides' quotas, transfer state, movements, and idempotency results.
 
-| Tình huống | Kết quả bắt buộc |
+| Scenario | Required outcome |
 | --- | --- |
-| Chuyển hợp lệ 8 đơn vị khi nguồn còn 10 | Nguồn giảm 8, đích tăng 8, tổng không đổi, một hiệu ứng |
-| Số lượng bằng 0, âm, sai đơn vị hoặc vượt giới hạn kiểu số | Từ chối trước khi tạo hiệu ứng; không đổi quota |
-| Nguồn trùng đích | Từ chối, không dùng nó để tiêu thụ phê duyệt hay làm sai thống kê chuyển |
-| Chuyển 12 khi quota là 60 nhưng khả dụng chỉ 10 | Từ chối; phần đang dùng và giữ cho công việc vẫn được bảo toàn |
-| Chọn nguồn thuộc tenant khác hoặc dự án không có quyền | Từ chối theo quyền và phạm vi đối tượng; không rò rỉ dữ liệu vượt quyền |
-| Có quyền ở nguồn nhưng đích bị cấm nhận | Từ chối; không chỉ kiểm tra một phía |
-| Gọi execute khi còn `DRAFT` hoặc `PENDING_APPROVAL` | Không tạo movement, không đổi quota |
-| Duyệt revision 1 rồi sửa lượng hoặc đích | Không thực thi revision mới bằng phê duyệt cũ |
-| Tự duyệt khi chính sách yêu cầu người khác | Từ chối dù người gọi có nhiều vai trò |
-| Hai transfer đồng thời cùng chuyển 8 từ nguồn còn 10 | Tối đa một transfer hoàn tất; transfer còn lại không được cộng vào đích |
-| Workload tăng phần sử dụng cùng lúc transfer giảm quota | Kết quả cuối vẫn bao phủ toàn bộ used, reserved và hold hợp lệ |
-| Cùng key và cùng payload sau khi mất phản hồi | Trả kết quả gốc; không thêm hiệu ứng |
-| Cùng key nhưng đổi transfer hoặc revision | Từ chối xung đột, không chạy lệnh mới |
-| Hai key khác nhau cùng execute một transfer | Chỉ một movement và một lần cập nhật hai phía |
-| Gây lỗi sau bước cập nhật nguồn, trước bước cập nhật đích | Rollback nguồn, đích, trạng thái, movement và request thành công chưa commit |
-| Hủy hoặc hết hạn đồng thời với execute | Chỉ một kết cục hợp lệ; không vừa giải phóng hold vừa hoàn tất |
-| Chạy worker hết hạn hai lần cho cùng hold | Chỉ giải phóng một lần |
-| Phát hoặc nhận lại sự kiện hoàn tất | Không cộng quota thêm lần nữa |
-| Chia nhỏ nhiều transfer để vượt tổng giới hạn theo kỳ | Giới hạn tổng vẫn được thực thi khi các request chạy đồng thời |
+| Valid transfer of 8 units when source has 10 free | Source decreases by 8, destination increases by 8, total unchanged, one effect |
+| Amount is 0, negative, wrong unit, or overflows numeric type | Rejected before producing any effect; quotas unchanged |
+| Source equals destination | Rejected; not used to consume approvals or skew transfer statistics |
+| Transfer 12 when quota is 60 but free is only 10 | Rejected; used and job-reserved portions remain intact |
+| Selecting a source from another tenant or an unauthorized project | Rejected per permissions and object scope; no unauthorized data leakage |
+| Authorized on source but destination is barred from receiving | Rejected; do not check only one side |
+| Calling execute while still `DRAFT` or `PENDING_APPROVAL` | No movement created, quotas unchanged |
+| Approve revision 1 then edit amount or destination | Cannot execute the new revision using the old approval |
+| Self-approve when policy requires another person | Rejected even if the caller holds multiple roles |
+| Two concurrent transfers both move 8 from a source with 10 free | At most one transfer completes; the other must not credit the destination |
+| Workload increases usage while transfer reduces quota | Final outcome still covers all valid used, reserved, and held amounts |
+| Same key and same payload after losing response | Returns original result; no extra effect |
+| Same key but changed transfer or revision | Conflict rejected, new command not executed |
+| Two different keys execute the same transfer | Only one movement and one two-sided update |
+| Inject fault after source update, before destination update | Source, destination, state, movement, and success request record roll back uncommitted |
+| Cancel or expire concurrently with execute | Only one valid outcome; cannot both release hold and complete |
+| Run expiration worker twice for the same hold | Released only once |
+| Re-emit or re-consume completion event | Quota is not credited again |
+| Split into multiple transfers to bypass periodic total limits | Aggregate limit is still enforced when requests run concurrently |
 
-Với kiểm thử đồng thời, cần chủ động tạo điểm giao nhau để hai transaction cùng muốn sử dụng một nguồn. Chỉ gửi tuần tự hai request không chứng minh đã xử lý race condition. Mỗi lần kiểm thử nên sử dụng dữ liệu riêng và xác nhận bất biến cuối cùng, thay vì mặc định request nào phải thắng.
+For concurrency tests, actively create contention points so two transactions compete for the same source. Sending two requests sequentially does not prove race conditions are handled. Each test should use isolated data and assert final invariants rather than assuming which request must win.
 
-Khi mô phỏng lỗi, phân biệt hai vị trí:
+When simulating faults, distinguish two positions:
 
-- **Trước commit:** không tồn tại hiệu ứng hoàn tất; tất cả ghi trong transaction phải rollback.
-- **Sau commit, trước khi client nhận phản hồi:** hiệu ứng đã tồn tại; retry phải lấy lại kết quả đó.
+- **Before commit:** no completion effect exists; all writes in the transaction must roll back.
+- **After commit, before the client receives the response:** the effect already exists; retries must retrieve that result.
 
-Nếu dùng hold hoặc quy trình nhiều hệ thống, bổ sung kiểm thử phục hồi sau khi worker chết tại từng ranh giới trạng thái. Việc hệ thống cuối cùng hội tụ cần được kiểm tra cùng điều kiện không cấp khả dụng vượt mức trong quá trình phục hồi.
+If using holds or multi-system workflows, add recovery tests after worker crashes at every state boundary. Eventual convergence must be verified alongside the condition that excess free capacity is never granted during recovery.
 
-## 11. Theo dõi và đối soát
+## 11. Monitoring and reconciliation
 
-Một transfer hoàn tất nên truy được ít nhất:
+A completed transfer should trace at least:
 
-- Định danh transfer, revision và định danh hiệu ứng.
-- Tenant, pool, loại tài nguyên, đơn vị, nguồn, đích và số lượng.
-- Người yêu cầu, người duyệt, căn cứ chính sách và chủ thể thực thi nếu khác nhau.
-- Thời điểm duyệt, thời điểm commit và snapshot hoặc tham chiếu movement cần thiết để giải thích thay đổi.
-- Correlation ID cho request và sự kiện liên quan.
+- Transfer identifier, revision, and effect identifier.
+- Tenant, pool, resource type, unit, source, destination, and amount.
+- Requester, approver, policy basis, and executing subject if different.
+- Approval timestamp, commit timestamp, and snapshots or movement references needed to explain the change.
+- Correlation ID for the request and related events.
 
-Không ghi access token hoặc bí mật xác thực vào audit log. Quyền xem log cũng phải phù hợp phạm vi tenant. Với request bị từ chối, ghi lý do đủ phục vụ điều tra nhưng không trả toàn bộ thông tin đối tượng ngoài quyền trong thông báo lỗi.
+Do not record access tokens or authentication secrets in audit logs. Log read permissions must also match tenant scope. For rejected requests, record enough reason for investigation without returning full details of unauthorized objects in error messages.
 
-Các tín hiệu đáng theo dõi gồm: số lần từ chối do vượt khả dụng, thử nguồn hoặc đích ngoài quyền, xung đột key với payload khác, nhiều đề nghị sát ngưỡng duyệt, lượng hold kéo dài và transfer trung gian quá hạn.
+Signals worth monitoring include: rejections due to insufficient free capacity, attempts targeting unauthorized sources or destinations, key conflicts with differing payloads, clusters of requests just below approval thresholds, long-lived holds, and overdue in-transit transfers.
 
-Đối soát có thể kiểm tra:
+Reconciliation can verify:
 
 ```text
-Mọi allocation đều đủ bao phủ used + reserved + outboundHeld.
-Tổng quota và phần chưa phân bổ khớp mô hình pool.
-Mỗi transfer COMPLETED có đúng một hiệu ứng tương ứng.
-Mỗi hold đã tiêu thụ hoặc giải phóng khớp trạng thái cuối của nó.
-Các sự kiện hoàn tất có thể truy về hiệu ứng đã commit.
+Every allocation sufficiently covers used + reserved + outboundHeld.
+Total quota and unallocated portion match the pool model.
+Every COMPLETED transfer has exactly one corresponding effect.
+Every consumed or released hold matches its final state.
+Completion events can be traced back to committed effects.
 ```
 
-Đối soát là cơ chế phát hiện và phục hồi bổ sung. Một cảnh báo sau vài phút không thay thế điều kiện chặn việc lấy quá phần khả dụng ngay khi commit. Khi phát hiện lệch, không tự sửa bằng cách cộng quota theo một snapshot có thể đã lỗi thời; cần xác định hiệu ứng đã xảy ra và thực hiện điều chỉnh có dấu vết.
+Reconciliation is an additional detection and recovery mechanism. An alert a few minutes later does not replace blocking over-allocation right at commit time. When discrepancies are detected, do not auto-fix by adding quota based on a potentially stale snapshot; identify what effects actually occurred and perform audited adjustments.
 
-## 12. Ví dụ xuyên suốt và câu hỏi tự kiểm tra
+## 12. End-to-end example and self-check questions
 
-Với dữ liệu A và B ở mục 2, một lần chuyển an toàn có thể diễn ra như sau:
+Using data A and B from section 2, a safe transfer proceeds as follows:
 
-1. Người dùng được xác thực tạo đề nghị chuyển 8 đơn vị từ A sang B với key tạo `create-01`.
-2. Backend xác định phạm vi tenant, kiểm tra quyền ở cả hai phía và lưu revision 1.
-3. Người có thẩm quyền duyệt đúng revision 1; chưa có quota nào được dịch chuyển.
-4. Lệnh execute khóa đề nghị và hai allocation, kiểm tra lại trạng thái, quyền và khả dụng.
-5. Cùng transaction, quota A thành 52, quota B thành 48, transfer thành `COMPLETED`, movement và kết quả request được lưu.
-6. Client mất phản hồi và gửi lại cùng key execute. Backend trả kết quả gốc sau kiểm tra quyền đọc; quota vẫn là 52 và 48 nếu chưa có nghiệp vụ khác.
-7. Một transfer khác muốn tiếp tục chuyển 8 từ A bị từ chối vì A chỉ còn 2 đơn vị khả dụng.
+1. An authenticated user creates a request to transfer 8 units from A to B with creation key `create-01`.
+2. The backend resolves the tenant scope, verifies permissions on both sides, and saves revision 1.
+3. An authorized approver approves revision 1; no quota has moved yet.
+4. The execute command locks the request and both allocations, re-checking state, permissions, and free capacity.
+5. In the same transaction, A's quota becomes 52, B's quota becomes 48, transfer becomes `COMPLETED`, and the movement and request result are persisted.
+6. The client loses the response and retries with the same execute key. The backend returns the original result after checking read permission; quotas remain 52 and 48 if no other operations occurred.
+7. Another transfer attempting to move 8 more from A is rejected because A now has only 2 units free.
 
-Các câu hỏi cần trả lời được trước khi triển khai:
+Questions to answer before implementation:
 
-- Trường nào biểu diễn phần đang sử dụng, giữ cho công việc và giữ chuyển đi? Có bị tính hai lần không?
-- Quyền nào cho phép lấy quota ở nguồn và quyền nào cho phép cấp vào đích?
-- Phê duyệt gắn với phiên bản nào, và điều gì xảy ra khi quyền hoặc chính sách thay đổi?
-- Tất cả đường tăng sử dụng hoặc giảm quota có cùng cơ chế kiểm soát xung đột không?
-- Nếu tiến trình chết sau commit, request tiếp theo tìm được kết quả ở đâu?
-- Khi hai key khác nhau cùng execute một transfer, điều gì chặn hiệu ứng thứ hai?
-- Nếu có hold, nhánh execute và nhánh hết hạn được phân xử như thế nào?
-- Nếu hai phía ở hai hệ thống, lượng đang chuyển thuộc về ai và ai có quyền quyết định cấp khả dụng?
+- Which fields represent active usage, job reservations, and outbound transfer holds? Could anything be double-counted?
+- Which permission allows taking quota from the source and which allows granting into the destination?
+- Which revision is approval bound to, and what happens when permissions or policies change?
+- Do all paths that increase usage or decrease quota share the same conflict-control mechanism?
+- If the process crashes after commit, where does the next request find the result?
+- When two different keys execute the same transfer, what blocks the second effect?
+- If holds exist, how are the execute branch and expiration branch arbitrated?
+- If the two sides live in different systems, who owns the in-transit amount and who has authority to grant availability?
 
-Allocation transfer được bảo vệ khi các quy tắc về lượng, quyền, trạng thái và hiệu ứng được kiểm tra tại cùng ranh giới thực thi thích hợp. Tính đúng đắn cần được giữ cả khi người gọi cố đổi thứ tự bước, gửi đồng thời hoặc phát lại yêu cầu sau một kết quả chưa rõ.
-
-
+Allocation transfers are protected when quantity, authorization, state, and effect rules are enforced at the appropriate execution boundary. Correctness must hold even when callers attempt to reorder steps, send concurrent requests, or replay requests after an ambiguous outcome.

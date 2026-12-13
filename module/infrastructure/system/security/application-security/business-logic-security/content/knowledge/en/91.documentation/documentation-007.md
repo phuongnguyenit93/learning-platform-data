@@ -1,171 +1,171 @@
-# Lịch sử thay đổi quy tắc nghiệp vụ (Rule change history)
+# Rule change history
 
-Trong chương **Documentation** của module bảo vệ logic nghiệp vụ, **rule change history** là hồ sơ có cấu trúc về việc một quy tắc đã thay đổi như thế nào, vì sao thay đổi, ai có thẩm quyền chấp thuận, áp dụng cho phạm vi nào và từ mốc nào. Lịch sử này giúp giải thích một quyết định nghiệp vụ trong quá khứ mà không phải suy đoán từ code hoặc cấu hình hiện tại.
+In the **Documentation** chapter of the business logic protection module, **rule change history** is a structured record of how a rule changed, why it changed, who had authority to approve it, which scope it applies to, and from which milestone. This history helps explain a past business decision without guessing from current code or configuration.
 
-Đối với business logic security, việc đổi hạn mức, quyền theo đối tượng, số bước phê duyệt, state machine hoặc semantics idempotency đều có thể làm thay đổi hành động nào được phép. Nếu không giữ được lịch sử và liên kết tới quyết định thực thi, đội phát triển khó phân biệt một giao dịch hợp lệ theo chính sách cũ với hành động đã bỏ qua kiểm soát, hoặc một thay đổi chính sách với một lỗi hiện thực.
+For business logic security, changing limits, object-level permissions, approval step counts, state machines, or idempotency semantics can all alter which actions are allowed. Without preserving history and links to execution decisions, developers struggle to distinguish a transaction valid under an old policy from an action that bypassed controls, or a policy change from an implementation bug.
 
-Bài học dùng chính sách số người phê duyệt khoản hoàn tiền làm ví dụ tổng hợp. Các thời điểm, định danh, ngưỡng và phiên bản bên dưới phục vụ minh họa; chúng không phải chính sách bắt buộc cho mọi hệ thống tài chính. Các quyết định thay đổi thực tế cần do chủ thể nghiệp vụ có thẩm quyền xác nhận.
+This lesson uses a refund approver-count policy as a composite example. The timestamps, identifiers, thresholds, and versions below serve as illustrations; they are not mandatory policies for every financial system. Actual change decisions must be confirmed by an authorized business owner.
 
-## 1. Lịch sử quy tắc cần trả lời những câu hỏi nào?
+## 1. What questions must rule history answer?
 
-### 1.1. Từ một dòng changelog đến một quyết định có thể tái hiện
+### 1.1. From a changelog line to a reproducible decision
 
-Một dòng “đã tăng cường kiểm soát hoàn tiền” chưa đủ. Hồ sơ cần trả lời:
+A line saying "strengthened refund controls" is insufficient. The record must answer:
 
-- Quy tắc nào thay đổi, phiên bản trước và sau là gì?
-- Nội dung bắt buộc thay đổi ở đâu; những điều kiện nào tiếp tục áp dụng?
-- Thay đổi nhằm xử lý rủi ro, yêu cầu nghiệp vụ hoặc sai lệch nào?
-- Ai đề xuất, ai phê duyệt và ai/cơ chế nào kích hoạt?
-- Phạm vi là tenant, loại tài khoản, currency, kênh hay action nào?
-- Mốc nào chọn phiên bản: tạo intent, duyệt, chấp nhận thực hiện hay phát lệnh?
-- Intent đang xử lý, approval cũ, retry và callback được tiếp tục thế nào?
-- Release, cấu hình, schema, bằng chứng và test nào hỗ trợ việc triển khai?
-- Nếu cần dừng/rollback, điều kiện và hậu quả dữ liệu được xử lý ra sao?
+- Which rule changed, and what were the prior and new versions?
+- Where did mandatory content change; which conditions continue to apply?
+- Which risk, business requirement, or discrepancy did the change address?
+- Who proposed, who approved, and who/what mechanism activated it?
+- What is the scope: which tenant, account type, currency, channel, or action?
+- Which milestone selects the version: intent creation, approval, execution acceptance, or command dispatch?
+- How do in-flight intents, old approvals, retries, and callbacks continue?
+- Which release, config, schema, evidence, and tests support deployment?
+- If stopping/rolling back is needed, how are conditions and data consequences handled?
 
-Lịch sử tốt cho phép đi từ **một action cụ thể → phiên bản quy tắc đã áp dụng → căn cứ chọn phiên bản → nội dung được chấp thuận → hiện thực và bằng chứng tương ứng**.
+Good history lets you trace from **a concrete action → applied rule version → version selection basis → approved content → corresponding implementation and evidence**.
 
-### 1.2. Không thay thế các nguồn lịch sử khác
+### 1.2. Do not substitute for other history sources
 
-| Nguồn | Nội dung chính | Điều không thể tự suy ra |
+| Source | Primary content | What cannot be inferred automatically |
 |---|---|---|
-| Rule catalog | Ý nghĩa và cấu trúc quy tắc ở các phiên bản được quản lý | Chưa cho biết một action thực tế đã dùng phiên bản nào |
-| Rule change history | Chênh lệch, lý do, thẩm quyền, hiệu lực và cách chuyển tiếp | Chưa chứng minh mọi node đã thực thi đúng phiên bản |
-| Deployment history | Phần mềm nào được đưa lên phạm vi nào | Deploy code hỗ trợ chưa đồng nghĩa policy đã kích hoạt |
-| Configuration history | Tham số/cấu hình thay đổi thế nào | Một diff không tự chứng minh thay đổi đã được phép |
-| Business audit | Subject, đối tượng, quyết định và hiệu ứng của action cụ thể | Log `ALLOW` chưa chứng minh quy tắc áp dụng đúng hoặc đầy đủ |
-| Hồ sơ quyết định thiết kế | Vì sao chọn một cách bảo vệ và đánh đổi nào | Không thay thế kiểm thử và bằng chứng vận hành |
+| Rule catalog | Meaning and structure of rules across managed versions | Does not yet tell which version a real action actually used |
+| Rule change history | Diff, rationale, authority, effectiveness, and transition rules | Does not prove every node enforced the exact version |
+| Deployment history | Which software was deployed to which scope | Deploying supporting code does not mean the policy activated |
+| Configuration history | How parameters/configs changed | A diff does not itself prove the change was authorized |
+| Business audit | Subject, object, decision, and effect of a specific action | An `ALLOW` log does not prove the right or full rule was applied |
+| Design decision records | Why a defense was chosen and trade-offs | Does not replace tests and operational evidence |
 
-Liên kết các nguồn bằng định danh và phiên bản thay vì chép một bản tóm tắt rồi làm mất đường truy về bằng chứng gốc.
+Link sources by identifiers and versions instead of copying a summary and losing the trace back to primary evidence.
 
-## 2. Phân biệt thay đổi nghiệp vụ với sửa lỗi hiện thực
+## 2. Distinguishing business changes from implementation bug fixes
 
-### 2.1. Các loại thay đổi cần ghi nhận khác nhau
+### 2.1. Different change types must be recorded differently
 
-| Loại | Ví dụ | Điều cần mô tả |
+| Type | Example | What must be described |
 |---|---|---|
-| Thay đổi chính sách | Giảm ngưỡng cần hai người duyệt từ trên 50.000 xuống trên 30.000 VND | Hành vi được phép mới, mốc hiệu lực, phạm vi và chuyển tiếp |
-| Bổ sung quy tắc | Yêu cầu quyền theo đối tượng cho một nghiệp vụ mới | Mục tiêu, action/resource, nguồn dữ liệu và đường thực thi |
-| Sửa lỗi hiện thực | Code chỉ kiểm tra `APPROVED`, bỏ qua ràng buộc snapshot vốn đã bắt buộc | Quy tắc đúng đã tồn tại, release sửa lỗi và tập action có thể vi phạm |
-| Thay đổi kỹ thuật | Đổi từ khóa hàng sang cập nhật có điều kiện nhưng giữ cùng bất biến | Bằng chứng semantics không đổi, test đồng thời và ranh giới transaction |
-| Làm rõ tài liệu | Bổ sung ví dụ bằng ngưỡng, không đổi ý nghĩa đã được phê chuẩn | Phần được làm rõ và căn cứ rằng không có thay đổi chính sách |
-| Sửa hồ sơ lịch sử | Bổ sung một bản ghi kích hoạt bị ghi nhận muộn | Thời điểm sự kiện thực, thời điểm bổ sung và nguồn xác minh |
+| Policy change | Lowering two-approver threshold from above 50,000 to above 30,000 VND | New permitted behavior, effective milestone, scope, and transition |
+| Rule addition | Requiring object-level permission for a new business operation | Purpose, action/resource, data sources, and enforcement paths |
+| Implementation bug fix | Code checked only `APPROVED`, skipping snapshot binding that was already mandatory | Existing correct rule, fix release, and set of potentially violating actions |
+| Technical change | Switching from row locks to conditional updates while preserving the same invariant | Evidence of unchanged semantics, concurrency tests, and transaction boundaries |
+| Documentation clarification | Adding threshold-boundary examples without changing approved meaning | Clarified section and basis that no policy change occurred |
+| Historical record correction | Adding a late-recorded activation event | Actual event timestamp, recording timestamp, and verification source |
 
-Không biến mọi bug thành “quy tắc cũ cho phép”. Nếu chính sách đã yêu cầu approval khớp amount nhưng code bỏ qua, giao dịch sai amount có thể đã vi phạm ngay ở thời điểm ấy. Release vá lỗi không phải mốc mà hành vi sai mới bắt đầu bị cấm.
+Do not turn every bug into "the old rule allowed it." If policy already required approvals to match the amount yet code skipped it, wrong-amount transactions may have violated policy right then. The patch release is not the milestone when bad behavior first became forbidden.
 
-Ngược lại, nếu một ngưỡng mới chỉ được áp dụng từ hôm nay, không tự dùng ngưỡng ấy để gắn nhãn vi phạm cho mọi giao dịch trước đó. Cần xét đúng hợp đồng đã có hiệu lực cùng các kiểm soát bắt buộc khác.
+Conversely, if a new threshold takes effect only starting today, do not retroactively use that threshold to label all prior transactions as violations. Evaluate against the exact contract effective at that time alongside other mandatory controls.
 
-### 2.2. Giữ riêng ý nghĩa, tham số và hiện thực
+### 2.2. Keeping meaning, parameters, and implementation separate
 
-Một thay đổi có thể tác động đồng thời nhiều lớp:
+One change can affect multiple layers simultaneously:
 
 ```text
-rule ID và rule version:        ý nghĩa điều kiện bắt buộc
-policy/config version:         giá trị và phạm vi áp dụng
-schema/snapshot version:       cách biểu diễn dữ liệu để đánh giá
-code release:                  hiện thực đọc và thực thi các phiên bản đó
-activation event:              xác nhận áp dụng trong phạm vi thực tế
-business decision reference:   action nào đã dùng tổ hợp tương ứng
+rule ID and rule version:        meaning of mandatory conditions
+policy/config version:         applied values and scope
+schema/snapshot version:       how data is represented for evaluation
+code release:                  implementation reading and enforcing those versions
+activation event:              confirmation of application in actual scope
+business decision reference:   which action used the corresponding combination
 ```
 
-Không dùng duy nhất Git commit hoặc một số release để thay thế tất cả các lớp. Một release có thể hỗ trợ nhiều policy; một policy có thể được kích hoạt theo tenant vào các thời điểm khác nhau.
+Do not use a bare Git commit or release number to replace all layers. One release can support multiple policies; one policy can be activated per tenant at different times.
 
-## 3. Chốt các loại thời gian và phạm vi hiệu lực
+## 3. Pinning down time types and effective scope
 
-### 3.1. Những mốc thường bị nhầm
+### 3.1. Commonly confused milestones
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 |---|---|
-| `proposedAt` | Thay đổi được đề xuất |
-| `approvedAt` | Chủ thể có thẩm quyền chấp thuận thay đổi |
-| `deployedAt` | Code/cấu hình hỗ trợ đã được đưa tới phạm vi triển khai |
-| `effectiveFrom` | Mốc bắt đầu hiệu lực theo hợp đồng đã chọn |
-| `decisionAt` | Mốc đánh giá được lưu với quyết định nghiệp vụ |
-| `committedAt` | Mốc thay đổi local commit, theo cơ chế quan sát có sẵn |
-| `recordedAt` | Hồ sơ lịch sử được ghi vào hệ thống quản lý |
-| `observedAt` | Một nguồn bằng chứng được quan sát/thu thập |
+| `proposedAt` | Change was proposed |
+| `approvedAt` | Authorized party approved the change |
+| `deployedAt` | Supporting code/config reached the deployment scope |
+| `effectiveFrom` | Start of effectiveness per chosen contract |
+| `decisionAt` | Evaluation milestone stored with the business decision |
+| `committedAt` | Local change commit milestone, per available observation mechanism |
+| `recordedAt` | Historical record written to the management system |
+| `observedAt` | An evidence source was observed/collected |
 
-Đề xuất được duyệt chưa có nghĩa đã triển khai; triển khai xong chưa có nghĩa đã kích hoạt. `recordedAt` cũng không tự là thời điểm quy tắc bắt đầu có hiệu lực.
+An approved proposal does not mean deployed; deployed does not mean activated. `recordedAt` is also not automatically the time the rule began taking effect.
 
-Nêu rõ múi giờ và semantics của cửa sổ, ví dụ `[effectiveFrom, effectiveToExclusive)`. Timestamp từ nhiều hệ thống có thể lệch hoặc mô tả thời điểm nhận thay vì thời điểm xảy ra. Khi có, dùng version/sequence và quan hệ nhân quả để bổ trợ, đồng thời giữ phần không chắc chắn.
+State time zones and window semantics explicitly, e.g. `[effectiveFrom, effectiveToExclusive)`. Timestamps across systems may drift or reflect receipt time rather than occurrence time. Where available, use version/sequence and causal relationships to supplement, while preserving uncertainty.
 
-### 3.2. Xác định chính xác mốc chọn phiên bản
+### 3.2. Precisely identifying the version selection milestone
 
-Trong ví dụ của bài, phiên bản được chọn theo `decisionAt` từ nguồn thời gian có thẩm quyền, được lấy khi kiểm tra điều kiện trong transaction chấp nhận thực hiện. Version đã chọn và snapshot đầu vào được lưu cùng quyết định bền vững. Timestamp do client gửi, thời điểm tạo draft hoặc thời điểm message vào queue không thay thế mốc này.
+In the lesson's example, the version is selected by `decisionAt` from an authoritative time source, obtained when evaluating conditions inside the execution-acceptance transaction. The selected version and input snapshot are stored with the durable decision. Client-sent timestamps, draft creation times, or queue-enqueue times do not substitute for this milestone.
 
-`decisionAt` khác thời điểm phản hồi hoặc commit quan sát được. Một transaction có thể đánh giá trước ranh giới hiệu lực rồi commit sau đó. Theo hợp đồng minh họa này, phải giải thích nó bằng mốc đánh giá đã lưu, không tự đổi version theo thời gian nhận phản hồi.
+`decisionAt` differs from observed response or commit time. A transaction may evaluate before the effectiveness boundary and commit afterward. Under this illustrative contract, explain it using the stored evaluation milestone rather than switching versions based on response receipt time.
 
-Nếu nghiệp vụ đòi hỏi mọi commit sau một mốc phải dùng chính sách mới, cần thiết kế cơ chế phối hợp/kiểm tra hiệu lực phù hợp tại ranh giới ấy và ghi đúng hợp đồng đó. Việc đổi tên một timestamp thành `acceptedAt` không tự tạo ra bảo đảm đồng thời giữa kích hoạt chính sách và mọi transaction.
+If the business requires every commit after a milestone to use the new policy, design appropriate coordination/validity checks at that boundary and document that exact contract. Renaming a timestamp to `acceptedAt` does not by itself create concurrency guarantees between policy activation and all transactions.
 
-### 3.3. Phạm vi chọn phiên bản phải không mơ hồ
+### 3.3. Version selection scope must be unambiguous
 
-Cần mô tả tenant, action, loại đối tượng, currency, kênh và quan hệ ưu tiên giữa các policy nếu có. Nếu vừa có rule chung vừa có override cho tenant, phải có cách chọn xác định và test cho chồng lấn/thiếu cấu hình.
+Describe tenant, action, object type, currency, channel, and precedence relationships among policies if any. If both global rules and tenant overrides exist, there must be deterministic selection and tests for overlaps/missing configs.
 
-Không chọn “version lớn nhất” hoặc “record được ghi gần nhất” mà bỏ qua thời gian và phạm vi. Nếu có hai cấu hình cùng khẳng định đang áp dụng nhưng hợp đồng không giải quyết được xung đột, đó là ngoại lệ cấu hình, không phải lý do tự chọn một phiên bản ít hạn chế hơn.
+Do not pick "highest version" or "most recently written record" while ignoring time and scope. If two configurations both claim to apply and the contract cannot resolve the conflict, that is a configuration exception, not a reason to pick a less restrictive version.
 
-## 4. Ví dụ xuyên suốt: đổi ngưỡng số người phê duyệt
+## 4. Running example: changing the approver-count threshold
 
-### 4.1. Nội dung trước và sau
+### 4.1. Before and after content
 
-Quy tắc có ID bền vững `BLS-REF-APPROVAL-COUNT`, áp dụng cho action chấp nhận thực hiện hoàn tiền bằng VND của `tenant-A`:
+The rule has durable ID `BLS-REF-APPROVAL-COUNT`, applying to the VND refund execution-acceptance action for `tenant-A`:
 
-| Nội dung | Version 1 | Version 2 |
+| Item | Version 1 | Version 2 |
 |---|---|---|
-| Ngưỡng một người duyệt | `0 < amount <= 50.000` | `0 < amount <= 30.000` |
-| Trên ngưỡng | Cần ít nhất hai người duyệt độc lập đủ thẩm quyền | Cần ít nhất hai người duyệt độc lập đủ thẩm quyền |
-| Ràng buộc snapshot | Mọi approval được tính phải duyệt đúng nội dung/version | Giữ nguyên yêu cầu này |
-| Phân tách nhiệm vụ | Người tạo không được tính là người duyệt | Giữ nguyên yêu cầu này |
-| Mốc chọn version | `decisionAt` tại transaction chấp nhận | Giữ cùng mốc, dùng cửa sổ hiệu lực mới |
+| Single-approver threshold | `0 < amount <= 50,000` | `0 < amount <= 30,000` |
+| Above threshold | Requires at least two authorized independent approvers | Requires at least two authorized independent approvers |
+| Snapshot binding | Every counted approval must approve exact content/version | Keep this requirement unchanged |
+| Separation of duties | Creator cannot be counted as an approver | Keep this requirement unchanged |
+| Version selection milestone | `decisionAt` inside acceptance transaction | Keep same milestone, use new validity window |
 
-“Hai người” phải được xác định theo danh tính nghiệp vụ có hiệu lực và quy tắc ủy quyền/phân tách nhiệm vụ của hệ thống, không chỉ hai dòng approval hoặc hai session. Quyền và hạn mức của người duyệt cần bằng chứng tại các mốc mà hợp đồng yêu cầu.
+"Two people" must be determined by effective business identity and system delegation/separation-of-duties rules, not just two approval rows or two sessions. Approver permissions and limits require evidence at the milestones mandated by the contract.
 
-Version 2 bắt đầu áp dụng lúc `2026-11-01T10:00:00Z` cho phạm vi minh họa. Các số tiền đều theo biểu diễn chính xác một đồng VND trong fixture. Quy tắc về quyền đối tượng, hạn mức tiền, state machine và chống trùng vẫn áp dụng; đủ số người duyệt không thay thế chúng.
+Version 2 takes effect at `2026-11-01T10:00:00Z` for the illustrative scope. Amounts use exact 1-VND representation in the fixture. Rules for object permissions, monetary limits, state machine, and deduplication still apply; having enough approvers does not replace them.
 
-### 4.2. Chuyển tiếp cho intent và approval cũ
+### 4.2. Transition for existing intents and approvals
 
-Hợp đồng chuyển tiếp được chọn trong ví dụ:
+Transition contract chosen in the example:
 
-1. Intent chưa được chấp nhận thực hiện phải đáp ứng version tại `decisionAt` của lần quyết định chấp nhận.
-2. Approval cũ có thể được tính nếu đúng snapshot và đáp ứng các điều kiện người duyệt vẫn được hợp đồng cho phép sử dụng; version 2 không tự xóa hoặc sửa approval lịch sử.
-3. Intent đã được chấp nhận theo version 1 giữ snapshot và phiên bản quyết định đó khi worker tiếp tục xử lý.
-4. Retry để tra cứu/nhận lại kết quả chấp nhận cũ không biến thành một quyết định mới theo version 2; quyền truy cập kết quả vẫn phải được kiểm tra.
-5. Bất kỳ lệnh tiền mới, chỉnh nội dung hoặc xử lý ngoại lệ nào cũng phải theo hợp đồng dành cho action tương ứng, không viện dẫn version cũ để mở quyền chung.
+1. Intents not yet accepted for execution must satisfy the version at `decisionAt` of the acceptance decision.
+2. Old approvals may count if matching the snapshot and meeting approver conditions still permitted by the contract; version 2 does not automatically delete or alter historical approvals.
+3. Intents already accepted under version 1 keep that snapshot and decision version as workers continue processing.
+4. Retries looking up/re-fetching an old acceptance result do not turn into a new decision under version 2; permission to access results must still be checked.
+5. Any new money command, content edit, or exception handling must follow the contract for its corresponding action, never invoking an old version for blanket permissions.
 
-Do đó, intent 40.000 mới có một approval nhưng chưa được chấp nhận trước mốc sẽ cần đủ điều kiện version 2. Intent 40.000 đã được chấp nhận theo version 1 trước mốc không tự biến thành giao dịch trái phép chỉ vì worker chạy muộn.
+Therefore, a 40,000 intent with one approval not yet accepted before the milestone will need to meet version 2 conditions. A 40,000 intent already accepted under version 1 before the milestone does not automatically become unauthorized merely because a worker runs late.
 
-Nếu tổ chức muốn dừng cả intent đã chấp nhận nhưng chưa gửi, đó là hợp đồng chuyển tiếp khác cần ghi rõ: kiểm tra nào chặn dispatch, xử lý reservation ra sao và điều gì xảy ra khi provider đã nhận lệnh. Không thể giả định đổi ngưỡng sẽ thu hồi được hiệu ứng đã phát ra ngoài.
+If an organization wants to halt even already-accepted-but-unsent intents, that is a different transition contract requiring explicit specification: which check blocks dispatch, how reservations are handled, and what happens when the provider already received the command. One cannot assume changing a threshold revokes effects already sent externally.
 
-### 4.3. Timeline minh họa
+### 4.3. Illustrative timeline
 
-| Mốc UTC | Sự kiện | Kết luận theo hợp đồng ví dụ |
+| UTC time | Event | Conclusion under example contract |
 |---|---|---|
-| 09:00 | Chấp thuận thay đổi ngưỡng | Có thẩm quyền đổi; chưa tự chứng minh đã kích hoạt |
-| 09:30 | Deploy code hỗ trợ version 2 | Chuẩn bị thực thi; version áp dụng vẫn theo hiệu lực/phạm vi |
-| 09:59:58 | Quyết định chấp nhận `refund-A` 40.000, một approval hợp lệ, dùng v1 | Có thể được chấp nhận nếu mọi quy tắc khác cũng đạt |
-| 10:00:00 | Bắt đầu cửa sổ hiệu lực v2 cho `tenant-A` | Quyết định mới tại mốc này dùng v2 |
-| 10:00:01 | `refund-B` 40.000 chưa chấp nhận, mới có một approval | Chưa đủ số người duyệt theo v2; không tạo công việc thực hiện |
-| 10:02 | Worker xử lý snapshot đã chấp nhận của `refund-A` | Giữ quyết định v1, không tự sinh intent hoặc reservation mới |
+| 09:00 | Threshold change approved | Authority to change exists; does not prove activation |
+| 09:30 | Code supporting version 2 deployed | Ready to execute; active version still follows effectiveness/scope |
+| 09:59:58 | Acceptance decision for `refund-A` 40,000, one valid approval, uses v1 | May be accepted if all other rules also pass |
+| 10:00:00 | Validity window of v2 starts for `tenant-A` | New decisions at this milestone use v2 |
+| 10:00:01 | `refund-B` 40,000 unaccepted, has only one approval | Insufficient approver count under v2; no execution work created |
+| 10:02 | Worker processes accepted snapshot of `refund-A` | Keeps v1 decision, spawns no new intent or reservation |
 
-Đây là thứ tự minh họa trong nguồn thời gian của fixture. Khi dựng lịch sử thực tế, cần bằng chứng về các mốc đánh giá, phiên bản và kích hoạt, không chỉ dựa vào thứ tự các dòng log từ nhiều máy.
+This is an illustrative order in the fixture's time source. When reconstructing real history, evidence of evaluation milestones, versions, and activation is needed—not just sorting log lines across machines.
 
-## 5. Cấu trúc một hồ sơ thay đổi
+## 5. Structure of a change record
 
-### 5.1. Các trường cần có
+### 5.1. Required fields
 
-| Nhóm | Nội dung |
+| Group | Content |
 |---|---|
-| Danh tính | Change ID, rule ID, version trước/sau, liên kết quy tắc bị thay thế |
-| Nội dung | Phát biểu trước/sau, diff tham số có đơn vị, điều kiện bằng ngưỡng, trường không đổi có liên quan |
-| Lý do | Rủi ro/yêu cầu/sự cố nguồn, loại thay đổi và mục tiêu mong đợi |
-| Thẩm quyền | Người/vai trò đề xuất, phê duyệt, kích hoạt và căn cứ quyền |
-| Hiệu lực | Mốc chọn version, cửa sổ hiệu lực, timezone, tenant/action/currency/kênh |
-| Chuyển tiếp | Intent đang chạy, approval cũ, retry/callback, dữ liệu thiếu và ngoại lệ |
-| Triển khai | Release, config/schema version, cách kích hoạt, tương thích nhiều phiên bản và điều kiện rollback |
-| Xác minh | Test ID, kết quả, bằng chứng kích hoạt và theo dõi sau thay đổi |
-| Truy vết | Bản ghi gốc, thời điểm ghi nhận, người/cơ chế ghi, tham chiếu bằng chứng và sửa đổi liên quan |
+| Identity | Change ID, rule ID, prior/new version, link to superseded rule |
+| Content | Before/after statements, parameter diff with units, threshold-equality condition, related unchanged fields |
+| Rationale | Source risk/requirement/incident, change type, and expected objective |
+| Authority | Proposing, approving, and activating person/role and permission basis |
+| Effectiveness | Version selection milestone, validity window, timezone, tenant/action/currency/channel |
+| Transition | In-flight intents, old approvals, retries/callbacks, missing data, and exceptions |
+| Deployment | Release, config/schema version, activation method, multi-version compatibility, and rollback conditions |
+| Verification | Test IDs, results, activation evidence, and post-change monitoring |
+| Traceability | Primary record, recording timestamp, recorder/mechanism, evidence references, and related corrections |
 
-Không cần chép mọi log vào hồ sơ. Tham chiếu phải đủ cụ thể để người có quyền mở được nguồn tương ứng; tránh đưa credential, token hoặc dữ liệu cá nhân không cần thiết vào lịch sử.
+Do not copy all logs into the record. References must be specific enough for authorized people to open corresponding sources; avoid putting credentials, tokens, or unnecessary personal data into history.
 
-### 5.2. Hồ sơ tổng hợp minh họa
+### 5.2. Illustrative composite record
 
 ```json
 {
@@ -185,7 +185,7 @@ Không cần chép mọi log vào hồ sơ. Tham chiếu phải đủ cụ thể
     "after": 30000,
     "comparison": "amount <= limit"
   },
-  "selectionPoint": "decisionAt trong transaction chấp nhận",
+  "selectionPoint": "decisionAt inside acceptance transaction",
   "approvedAt": "2026-11-01T09:00:00Z",
   "effectiveFrom": "2026-11-01T10:00:00Z",
   "recordedAt": "2026-11-01T10:02:00Z",
@@ -199,228 +199,228 @@ Không cần chép mọi log vào hồ sơ. Tham chiếu phải đủ cụ thể
 }
 ```
 
-Đây là bản tổng hợp sau khi đã có sự kiện kích hoạt; bản đề xuất trước đó cần được phân biệt với bằng chứng áp dụng thực tế. Mọi tham chiếu trong ví dụ là định danh tổng hợp, không phải kết quả triển khai thật.
+This is a composite summary after an activation event occurred; earlier proposals must be distinguished from actual application evidence. All references in the example are synthetic identifiers, not real deployment outputs.
 
-Một mục lịch sử cũng cần trạng thái có định nghĩa, chẳng hạn dự thảo, đã duyệt, đã lên lịch, đã kích hoạt hoặc đã bị thay thế. Trạng thái quản lý thay đổi khác trạng thái refund intent; không dùng cùng tên mà bỏ semantics.
+A history entry also needs defined statuses, such as draft, approved, scheduled, activated, or superseded. Change-management statuses differ from refund intent states; do not share names while dropping semantics.
 
-## 6. Liên kết lịch sử với quyết định nghiệp vụ
+## 6. Linking history to business decisions
 
-### 6.1. Những gì cần lưu tại mốc áp dụng
+### 6.1. What must be stored at the point of application
 
-Với một quyết định chấp nhận, cần đủ dữ liệu để giải thích lựa chọn:
+For an acceptance decision, enough data is needed to explain the choice:
 
 ```text
-action/intent identity và tenant/resource
+action/intent identity and tenant/resource
     + action type, amount, currency, contentVersion
-    + decisionAt và nguồn thời gian theo hợp đồng
-    + rule/policy/config version đã chọn
-    + approval snapshot và danh tính/ủy quyền liên quan
-    + kết quả đánh giá và lý do từ chối/chấp nhận
-    + transaction, reservation và outbox đã commit nếu được chấp nhận
+    + decisionAt and time source per contract
+    + selected rule/policy/config version
+    + approval snapshot and related identities/delegations
+    + evaluation result and deny/accept reason
+    + committed transaction, reservation, and outbox if accepted
 ```
 
-Không nhất thiết lưu bản sao toàn bộ catalog vào từng sự kiện. Có thể lưu tham chiếu đến snapshot quy tắc được quản lý, miễn là phiên bản ấy còn truy xuất được theo chính sách và không bị ghi đè mất nghĩa.
+Storing a full copy of the catalog inside every event is unnecessary. References to managed rule snapshots can be stored, provided that version remains retrievable per policy and is not overwritten in a way that alters meaning.
 
-Lưu version nhưng không lưu đầu vào có thẩm quyền vẫn có thể không tái hiện được quyết định: amount, quan hệ tenant hoặc approval hiện tại có thể đã đổi. Lưu payload client mà không biết dữ liệu nào được server chấp nhận cũng chưa đủ.
+Storing the version without storing authoritative inputs can still prevent reproducing a decision: amount, tenant relationships, or current approvals may have changed. Storing the client payload without knowing which data the server accepted is also insufficient.
 
-### 6.2. Chọn và ghi nhận version trong ranh giới phù hợp
+### 6.2. Selecting and recording versions inside the proper boundary
 
-Mã giả cho mô hình chấp nhận trong một database:
+Pseudocode for an acceptance model in one database:
 
 ```text
 BEGIN TRANSACTION
-    xác_minh_quyền_truy_cập_action_và_đối_tượng()
-    kiểm_tra_danh_tính_nghiệp_vụ_và_yêu_cầu_lặp()
-    nếu đây là yêu_cầu_tra_lại_quyết_định_đã_commit:
-        trả_tham_chiếu_quyết_định_cũ_theo_hợp_đồng()
-    ngược_lại:
-        đọc/kiểm_tra_version_dữ_liệu_cần_bảo_vệ()
-        decisionAt = lấy_mốc_đánh_giá_có_thẩm_quyền()
-        policy = chọn_duy_nhất_theo_scope_và_decisionAt()
-        kiểm_tra_nội_dung_approval_số_người_duyệt_state_và_hạn_mức()
-        lưu_snapshot_quyết_định_và_policy_version()
-        ghi_reservation_và_outbox_đúng_một_lần()
+    verify_action_and_object_access_permissions()
+    check_business_identity_and_duplicate_request()
+    if this is_lookup_of_committed_decision:
+        return_prior_decision_reference_per_contract()
+    else:
+        read/check_version_of_protected_data()
+        decisionAt = get_authoritative_evaluation_milestone()
+        policy = select_unique_by_scope_and_decisionAt()
+        verify_approval_content_approver_count_state_and_limit()
+        store_decision_snapshot_and_policy_version()
+        write_reservation_and_outbox_exactly_once()
 COMMIT
 ```
 
-Đây là giao thức logic cần được hiện thực bằng khóa/version/ràng buộc phù hợp, không phải bảo đảm tự có chỉ vì ghi `BEGIN TRANSACTION`. Nếu policy nằm ở dịch vụ khác, cần mô tả tính nhất quán, snapshot cấu hình và bằng chứng chọn version giữa các phía. Không coi transaction local là nguyên tử với mọi dịch vụ hoặc provider.
+This is a logical protocol needing implementation via appropriate locks/versions/constraints, not a guarantee automatically obtained just by writing `BEGIN TRANSACTION`. If policy resides in another service, consistency, config snapshots, and version-selection evidence across sides must be described. Never treat local transactions as atomic across external services or providers.
 
-Khi không xác định được một policy bắt buộc duy nhất, không tự chọn bản cũ hoặc ít kiểm soát hơn. Hợp đồng phải quy định từ chối chấp nhận/chờ xử lý phù hợp và giữ bằng chứng về lỗi cấu hình.
+When a single mandatory policy cannot be uniquely determined, do not silently pick an older or weaker version. The contract must stipulate denying acceptance/holding appropriately and keeping evidence of the configuration error.
 
-## 7. Tái dựng một quyết định cũ bằng lịch sử quy tắc
+## 7. Reconstructing a past decision using rule history
 
-### 7.1. Quy trình rà soát chỉ đọc
+### 7.1. Read-only review process
 
-Để kiểm tra một action trong quá khứ:
+To inspect a past action:
 
-1. Xác định intent/action/attempt, tenant, resource và các hiệu ứng liên quan. Không chỉ tìm theo `traceId`, amount hoặc IP.
-2. Thu thập snapshot đầu vào và quyết định đã commit, bao gồm version mà action ghi nhận đã sử dụng.
-3. Lấy hồ sơ hiệu lực, phạm vi và hợp đồng chuyển tiếp để xác minh version ấy có đúng là phiên bản phải dùng không.
-4. Đọc nội dung quy tắc, tham số và schema của đúng phiên bản; kiểm tra quyền/phê duyệt tại các mốc được quy định.
-5. Đối chiếu kết quả thực thi, reservation, outbox, provider và posting theo mục đích rà soát.
-6. Ghi kết luận theo từng kiểm soát, khoảng trống bằng chứng và ngoại lệ cần xử lý.
+1. Identify intent/action/attempt, tenant, resource, and related effects. Do not search solely by `traceId`, amount, or IP.
+2. Gather input snapshots and the committed decision, including the version the action recorded using.
+3. Fetch effectiveness records, scope, and transition contracts to verify whether that version was the one that should have been used.
+4. Read rule text, parameters, and schema of that exact version; check permissions/approvals at the mandated milestones.
+5. Reconcile execution outcomes, reservations, outbox, provider, and postings per review goals.
+6. Record findings per control, evidence gaps, and exceptions needing handling.
 
-Action tự ghi `ruleVersion=1` là bằng chứng về lựa chọn mà hệ thống đã ghi nhận, không tự chứng minh lựa chọn đó đúng. Nếu phạm vi và `decisionAt` yêu cầu version 2 nhưng node dùng version 1, lịch sử giúp phát hiện sai lệch ấy.
+An action recording `ruleVersion=1` itself is evidence of the choice the system logged, not proof that the choice was right. If scope and `decisionAt` required version 2 while the node used version 1, history helps uncover that discrepancy.
 
-Tương tự, code đã deploy một bản mới không đủ để kết luận một action đã dùng policy mới. Cần nối phiên bản hiện thực, cấu hình, kích hoạt và quyết định cụ thể.
+Similarly, code having deployed a new build is insufficient to conclude an action used the new policy. Implementation version, configuration, activation, and the specific decision must be linked.
 
-### 7.2. Tách tái dựng lịch sử với đánh giá giả định
+### 7.2. Separating historical reconstruction from hypothetical evaluation
 
-| Hoạt động | Câu hỏi | Cách ghi kết quả |
+| Activity | Question | How to record result |
 |---|---|---|
-| Đánh giá theo quy tắc thực sự phải áp dụng lúc đó | Action có đáp ứng hợp đồng có hiệu lực trong phạm vi của nó không? | Kết luận lịch sử, kèm nguồn và khoảng trống bằng chứng |
-| Kiểm tra lựa chọn version | Hệ thống có chọn đúng rule/policy theo mốc và phạm vi không? | Đúng lựa chọn hoặc ngoại lệ chọn sai |
-| Đánh giá giả định bằng policy mới | Nếu gặp chính sách mới, cùng dữ liệu sẽ được xử lý thế nào? | Ghi rõ là giả định, dùng hỗ trợ phân tích tác động |
-| Replay nghiệp vụ | Có thực hiện lại lệnh hoặc tạo hiệu ứng mới không? | Là hành động riêng, cần quyền, điều kiện và chống lặp riêng |
+| Evaluate under rule actually applicable then | Did the action satisfy the contract effective in its scope? | Historical conclusion, with sources and evidence gaps |
+| Verify version selection | Did the system pick the right rule/policy by milestone and scope? | Right selection or wrong-selection exception |
+| Hypothetical evaluation under new policy | Under the new policy, how would the same data be handled? | Clearly mark as hypothetical, used to support impact analysis |
+| Business replay | Re-execute the command or create a new effect? | A separate action needing its own permissions, conditions, and deduplication |
 
-Một hàm đánh giá thuần trên snapshot có thể hỗ trợ tái dựng mà không phát lệnh tiền. Không chạy lại handler có side effect chỉ để xem “lần trước sẽ ra gì”. Đặc biệt, replay outbox hoặc callback có thể làm thay đổi dữ liệu nếu cơ chế idempotency hoặc thời hạn bảo vệ không còn như trước.
+A pure evaluation function over snapshots can aid reconstruction without issuing money commands. Never rerun handlers with side effects just to see "what would happen last time." In particular, replaying outbox or callbacks can alter data if idempotency or retention guards are no longer as before.
 
-Kết quả không đạt theo policy mới không tự là vi phạm trong quá khứ. Kết quả đạt theo policy cũ cũng không phủ định một vi phạm khác như sai tenant, sửa amount sau duyệt hoặc tạo hai hiệu ứng cho một intent.
+Failing under the new policy is not automatically a past violation. Passing under the old policy also does not negate another violation like wrong tenant, post-approval amount tampering, or creating two effects for one intent.
 
-### 7.3. Khi thiếu version hoặc thiếu snapshot
+### 7.3. When version or snapshot is missing
 
-Có thể tìm bằng chứng từ config snapshot, nhật ký kích hoạt, deployment history hoặc audit liên quan để thu hẹp phiên bản. Ghi rõ nguồn, mức chắc chắn và các lựa chọn còn khả dĩ; không tự gán version hiện tại cho mọi record thiếu metadata.
+Evidence may be sought from config snapshots, activation logs, deployment history, or related audits to narrow down the version. Record sources, confidence level, and remaining candidate options; never auto-assign the current version to records missing metadata.
 
-Nếu không đủ dữ liệu chứng minh điều kiện bắt buộc, kết luận là chưa đủ bằng chứng trong phạm vi đó. Nếu đã có bằng chứng chắc chắn về một vi phạm khác gắn đúng action, khoảng trống version không tự xóa vi phạm đã xác nhận. Giữ riêng điều đã chứng minh, điều suy luận và điều còn chưa biết.
+If data is insufficient to prove a mandatory condition, conclude insufficient evidence within that scope. If solid evidence already proves another violation tied to that exact action, a version gap does not erase the confirmed violation. Keep proven facts, inferences, and unknowns separate.
 
-## 8. Triển khai nhiều phiên bản và rollback
+## 8. Multi-version deployment and rollback
 
-### 8.1. Chuẩn bị tương thích trước khi kích hoạt
+### 8.1. Preparing compatibility before activation
 
-Trước mốc hiệu lực, xác định các đường có thể chấp nhận nghiệp vụ: API công khai, API quản trị, batch, internal service và các công cụ vận hành. Mỗi đường cần hỗ trợ version/schema cần thiết hoặc được chặn đúng phạm vi trong thời gian chuyển đổi.
+Before the effective milestone, identify paths capable of admitting business operations: public APIs, admin APIs, batches, internal services, and operational tools. Each path must support the needed version/schema or be blocked in the right scope during transition.
 
-Trong ví dụ giảm ngưỡng, một node cũ chỉ biết giới hạn 50.000 có thể tiếp tục cho qua khoản 40.000 với một approval sau mốc version 2. Deploy code mới lên một phần node rồi cập nhật policy toàn cục mà không có bảo vệ tương thích sẽ tạo hành vi phụ thuộc vào node nhận request.
+In the threshold-lowering example, an old node knowing only the 50,000 limit could keep letting 40,000 items pass with one approval after the version 2 milestone. Deploying new code to a subset of nodes and updating global policy without compatibility guards produces behavior dependent on whichever node receives the request.
 
-Hồ sơ thay đổi cần chỉ ra:
+The change record must indicate:
 
-- Code nào có thể đọc/đánh giá từng policy và snapshot schema.
-- Phạm vi nào đã sẵn sàng, phạm vi nào còn bị giới hạn chấp nhận.
-- Cách xác nhận cấu hình thực tế ở các đường thực thi, không chỉ trạng thái của công cụ deploy.
-- Điều kiện bắt đầu kích hoạt, tín hiệu phát hiện sai version và cách dừng an toàn.
-- Cách worker xử lý intent đã được chấp nhận theo các phiên bản trước.
+- Which code can read/evaluate each policy and snapshot schema.
+- Which scopes are ready and which scopes remain restricted from admission.
+- How to confirm actual configuration on execution paths, not just deployment tool status.
+- Conditions to begin activation, signals detecting wrong versions, and safe stop methods.
+- How workers process intents already accepted under earlier versions.
 
-Nếu rollout theo tenant hoặc nhóm, giữ bằng chứng kích hoạt cho từng phạm vi. Một cờ `enabled=true` không có scope hoặc lịch sử có thể khiến không tái hiện được tenant nào đã áp dụng vào thời điểm nào.
+If rolling out by tenant or cohort, retain activation evidence per scope. A bare `enabled=true` flag without scope or history can make it impossible to reconstruct which tenant applied it at which time.
 
-### 8.2. Rollback kỹ thuật khác khôi phục chính sách cũ
+### 8.2. Technical rollback differs from restoring an old policy
 
-Rollback binary không tự làm policy version 2 hết hiệu lực. Nếu binary cũ không hỗ trợ policy đang áp dụng, cần kế hoạch tương thích hoặc chặn chấp nhận mới trong phạm vi ảnh hưởng; không âm thầm hạ kiểm soát xuống version 1.
+Rolling back a binary does not automatically make policy version 2 ineffective. If the old binary does not support the active policy, a compatibility plan or blocking new admissions in affected scopes is needed; never silently downgrade controls to version 1.
 
-Nếu chủ thể có thẩm quyền quyết định thay đổi chính sách trở lại semantics trước, ghi một thay đổi mới với mốc hiệu lực, lý do và chuyển tiếp rõ ràng. Không xóa đoạn lịch sử version 2 hoặc sửa mọi action từng dùng v2 thành v1. Có thể dùng version mới kế tiếp để biểu diễn việc quay lại hành vi cũ, đồng thời giữ đường truy tới quyết định phục hồi chính sách.
+If an authorized party decides to revert policy semantics to the earlier behavior, record a new change with an explicit effective milestone, rationale, and transition rules. Do not delete the version 2 history segment or rewrite actions that used v2 into v1. A next sequential version can represent returning to old behavior while keeping a trace to the policy-restoration decision.
 
-Quyết định rollback cũng cần xét approval/snapshot mới, schema mới, các reservation đang tồn tại và message đã commit. Tiền đã đi ra ngoài không được hoàn tác chỉ bằng rollback database hoặc phần mềm; cần đối soát và nghiệp vụ sửa hậu quả theo thẩm quyền.
+Rollback decisions must also account for new approvals/snapshots, new schemas, existing reservations, and committed messages. Money that already went externally is not undone by database or software rollbacks; reconciliation and authorized remediation operations are required.
 
-### 8.3. Giữ an toàn khi phải dừng chấp nhận
+### 8.3. Staying safe when admissions must stop
 
-Tạm dừng action chấp nhận mới không nhất thiết dừng mọi callback, tra cứu hoặc ghi nhận kết quả. Cần giữ các đường cần thiết để biết hiệu ứng của lệnh đã gửi và phản ánh đúng vào sổ theo hợp đồng.
+Pausing new acceptance actions does not necessarily mean stopping all callbacks, lookups, or outcome recordings. Necessary paths must stay open to learn the effects of already sent commands and reflect them accurately in the ledger per contract.
 
-Không giải phóng reservation của intent chưa rõ kết quả chỉ vì policy bị tắt. Không tạo key hoặc intent mới để “chuyển” một lệnh đang xử lý sang version khác. Hồ sơ thay đổi cần ghi rõ công việc nào tiếp tục, công việc nào bị giữ và điều kiện để tiếp quản an toàn.
+Do not release reservations of unknown-outcome intents merely because a policy was turned off. Do not create new keys or intents to "move" an in-flight command to another version. Change records must state which work continues, which is held, and conditions for safe takeover.
 
-## 9. Giữ toàn vẹn lịch sử và sửa thông tin ghi nhận muộn
+## 9. Preserving history integrity and fixing late-recorded info
 
-### 9.1. Giữ bản gốc và bổ sung quan hệ sửa đổi
+### 9.1. Keeping originals and adding amendment links
 
-Hồ sơ đã có hiệu lực nên được quản lý để phát hiện sửa/xóa trái phép và giữ được nguồn gốc. Có thể dùng bản ghi bổ sung, lịch sử phiên bản hoặc cơ chế lưu phù hợp; điều quan trọng là không làm mất nội dung và thẩm quyền của các quyết định trước.
+Effective records should be managed to detect unauthorized edits/deletions and preserve provenance. Append-only records, version history, or suitable storage mechanisms may be used; the key is not losing the content and authority of prior decisions.
 
-Ví dụ một sự kiện kích hoạt thực tế xảy ra lúc 10:00 nhưng hồ sơ tổng hợp chỉ được bổ sung lúc 10:07. Ghi cả mốc sự kiện đã xác minh và mốc ghi nhận 10:07, kèm bằng chứng. Không sửa timestamp để tạo cảm giác hồ sơ đã tồn tại đầy đủ từ 10:00.
+For example, an activation event actually occurred at 10:00 yet the composite record was only added at 10:07. Record both the verified event time and the 10:07 recording time, with evidence. Do not alter timestamps to make it appear the record existed fully at 10:00.
 
-Hai câu hỏi cần được phân biệt:
+Two questions must be distinguished:
 
-- Sau khi có đủ bằng chứng, hiện nay ta xác định quy tắc nào đã thực sự có hiệu lực lúc 10:03?
-- Tại thời điểm 10:03, hệ thống/người rà soát đã biết gì từ hồ sơ đã được ghi nhận khi ấy?
+- Given full evidence now, which rule do we determine was actually effective at 10:03?
+- At 10:03 itself, what did the system/reviewers know from records recorded by then?
 
-Sự khác nhau giữa hiệu lực và thời điểm ghi nhận giúp giải thích lỗi quan sát hoặc hồ sơ đến muộn. Nó không cho phép tạo phê duyệt hồi tố để hợp thức hóa thay đổi vốn chưa có thẩm quyền.
+The difference between effective time and recording time helps explain observation errors or late records. It does not permit creating retroactive approvals to legitimize changes that originally lacked authority.
 
-### 9.2. Phân biệt dữ liệu gốc với chỉ mục hiện hành
+### 9.2. Distinguishing primary data from current indexes
 
-Một trang “policy đang áp dụng” hoặc chỉ mục tra cứu có thể được cập nhật để hiển thị version hiện hành. Nó không nên là nơi duy nhất giữ lịch sử. Khi một version mới thay thế version cũ, khoảng hiệu lực có thể được dựng thành một view từ các sự kiện chuyển tiếp, miễn là vẫn truy được các bản ghi nguồn và quy tắc dựng view.
+A "currently active policy" page or lookup index may be updated to display the active version. It should not be the sole place storing history. When a new version replaces an old version, effective intervals can be built as a view from transition events, provided source records and view-derivation rules remain traceable.
 
-Nếu phát hiện một mốc bị nhập sai, bổ sung correction liên kết tới record gốc, nêu giá trị cũ/mới, lý do, thẩm quyền và nguồn xác minh. Nếu correction làm thay đổi tập action được đánh giá, cần tạo kết quả rà soát cập nhật và giữ quan hệ với kết luận trước, thay vì xóa âm thầm ngoại lệ.
+If a mistyped milestone is found, add a correction linked to the original record, stating old/new values, rationale, authority, and verification source. If the correction alters the set of evaluated actions, produce updated review results linked to the prior conclusion rather than silently deleting exceptions.
 
-### 9.3. Quyền truy cập và tính toàn vẹn có giới hạn cụ thể
+### 9.3. Access permissions and integrity have concrete limits
 
-Quyền sửa code/config không mặc nhiên là quyền phê chuẩn chính sách. Tách các khả năng đề xuất, duyệt, kích hoạt, sửa hồ sơ và rà soát theo mô hình kiểm soát thực tế. Quyền khẩn cấp cần có phạm vi, lý do, dấu vết và kiểm tra sau sử dụng theo quy trình đã được phép.
+Permission to edit code/config is not implicitly permission to approve policies. Separate propose, approve, activate, record-amendment, and review capabilities per the real control model. Emergency permissions need scope, rationale, audit trails, and post-use review per an authorized workflow.
 
-Digest hoặc chữ ký giúp kiểm tra tính toàn vẹn/nguồn theo cơ chế tin cậy được thiết kế. Chúng không tự chứng minh nội dung chính sách đúng, người phê duyệt đủ thẩm quyền hay mọi node đã tuân theo. Nếu cùng một chủ thể có thể sửa cả nguồn và bằng chứng đối chiếu mà không có dấu vết, cần nêu giới hạn và cơ chế kiểm soát tương ứng.
+Digests or signatures help verify integrity/origin per the designed trust mechanism. They do not by themselves prove the policy content is right, the approver had authority, or every node complied. If the same principal can alter both source and reference evidence without a trace, state that limitation and corresponding controls.
 
-Lịch sử nên đủ phục vụ tái hiện trong phạm vi lưu giữ đã quy định, đồng thời giới hạn dữ liệu nhạy cảm. Một liên kết tới snapshot đã bị xóa hoặc file mà người rà soát không có cách truy cập được phép có thể làm mất khả năng kiểm chứng.
+History should suffice for reconstruction within the mandated retention window while limiting sensitive data. A link to a deleted snapshot or a file reviewers have no permitted way to access can destroy verifiability.
 
-## 10. Kiểm thử thay đổi và khả năng truy vết
+## 10. Testing changes and traceability
 
-### 10.1. Các ca cần xét cho ví dụ đổi ngưỡng
+### 10.1. Cases to consider for the threshold-change example
 
-| Kịch bản | Kết quả kỳ vọng theo hợp đồng minh họa |
+| Scenario | Expected outcome under illustrative contract |
 |---|---|
-| `decisionAt` ngay trước 10:00, amount 40.000, một approval hợp lệ | Chọn v1; có thể chấp nhận nếu mọi quy tắc khác đạt |
-| `decisionAt` đúng 10:00, amount 40.000, một approval | Chọn v2; chưa đủ số người duyệt, không tạo công việc thực hiện từ lần thử |
-| V2, amount đúng 30.000, một approval | Đạt điều kiện số người duyệt; kiểm tra các điều kiện còn lại |
-| V2, amount 30.001, một approval | Chưa đủ theo ngưỡng mới |
-| V1, amount 50.000 và 50.001 | Xác minh chính xác dấu `<=` và nhánh trên ngưỡng của v1 |
-| Intent 40.000 có một approval trước mốc nhưng chấp nhận sau mốc | Chọn v2 và đòi đủ điều kiện mới; thời điểm tạo/duyệt không thay mốc lựa chọn |
-| Intent đã commit theo v1, worker chạy sau mốc | Dùng snapshot/quyết định đã chấp nhận; không áp lại ngưỡng như một action mới |
-| Retry cùng key/nội dung cho quyết định đã commit v1 | Tra lại cùng quyết định theo hợp đồng; không tạo reservation hoặc hiệu ứng trùng |
-| Key mới nhưng cùng intent đã chấp nhận | Không dùng key mới để nhân nghiệp vụ hoặc đổi version của quyết định cũ |
-| Hai approval từ cùng danh tính nghiệp vụ qua hai session | Không tính thành hai người độc lập khi hợp đồng cấm điều đó |
-| Tenant ngoài phạm vi pilot | Áp dụng version đúng scope; không tự nhận cấu hình pilot |
-| Hai policy cùng khớp mà không có quy tắc ưu tiên hợp lệ | Phát hiện xung đột; không chọn tùy ý bản ít kiểm soát hơn |
-| Node cũ và mới cùng nhận request sau kích hoạt | Kết quả chọn policy đúng hợp đồng hoặc node không tương thích bị chặn chấp nhận |
-| Provider đã thành công nhưng worker mất phản hồi khi rollout | Giữ identity/reservation và đối soát kết quả; không gửi lệnh thay thế vì đổi policy |
+| `decisionAt` right before 10:00, amount 40,000, one valid approval | Selects v1; may accept if all other rules pass |
+| `decisionAt` at exact 10:00, amount 40,000, one approval | Selects v2; insufficient approvers, no execution work created from attempt |
+| V2, amount exactly 30,000, one approval | Satisfies approver count; check remaining conditions |
+| V2, amount 30,001, one approval | Insufficient under new threshold |
+| V1, amounts 50,000 and 50,001 | Verifies exact `<=` operator and above-threshold branch of v1 |
+| 40,000 intent with one approval pre-milestone yet accepted post-milestone | Selects v2 and requires new conditions; creation/approval time does not shift selection milestone |
+| Intent committed under v1, worker runs post-milestone | Uses accepted snapshot/decision; does not reapply threshold as a new action |
+| Retry same key/content for v1-committed decision | Looks up same decision per contract; creates no duplicate reservation or effect |
+| New key yet same already-accepted intent | Does not use new key to duplicate business operation or change version of old decision |
+| Two approvals from same business identity across two sessions | Not counted as two independent people when contract forbids it |
+| Tenant outside pilot scope | Applies right scoped version; does not pick up pilot config |
+| Two policies match with no valid precedence rule | Conflict detected; does not arbitrarily pick less restrictive version |
+| Old and new nodes both receive requests post-activation | Policy selection matches contract or incompatible node blocks acceptance |
+| Provider succeeded yet worker lost response during rollout | Keeps identity/reservation and reconciles outcome; sends no replacement command due to policy change |
 
-Các mốc “ngay trước/đúng/ngay sau” cần được điều khiển trong fixture bằng nguồn thời gian phù hợp. Không chỉ đổi đồng hồ ở client rồi cho rằng đã kiểm tra mốc đánh giá có thẩm quyền của server.
+"Right before/at/right after" milestones must be controlled in fixtures via an appropriate time source. Do not merely change the client clock and assume the server's authoritative evaluation milestone was tested.
 
-### 10.2. Test lịch sử, không chỉ test quyết định hiện tại
+### 10.2. Testing history, not just current decisions
 
-Sau mỗi kịch bản, kiểm tra quyết định đã lưu có rule/policy/config version đúng, snapshot đầu vào đủ dùng, liên kết approval rõ và các record đã commit khớp nhau. Với yêu cầu bị chặn, kiểm tra không có reservation/outbox hoặc hiệu ứng riêng được tạo từ lần thử ấy; chỉ assert mã lỗi là chưa đủ.
+After each scenario, check that the stored decision has the right rule/policy/config version, sufficient input snapshot, clear approval links, and matching committed records. For blocked requests, verify no separate reservation/outbox or effect was created from that attempt; asserting error codes alone is insufficient.
 
-Thử cập nhật policy sang phiên bản tiếp theo rồi tái dựng quyết định cũ từ snapshot. Kết quả lịch sử phải còn giải thích được dù policy hiện tại đổi. Thử làm thiếu snapshot/version để xác minh quy trình báo khoảng trống thay vì mặc định đánh giá bằng bản mới nhất.
+Try updating the policy to a subsequent version and reconstructing the old decision from its snapshot. Historical conclusions must remain explainable even when current policy changes. Try omitting snapshots/versions to verify the process reports gaps rather than defaulting to evaluation with the latest version.
 
-Thử thêm correction ghi nhận muộn. Báo cáo mới cần thể hiện căn cứ và khác biệt, giữ kết luận cũ có liên kết, đồng thời xác định những action cần rà soát lại nếu phạm vi hiệu lực thay đổi.
+Try adding a late-recorded correction. The new report must show grounds and differences, keep the linked old conclusion, and identify actions needing re-review if effective scope changed.
 
-### 10.3. Test cuộc đua và gián đoạn tại mốc chuyển tiếp
+### 10.3. Testing races and interruptions at transition milestones
 
-Cho transaction chấp nhận bắt đầu trước mốc nhưng lấy `decisionAt` sau mốc; nó phải chọn v2 trong mô hình này. Cho transaction lấy `decisionAt` trước mốc rồi commit sau mốc; phải kiểm tra đúng hợp đồng đã chọn về thời điểm đánh giá, snapshot và tính nhất quán, thay vì tự dùng thời điểm phản hồi.
+Let an acceptance transaction begin before the milestone yet obtain `decisionAt` after the milestone; it must select v2 in this model. Let a transaction obtain `decisionAt` before the milestone and commit after the milestone; verify the exact chosen contract regarding evaluation timing, snapshots, and consistency rather than blindly using response time.
 
-Tạo điểm dừng để policy/config có thể được cập nhật trong lúc request đang xử lý. Kiểm tra giao thức snapshot/version có ngăn việc lấy ngưỡng từ v1 nhưng lưu nhãn v2 hoặc dùng số người duyệt từ hai snapshot khác nhau không. Một log version đúng nhưng dữ liệu đánh giá trộn nhiều phiên bản vẫn là sai lệch.
+Add breakpoints so policy/config can be updated mid-request. Verify whether the snapshot/version protocol prevents reading thresholds from v1 while saving label v2 or mixing approver counts from two different snapshots. A right version log paired with mixed-version evaluation data is still a discrepancy.
 
-Dừng worker sau commit local nhưng trước ACK, rồi khởi động với release mới. Xác minh công việc cũ vẫn đọc được, không đổi payload và không tạo thêm hiệu ứng. Giữ lịch sử fake provider độc lập để phát hiện khoản hoàn trùng; reset cả provider lẫn local sẽ làm mất điều kiện cần kiểm tra.
+Stop the worker after local commit yet before ACK, then restart with the new release. Verify legacy work remains readable, does not change payload, and creates no extra effects. Keep an independent fake-provider ledger to catch duplicate refunds; resetting both provider and local state destroys the condition under test.
 
-## 11. Đọc một kết quả rà soát thay đổi
+## 11. Reading a change review result
 
-### 11.1. Ví dụ phân loại action
+### 11.1. Examples of action classification
 
-| Action tổng hợp | Bằng chứng | Kết luận có thể đưa ra |
+| Synthetic action | Evidence | Conclusion that can be drawn |
 |---|---|---|
-| A: 40.000, một người duyệt, `decisionAt` 09:59:58, v1 | Đủ bằng chứng scope, snapshot, quyền và mọi điều kiện khác | Có thể hợp lệ theo v1; worker chạy sau 10:00 không tự làm action sai |
-| B: 40.000, một người duyệt, `decisionAt` 10:00:01, v2, bị chặn | Không có reservation/outbox/hiệu ứng từ lần thử | Kiểm soát ngưỡng mới chặn đúng trường hợp chưa đủ điều kiện |
-| C: 40.000, một người duyệt, `decisionAt` 10:00:01, v1, được chấp nhận | Scope chắc chắn thuộc v2; node dùng cấu hình cũ | Đã xác nhận chọn sai policy; cần đánh giá tác động thực tế và phạm vi action tương tự |
-| D: 40.000, thiếu version và thiếu snapshot quyền/phê duyệt | Chỉ còn trạng thái hiện tại | Chưa đủ bằng chứng cho điều kiện còn thiếu; không suy ra hợp lệ chỉ từ trạng thái |
+| A: 40,000, one approver, `decisionAt` 09:59:58, v1 | Sufficient evidence of scope, snapshot, permissions, and all other conditions | May be valid under v1; worker running after 10:00 does not make action invalid |
+| B: 40,000, one approver, `decisionAt` 10:00:01, v2, blocked | No reservation/outbox/effect from attempt | New threshold control properly blocked insufficient case |
+| C: 40,000, one approver, `decisionAt` 10:00:01, v1, accepted | Scope definitely belonged to v2; node used stale config | Confirmed wrong policy selection; assess actual impact and scope of similar actions |
+| D: 40,000, missing version and missing permission/approval snapshot | Only current state remains | Insufficient evidence for missing conditions; do not infer validity from state alone |
 
-Đối với C, tiếp tục tách quyết định chấp nhận khỏi hiệu ứng tiền. Có thể đã commit reservation nhưng chưa gửi, đã gửi nhưng chưa rõ kết quả hoặc provider đã thành công. Lịch sử chính sách giúp xác định sai lệch quyết định; kết luận tác động còn cần bằng chứng transaction và provider.
+For C, continue separating the acceptance decision from monetary effects. A reservation may have committed without sending, been sent with an unclear outcome, or succeeded at the provider. Policy history helps identify decision drift; concluding impact still requires transaction and provider evidence.
 
-### 11.2. Những cách ghi lịch sử dễ gây hiểu sai
+### 11.2. History-writing habits that easily mislead
 
-- Chỉ ghi “v2 an toàn hơn”, không lưu phát biểu/giá trị trước và sau.
-- Dùng ngày deploy làm mốc hiệu lực cho mọi tenant dù kích hoạt thực tế khác nhau.
-- Chọn policy theo timestamp client hoặc thời điểm tạo draft để giữ ngưỡng cũ.
-- Chỉ lưu config hiện tại, làm mất khả năng tái hiện các quyết định trước.
-- Ghi rule version đúng nhưng thực tế đọc tham số từ cache cũ hoặc nhiều snapshot.
-- Gọi lỗi bỏ kiểm tra bắt buộc là “chính sách cũ”, khiến vi phạm bị hợp thức hóa.
-- Áp policy mới hồi tố lên mọi action cũ mà không xét hợp đồng chuyển tiếp.
-- Coi rollback code là rollback chính sách, dữ liệu và hiệu ứng bên ngoài.
-- Sửa hồ sơ gốc hoặc timestamp để che việc ghi nhận/phê duyệt muộn.
-- Không kiểm tra admin API, batch và worker, khiến cùng mốc có nhiều cách cấp phép khác nhau.
+- Writing only "v2 is safer" without storing before and after statements/values.
+- Using deployment date as the effective milestone for every tenant even when actual activations differ.
+- Selecting policy by client timestamp or draft creation time to keep old thresholds.
+- Storing only current config, losing the ability to reproduce earlier decisions.
+- Logging the right rule version while actually reading parameters from stale caches or mixed snapshots.
+- Calling a bug that skipped mandatory checks "old policy," legitimizing violations.
+- Retroactively applying a new policy to all old actions without considering transition contracts.
+- Treating code rollback as rolling back policy, data, and external effects.
+- Editing original records or timestamps to hide late recording/approval.
+- Failing to check admin APIs, batches, and workers, causing multiple permission behaviors at the same milestone.
 
-## 12. Bài thực hành: dựng lịch sử có thể kiểm tra lại
+## 12. Practical exercise: building verifiable history
 
-Với fixture đổi ngưỡng 50.000 xuống 30.000 VND:
+Using the threshold-change fixture from 50,000 down to 30,000 VND:
 
-1. Viết nội dung v1/v2, điều kiện bằng ngưỡng, phạm vi và mốc chọn phiên bản có nguồn thời gian rõ.
-2. Lập hồ sơ thay đổi có lý do, thẩm quyền, release/config/schema liên quan, bằng chứng kích hoạt và hợp đồng chuyển tiếp.
-3. Tạo các intent trước/sau mốc, gồm một intent đã chấp nhận v1 nhưng còn chờ worker và một intent chỉ mới được duyệt trước mốc.
-4. Kiểm tra cả ngưỡng, quyền theo đối tượng, người duyệt độc lập, snapshot nội dung, hạn mức và state machine; không để thay đổi ngưỡng thay thế các kiểm soát khác.
-5. Thực hiện retry/restart qua mốc rollout; xác minh version đã chọn, reservation, outbox và lịch sử provider không bị nhân hoặc đổi ý nghĩa.
-6. Mô phỏng node dùng cấu hình cũ và một action thiếu version. Lập kết luận riêng cho sai lệch đã xác nhận và khoảng trống bằng chứng.
-7. Bổ sung một correction về thời điểm ghi nhận; giữ record gốc và nêu những kết luận phải cập nhật.
-8. Lập kế hoạch rollback kỹ thuật và phương án thay đổi chính sách riêng, bao gồm xử lý dữ liệu/công việc đang chạy.
-9. Tái dựng action A bằng đúng snapshot quá khứ, rồi đánh giá giả định cùng dữ liệu dưới v2; ghi rõ hai mục đích và không phát sinh side effect.
+1. Write v1/v2 content, threshold-equality conditions, scope, and version selection milestone with a clear time source.
+2. Build a change record with rationale, authority, relevant release/config/schema, activation evidence, and transition contract.
+3. Create intents before/after the milestone, including one v1-accepted intent awaiting a worker and one intent merely approved before the milestone.
+4. Check threshold, object permissions, independent approvers, content snapshots, limits, and state machine; do not let threshold changes replace other controls.
+5. Perform retries/restarts across the rollout milestone; verify selected version, reservations, outbox, and provider history are neither duplicated nor altered in meaning.
+6. Simulate a node using stale config and an action missing version metadata. Produce separate conclusions for confirmed drift and evidence gaps.
+7. Add a late-recorded timestamp correction; preserve the original record and state which conclusions must be updated.
+8. Plan technical rollback and separate policy-change options, including handling in-flight data/work.
+9. Reconstruct action A using its exact historical snapshot, then hypothetically evaluate the same data under v2; clearly label both purposes and produce no side effects.
 
-Sản phẩm gồm hồ sơ thay đổi, timeline hiệu lực/kích hoạt/ghi nhận, bảng ánh xạ action tới phiên bản và bằng chứng, cùng kết quả kiểm thử chuyển tiếp. Một lịch sử sử dụng được phải giúp người có quyền xác định **quy tắc nào thực sự phải áp dụng, hệ thống đã áp dụng quy tắc nào, và bằng chứng nào giải thích sự giống hoặc khác nhau giữa hai điều đó**.
+Deliverables include the change record, effectiveness/activation/recording timeline, table mapping actions to versions and evidence, and transition test results. A usable history must allow authorized reviewers to determine **which rule truly had to apply, which rule the system applied, and what evidence explains the match or divergence between the two**.

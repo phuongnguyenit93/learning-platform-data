@@ -1,129 +1,129 @@
-# Time rule testing: Kiểm thử quy tắc nghiệp vụ phụ thuộc thời gian
+# Time rule testing: Testing time-dependent business rules
 
-## 1. Kiểm thử thời gian phải chứng minh điều gì?
+## 1. What must time-rule testing prove?
 
-Kiểm thử quy tắc thời gian không dừng ở việc kiểm tra phép so sánh `now < expiresAt`. Mục tiêu là chứng minh hệ thống thực thi đúng quyền và trạng thái tại mốc đã quy định, kể cả khi có retry, chờ khóa, thông điệp đến muộn hoặc đồng hồ bất thường.
+Testing time rules does not stop at verifying `now < expiresAt`. The goal is to prove the system enforces the right permissions and states at the specified point in time, even under retries, lock contention, late-arriving messages, or anomalous clocks.
 
-Ví dụ một khách giữ hai sản phẩm trong năm phút. Các câu hỏi cần kiểm thử gồm:
+Consider a customer holding two items for five minutes. Questions tests must answer include:
 
-- Đến đúng hạn, API có từ chối xác nhận không?
-- Nếu worker chưa thu hồi, khách có lợi dụng trạng thái `HELD` để xác nhận muộn không?
-- Nếu request đến trước hạn nhưng chờ khóa đến sau hạn, hệ thống xét theo mốc nào?
-- Nếu xác nhận cạnh tranh với thu hồi, tài nguyên có vừa được cam kết vừa được hoàn lại không?
-- Nếu khách sửa timestamp, múi giờ hoặc gửi lại request cũ, họ có được thêm thời gian không?
-- Nếu lần đầu đã thành công nhưng mất phản hồi, retry sau hạn có nhận đúng kết quả cũ không?
+- At the exact expiration time, does the API reject confirmation?
+- If the worker has not reclaimed the hold yet, can the customer exploit the `HELD` state to confirm late?
+- If a request arrives before the deadline but waits on a lock until after the deadline, which timestamp does the system evaluate against?
+- If confirmation races with reclamation, can capacity be both committed and released back?
+- If the customer alters timestamps, timezones, or resends an old request, do they gain extra time?
+- If the first attempt succeeded but the response was lost, does a retry after the deadline receive the exact prior outcome?
 
-Đầu ra của kiểm thử cần bao gồm **quyết định và tác động nghiệp vụ**: trạng thái cuối, bộ đếm tài nguyên, số lần nhận quyền lợi, bản ghi idempotency và sự kiện. Một mã HTTP đúng chưa đủ chứng minh dữ liệu đúng.
+Test outputs must cover **decisions and business side effects**: final state, resource counters, benefit grant counts, idempotency records, and events. A matching HTTP status code alone is insufficient to prove data correctness.
 
-Trong phạm vi bảo mật logic nghiệp vụ, thời gian luôn được xét cùng business invariants, state machine, quyền theo đối tượng và ranh giới transaction.
+Within business-logic security, time is always evaluated alongside business invariants, state machines, object-level authorization, and transaction boundaries.
 
-## 2. Viết hợp đồng kiểm thử trước khi chọn công cụ
+## 2. Write the test contract before choosing tools
 
-Một bộ test ổn định bắt đầu từ mô tả có thể kiểm chứng, không bắt đầu từ `sleep`.
+A stable test suite starts from a verifiable specification, not from `sleep`.
 
-Giả sử nghiệp vụ giữ chỗ có hợp đồng:
+Suppose the reservation business has the contract:
 
-| Nội dung | Quy tắc minh họa |
+| Item | Illustrative rule |
 | --- | --- |
-| Nguồn thời gian quyết định | Nguồn có thẩm quyền tại nơi cập nhật dữ liệu |
-| Mốc lấy thời gian | Sau khi lấy đủ khóa cần thiết |
-| Xác nhận lượt giữ | Chỉ khi `state == HELD` và `decision_at < expires_at` |
-| Đúng thời điểm hết hạn | Không được xác nhận |
-| Gia hạn | Phải còn hạn, đúng quyền và chưa vượt trần |
-| Lượt đã hết hạn | Không được hồi sinh bằng xác nhận hay gia hạn |
-| Retry thành công | Trả kết quả đã commit nếu cùng ý định |
-| Thu hồi | Chỉ một chuyển trạng thái được hoàn tài nguyên |
-| Dữ liệu client | Không được quyết định “bây giờ” hoặc tự thay đổi hạn |
-| Tác động bên ngoài | Thực hiện theo cơ chế chịu được xử lý lặp |
+| Decision time source | Authoritative source where the data update occurs |
+| Time acquisition point | After acquiring all necessary locks |
+| Confirming a hold | Only when `state == HELD` and `decision_at < expires_at` |
+| Exact expiration instant | Confirmation is not allowed |
+| Renewal | Must still be valid, authorized, and within the cap |
+| Expired hold | Must not be revived by confirmation or renewal |
+| Retry of success | Returns committed result if intent matches |
+| Reclamation | Only one state transition releases capacity |
+| Client input | Must not dictate “now” or alter deadlines directly |
+| External side effects | Executed via mechanisms tolerant of duplicate delivery |
 
-Nếu quy tắc là chương trình ưu đãi, có thể dùng cửa sổ:
+If the rule is a promotional campaign, a window may be used:
 
 ~~~text
 starts_at <= decision_at < ends_at
 ~~~
 
-Nếu quy tắc bảo vệ yêu cầu **được tiếp nhận trước hạn**, hợp đồng phải chỉ rõ nơi ghi nhận tiếp nhận, cách bảo vệ timestamp, thời gian được xử lý muộn và cách giữ quota. Không dùng bộ test của hợp đồng “quyết định sau khóa” để đánh giá một hợp đồng khác.
+If the protection rule requires **admission before the deadline**, the contract must specify where admission is recorded, how the timestamp is protected, how late processing is bounded, and how quota is held. Do not use a test suite written for a “post-lock decision” contract to evaluate a different contract.
 
-Cũng cần nói rõ một quyết định được chấp nhận trước hạn có thể commit sau hạn hay không. Trong các ví dụ transaction của bài này, mốc quyết định được đọc sau khóa, các khóa được giữ đến commit và quyết định hợp lệ trước hạn có thể commit sau hạn. Nếu nghiệp vụ yêu cầu mốc khác, tiêu chí kiểm thử phải thay đổi tương ứng.
+It must also be stated whether a decision accepted before the deadline may commit after the deadline. In the transaction examples in this lesson, the decision timestamp is read after locking, locks are held until commit, and a decision valid before the deadline may commit after the deadline. If the business requires a different milestone, test criteria must change accordingly.
 
-### Các bất biến dùng xuyên suốt
+### Invariants maintained throughout
 
-Với pool tài nguyên trong mô hình chưa có quy trình hoàn trả sau xác nhận:
+For a resource pool in a model without post-confirmation refunds:
 
 ~~~text
 held_units >= 0
 committed_units >= 0
 held_units + committed_units <= capacity
 
-held_units = tổng units của allocation có state HELD
-committed_units = tổng units của allocation có state CONFIRMED
+held_units = sum of units of allocations with state HELD
+committed_units = sum of units of allocations with state CONFIRMED
 ~~~
 
-Ở đây `held_units` bao gồm lượt đã quá hạn nhưng chưa được transaction thu hồi. Quyền xác nhận đã mất hiệu lực, còn kế toán tài nguyên chỉ thay đổi khi thu hồi commit.
+Here `held_units` includes overdue holds that have not yet been reclaimed by a transaction. Confirmation permission has expired, while resource accounting only changes when reclamation commits.
 
-Các bất biến khác:
+Other invariants:
 
-1. Lượt `EXPIRED` không quay về `HELD` hoặc `CONFIRMED`.
-2. Một lượt chỉ được hoàn tài nguyên một lần.
-3. Một quyền lợi giới hạn một lần chỉ có tối đa một lần cấp hợp lệ.
-4. Timestamp do client sửa không thay đổi quyết định có thẩm quyền.
-5. Retry không tạo thêm tài nguyên, kéo dài hạn hoặc tiêu hao thêm quyền lợi.
-6. Người không có quyền trên đối tượng không được đổi trạng thái dù thời gian hợp lệ.
+1. An `EXPIRED` allocation never returns to `HELD` or `CONFIRMED`.
+2. One allocation releases its capacity at most once.
+3. A once-per-limit benefit has at most one valid grant.
+4. Client-modified timestamps never alter authoritative decisions.
+5. Retries never allocate additional capacity, extend deadlines, or consume extra entitlements.
+6. Users lacking object-level permission cannot change state even when time is valid.
 
-## 3. Xây dựng kết quả kỳ vọng độc lập với implementation
+## 3. Build expected outcomes independently of the implementation
 
-Kết quả kỳ vọng của test phải xuất phát từ hợp đồng. Nếu test gọi chính hàm đang kiểm thử để tính expected, test chỉ lặp lại implementation.
+Expected test outcomes must derive from the contract. If a test calls the very function under test to compute `expected`, the test merely mirrors the implementation.
 
-Ví dụ cửa sổ `[09:00, 10:00)`:
+Example window `[09:00, 10:00)`:
 
-| Thời điểm quyết định | Kết quả kỳ vọng |
+| Decision timestamp | Expected outcome |
 | --- | --- |
-| 08:59:59.999 | Từ chối vì chưa bắt đầu |
-| 09:00:00.000 | Chấp nhận xét các điều kiện còn lại |
-| 09:30:00.000 | Chấp nhận xét các điều kiện còn lại |
-| 09:59:59.999 | Chấp nhận xét các điều kiện còn lại |
-| 10:00:00.000 | Từ chối vì đã kết thúc |
-| 10:00:00.001 | Từ chối vì đã kết thúc |
+| 08:59:59.999 | Rejected because not yet started |
+| 09:00:00.000 | Accepted subject to remaining conditions |
+| 09:30:00.000 | Accepted subject to remaining conditions |
+| 09:59:59.999 | Accepted subject to remaining conditions |
+| 10:00:00.000 | Rejected because already ended |
+| 10:00:00.001 | Rejected because already ended |
 
-Bảng này giả định độ chính xác kiểm thử là mili giây. Khi kiểm tra lưu trữ có độ chính xác khác, phải chọn bước thời gian phù hợp với hợp đồng thực tế.
+This table assumes millisecond test precision. When testing storage with a different precision, choose a step matching the actual contract.
 
-Nên bổ sung cả dữ liệu không hợp lệ:
+Invalid inputs should also be added:
 
-- Thời điểm bắt đầu bằng thời điểm kết thúc.
-- Thời điểm kết thúc trước bắt đầu.
-- Thiếu múi giờ ở trường bắt buộc là một thời điểm tuyệt đối.
-- Thời lượng âm hoặc quá lớn so với chính sách.
-- Hạn gia hạn vượt trần vòng đời.
-- Giá trị ngày giờ không thể phân tích theo định dạng được hỗ trợ.
+- Start time equal to end time.
+- End time before start time.
+- Missing timezone on a field required to be an absolute instant.
+- Negative duration or duration too large relative to policy.
+- Renewal deadline exceeding lifecycle cap.
+- Date/time value unparseable under supported formats.
 
-Phân biệt lỗi xác thực dữ liệu với lỗi hết hiệu lực nghiệp vụ. Test không nên chỉ chấp nhận “có lỗi bất kỳ”, vì một lỗi parse không chứng minh hệ thống đã chặn được xác nhận sau hạn.
+Distinguish data-validation errors from business-expiration errors. Tests should not merely assert “any error occurred”, because a parse error does not prove the system blocked post-deadline confirmation.
 
-## 4. Chọn tầng kiểm thử phù hợp
+## 4. Choose the appropriate test layer
 
-| Tầng | Điều cần chứng minh | Điều tầng này chưa chứng minh |
+| Layer | What it must prove | What this layer does not yet prove |
 | --- | --- | --- |
-| Unit test chính sách | Toán tử biên, cửa sổ, giới hạn gia hạn, cách tính kỳ | Khóa và tính nguyên tử của cơ sở dữ liệu |
-| Test service với clock điều khiển được | Đọc thời gian đúng điểm, dùng cùng mốc, kiểm tra quyền và trạng thái | Hành vi thật của adapter thời gian và hệ quản trị |
-| Integration test | Kiểu thời gian, độ chính xác lưu trữ, transaction, ràng buộc chống trùng | Toàn bộ đường HTTP, gateway và consumer |
-| Test tranh chấp đồng thời | Kết quả cuối của các thứ tự xác nhận, gia hạn, thu hồi | Mọi lịch thực thi có thể có |
-| Test API hoặc luồng đầu cuối | Client không thể sửa thời gian hoặc đi vòng quy trình | Mọi lỗi nội bộ nếu không kiểm tra dữ liệu |
-| Test phục hồi và lỗi | Worker restart, sự kiện trùng, đồng hồ bất thường | Độ tin cậy tuyệt đối của đồng hồ ngoài thực tế |
+| Policy unit tests | Boundary operators, windows, renewal caps, period calculations | Database locking and atomicity |
+| Service tests with controllable clock | Reading time at right point, using one timestamp, checking permissions and state | Real behavior of time adapters and database engine |
+| Integration tests | Temporal types, storage precision, transactions, uniqueness constraints | Full HTTP, gateway, and consumer paths |
+| Concurrency contention tests | Final outcomes across confirm, renew, and reclaim interleavings | Every possible execution schedule |
+| API or end-to-end tests | Clients cannot spoof time or bypass flows | Every internal bug if data is not inspected |
+| Recovery and fault tests | Worker restarts, duplicate events, anomalous clocks | Absolute reliability of real-world clocks |
 
-Không bắt mọi trường hợp chạy qua toàn bộ hệ thống. Các phép so sánh thời gian thuần nên có test nhanh, chính xác; tranh chấp dữ liệu cần transaction thật; ranh giới tin cậy cần đi qua đường vào thực tế.
+Do not force every test case through the entire system. Pure time comparisons should have fast, exact tests; data contention requires real transactions; trust boundaries must traverse real entry paths.
 
-### Tách các loại đồng hồ
+### Separate clock types
 
-- **Đồng hồ thời gian lịch:** dùng với thời điểm kết thúc, ngày nghiệp vụ và audit.
-- **Đồng hồ đo khoảng thời gian:** dùng đo timeout hoặc thời lượng nội bộ.
-- **Scheduler điều khiển tác vụ:** quyết định khi callback hoặc timer được kích hoạt.
+- **Calendar time clock:** used for end times, business dates, and audits.
+- **Elapsed-time clock:** used to measure internal timeouts or durations.
+- **Task scheduler:** determines when callbacks or timers fire.
 
-Đổi clock nghiệp vụ chưa chắc làm scheduler chạy. Đẩy scheduler ảo tiến lên cũng chưa chắc đổi thời gian của cơ sở dữ liệu. Bộ test phải điều khiển đúng thành phần và kiểm tra các adapter riêng.
+Changing the business clock does not necessarily trigger a scheduler. Advancing a virtual scheduler does not necessarily advance database time. Test suites must control the right component and test adapters separately.
 
-Không dùng giá trị tuyệt đối của `System.nanoTime()` làm deadline lưu bền vững hoặc so sánh giữa các JVM. Nó phục vụ đo khoảng thời gian trong cùng JVM.
+Do not use absolute values of `System.nanoTime()` as persisted deadlines or compare them across JVMs. It serves elapsed-time measurement within the same JVM.
 
-## 5. Unit test ranh giới bằng Java Time và JUnit
+## 5. Boundary unit tests with Java Time and JUnit
 
-Ví dụ một chính sách thuần:
+Example of a pure policy:
 
 ~~~java
 import java.time.Instant;
@@ -146,7 +146,7 @@ public record TimeWindow(Instant startsAt, Instant endsAt) {
 }
 ~~~
 
-Ví dụ kiểm thử tham số hóa theo phong cách JUnit:
+Example parameterized test in JUnit style:
 
 ~~~java
 import java.time.Instant;
@@ -177,15 +177,15 @@ class TimeWindowTest {
 }
 ~~~
 
-Đoạn code cần phiên bản Java hỗ trợ record và các dependency JUnit thích hợp khi đưa vào dự án.
+The snippet requires a Java version supporting records and appropriate JUnit dependencies when added to a project.
 
-Trường hợp đúng tại hạn đặc biệt quan trọng. Nếu đổi `decisionAt.isBefore(endsAt)` thành `!decisionAt.isAfter(endsAt)`, test tại `10:00:00.000Z` phải thất bại.
+The exact-deadline case is especially important. If `decisionAt.isBefore(endsAt)` is changed to `!decisionAt.isAfter(endsAt)`, the test at `10:00:00.000Z` must fail.
 
-Tương tự, test đúng thời điểm bắt đầu phải phát hiện việc vô tình đổi điều kiện bắt đầu từ bao gồm thành loại trừ.
+Similarly, testing the exact start time must catch accidentally switching the start condition from inclusive to exclusive.
 
-## 6. Điều khiển thời gian mà không sửa đồng hồ hệ điều hành
+## 6. Controlling time without modifying the OS clock
 
-Với service chọn đồng hồ ứng dụng làm nguồn có thẩm quyền, có thể truyền `Clock` vào constructor:
+For services choosing the application clock as the authoritative source, `Clock` can be injected into the constructor:
 
 ~~~java
 public final class EligibilityService {
@@ -202,7 +202,7 @@ public final class EligibilityService {
 }
 ~~~
 
-Một test tại đúng hạn dùng:
+A test right at the deadline uses:
 
 ~~~java
 Clock fixed = Clock.fixed(
@@ -214,9 +214,9 @@ EligibilityService service = new EligibilityService(fixed);
 assertFalse(service.isEligible(window));
 ~~~
 
-Các đoạn minh họa này cần import Java Time và assertion tương ứng. Không cần chờ đến ngày giờ thật.
+These illustrative snippets require the corresponding Java Time and assertion imports. There is no need to wait for real wall-clock dates and times.
 
-Nếu cần diễn tiến nhiều bước, có thể dùng clock thay đổi được trong mã hỗ trợ kiểm thử:
+If multi-step time progression is needed, a mutable clock can be used in test support code:
 
 ~~~java
 import java.time.Clock;
@@ -272,41 +272,41 @@ public final class MutableTestClock extends Clock {
 }
 ~~~
 
-`withZone` chia sẻ cùng mốc hiện tại, vì đổi múi giờ biểu diễn không được tạo một dòng thời gian độc lập.
+`withZone` shares the same current instant, because changing display timezone must not create an independent timeline.
 
-Clock này cho phép mô phỏng tiến và lùi thời gian. Nó an toàn ở mức thao tác đọc/ghi giá trị, nhưng không tự điều phối thứ tự các thread trong test. Với test đồng thời vẫn cần latch hoặc barrier.
+This clock allows simulating forward and backward time movement. It is safe at the value read/write level, but does not coordinate thread ordering in tests. Concurrency tests still need latches or barriers.
 
-Mỗi test nên có clock riêng. Không thay một singleton toàn cục trong lúc các test khác đang chạy song song.
+Each test should have its own clock. Never mutate a global singleton while other tests run in parallel.
 
-Nếu production chọn thời gian cơ sở dữ liệu, thay `Clock` của ứng dụng không kiểm chứng được nguồn đó. Cần test adapter cơ sở dữ liệu riêng và bảo đảm service đọc đúng nguồn trong transaction.
+If production chooses database time, replacing the application `Clock` cannot verify that source. You must test the database adapter separately and ensure the service reads from the right source inside the transaction.
 
-Không thêm header hoặc endpoint công khai để khách thay clock nhằm phục vụ kiểm thử.
+Never add headers or public endpoints allowing clients to swap the clock for testing purposes.
 
-## 7. Kiểm thử diễn tiến trạng thái qua thời gian
+## 7. Testing state progression over time
 
-Dùng một timeline rõ ràng thay vì các phép chờ ngẫu nhiên:
+Use an explicit timeline rather than arbitrary waits:
 
 ~~~text
 T0:
-  tạo lượt giữ 2 đơn vị
+  create hold for 2 units
   state = HELD
-  expires_at = T0 + 5 phút
-  held_units tăng 2
+  expires_at = T0 + 5 minutes
+  held_units increases by 2
 
-T0 + 4 phút 59,999 giây:
-  xác nhận được phép nếu quyền và điều kiện khác đúng
+T0 + 4 minutes 59.999 seconds:
+  confirmation allowed if permissions and other conditions pass
 
-T0 + 5 phút:
-  xác nhận hoặc gia hạn mới bị từ chối
+T0 + 5 minutes:
+  new confirmation or renewal rejected
 ~~~
 
-Mỗi nhánh nên bắt đầu từ fixture riêng. Nếu test đã xác nhận thành công trước hạn, sau đó gọi lại tại hạn thì đó là test retry trên `CONFIRMED`, không còn là test xác nhận một lượt `HELD` hết hạn.
+Each branch should start from its own fixture. If a test already confirmed successfully before the deadline and then calls again at the deadline, that is a retry test on `CONFIRMED`, no longer a test of confirming an expired `HELD` allocation.
 
-### Hai kiểu thu hồi cần phân biệt
+### Two reclamation models to distinguish
 
-Một API có thể chỉ từ chối lượt quá hạn và để worker thu hồi sau, hoặc tự thu hồi trong transaction. Bộ test phải chọn rõ hợp đồng của ứng dụng.
+An API may only reject overdue holds and leave reclamation for a worker later, or it may reclaim inside the transaction itself. The test suite must select the application's contract explicitly.
 
-Trong kịch bản minh họa dưới đây, API tự thu hồi khi gặp lượt giữ quá hạn:
+In the illustrative scenario below, the API self-reclaims upon encountering an overdue hold:
 
 ~~~text
 Given:
@@ -319,127 +319,127 @@ Given:
 
 When:
   clock = T
-  đúng chủ sở hữu gọi confirm
+  rightful owner calls confirm
 
 Then:
-  kết quả nghiệp vụ = ALLOCATION_EXPIRED
+  business outcome = ALLOCATION_EXPIRED
   allocation.state = EXPIRED
   pool.held_units = 0
   pool.committed_units = 0
-  đúng một sự kiện thu hồi được ghi vào outbox
-  không có biên nhận xác nhận thành công
+  exactly one reclamation event written to outbox
+  no successful confirmation receipt
 ~~~
 
-Test này phải đọc dữ liệu sau khi transaction kết thúc. Nếu service vừa ghi thu hồi vừa ném exception làm rollback, mã lỗi có thể đúng nhưng các khẳng định trạng thái và bộ đếm sẽ thất bại.
+This test must read data after the transaction ends. If the service writes reclamation and then throws an exception causing rollback, the error code might match while state and counter assertions will fail.
 
-Nếu hợp đồng chọn thu hồi sau bằng worker, expected phải là không tăng `committed_units`, chưa hoàn `held_units` tại API và hoàn đúng một lần khi worker chạy. Không viết assertion chấp nhận tùy ý cả hai kết quả, vì nó che việc triển khai chưa rõ hợp đồng.
+If the contract chooses delayed reclamation by a worker, expected must assert no increase in `committed_units`, `held_units` not yet released at the API, and release happening exactly once when the worker runs. Do not write assertions that permissively accept both outcomes, as that hides an unspecified contract.
 
-### Các chuỗi bắt buộc
+### Mandatory sequences
 
-- Tạo → hết hạn → xác nhận: từ chối, không hồi sinh.
-- Tạo → gia hạn hợp lệ → vượt hạn cũ nhưng chưa tới hạn mới → xác nhận: được xét theo hạn mới.
-- Tạo → hết hạn → gia hạn: từ chối.
-- Tạo → hủy → nhận thông điệp hết hạn cũ: không hoàn tài nguyên thêm lần nữa.
-- Tạo → xác nhận → thời gian vượt hạn cũ: không tự hủy cam kết đã hoàn tất.
-- Tạo → gia hạn đến trần → retry hoặc gia hạn thêm: không vượt tổng tuổi thọ.
-- Tạo → hết hạn → đồng hồ quay lùi: trạng thái cuối vẫn đóng.
+- Create → expire → confirm: rejected, no revival.
+- Create → valid renewal → past old deadline but before new deadline → confirm: evaluated against the new deadline.
+- Create → expire → renew: rejected.
+- Create → cancel → receive stale expiration message: do not release capacity a second time.
+- Create → confirm → time passes old deadline: do not automatically cancel the completed commitment.
+- Create → renew up to cap → retry or renew further: do not exceed total lifetime.
+- Create → expire → clock steps backward: terminal state stays closed.
 
-Với hợp đồng dùng một mốc cho mỗi quyết định, có thể dùng test double trả các giá trị khác nhau qua từng lần đọc để phát hiện việc kiểm tra bằng một mốc nhưng ghi audit bằng mốc khác. Assertion chính vẫn nên là điều kiện và audit cùng sử dụng `decision_at` đã chọn, thay vì chỉ đếm số lần gọi một hàm.
+For a contract using one timestamp per decision, a test double returning different values across successive reads can catch checking with one timestamp while writing audit with another. The primary assertion should still be that both condition and audit use the chosen `decision_at`, rather than merely counting calls to a function.
 
-## 8. Kiểm thử nguồn thời gian và lưu trữ thật
+## 8. Testing real time sources and storage
 
-### 8.1. Không đồng nhất mock với bằng chứng tích hợp
+### 8.1. Do not equate mocks with integration proof
 
-Mock `TimeSource` cho ra một thời điểm đúng giúp kiểm tra chính sách. Nó chưa chứng minh implementation production:
+A mocked `TimeSource` returning a valid timestamp helps verify policy. It does not prove the production implementation:
 
-- Dùng đúng kết nối transaction.
-- Đọc giờ sau khi lấy đủ khóa.
-- Không đọc từ replica hoặc máy khác ngoài hợp đồng.
-- Không dùng hàm có ngữ nghĩa thời gian khác.
-- Lưu và đọc lại hạn mà không sai múi giờ hoặc độ chính xác.
+- Uses the right transaction connection.
+- Reads time after acquiring all locks.
+- Does not read from a replica or another host outside contract.
+- Does not use a function with different time semantics.
+- Stores and reads back deadlines without timezone or precision loss.
 
-Cần có test adapter thực hiện truy vấn thật và kiểm tra cách nó tham gia transaction. Nếu adapter mở kết nối mới, kết quả có thể không gắn với ranh giới kiểm tra và cập nhật mà thiết kế yêu cầu.
+Adapter tests executing real queries and checking how they participate in transactions are required. If an adapter opens a new connection, the result may not bind to the check-and-update boundary required by design.
 
-### 8.2. Kiểm thử transaction chạy lâu
+### 8.2. Testing long-running transactions
 
-Trong PostgreSQL, `CURRENT_TIMESTAMP`, `now()` và `transaction_timestamp()` phản ánh thời điểm bắt đầu transaction; `clock_timestamp()` phản ánh thời gian tại lúc gọi.
+In PostgreSQL, `CURRENT_TIMESTAMP`, `now()`, and `transaction_timestamp()` reflect transaction start time; `clock_timestamp()` reflects time at invocation.
 
-Với hợp đồng xét sau khóa, một regression test cần phát hiện việc vô tình thay hàm đọc giờ thực bằng thời gian bắt đầu transaction.
+Under a post-lock evaluation contract, a regression test must catch accidentally replacing the live time-reading function with transaction start time.
 
-Có thể chia thành hai lớp:
+This can be split into two layers:
 
-1. **Test service có điều phối:** giữ khóa, cho request chờ, điều khiển nguồn thời gian thử nghiệm và chứng minh thời gian được lấy sau khi khóa đã sẵn sàng.
-2. **Test adapter thật:** xác minh hàm thời gian và kết nối thực tế trong hệ quản trị đang dùng.
+1. **Coordinated service test:** hold a lock, make a request wait, control the test time source, and prove time is fetched after the lock is ready.
+2. **Real adapter test:** verify the actual time function and connection in the database engine being used.
 
-Với một bài kiểm thử đầu cuối rủi ro cao cần đi qua hạn thật:
+For a high-risk end-to-end test that must cross a real deadline:
 
 ~~~text
-T1 giữ khóa cần thiết.
-T2 bắt đầu trước expires_at và thực sự chờ khóa.
-Test quan sát thời gian từ nguồn có thẩm quyền cho đến khi đã đến hạn.
-T1 nhả khóa.
-T2 lấy khóa, đọc thời gian và quyết định.
-Expected: không xác nhận một lượt HELD đã hết hạn.
+T1 holds required lock.
+T2 starts before expires_at and actually blocks on the lock.
+Test observes time from the authoritative source until deadline is reached.
+T1 releases lock.
+T2 acquires lock, reads time, and decides.
+Expected: does not confirm an expired HELD allocation.
 ~~~
 
-Đảm bảo T2 đã thực sự chờ khóa bằng cơ chế quan sát của cơ sở dữ liệu hoặc test hook phù hợp. Không chỉ khởi động một thread rồi mặc nhiên cho rằng nó đã đến câu lệnh khóa.
+Verify T2 actually blocked on the lock using database observability or an appropriate test hook. Do not just spawn a thread and assume it reached the locking statement.
 
-Lần chờ vượt hạn thực phải có timeout hữu hạn, dùng nguồn đo thời lượng phù hợp và chỉ áp dụng cho số ít test tích hợp cần thiết. Đây là chờ một điều kiện quan sát được, khác với `sleep(5000)` rồi hy vọng đủ lâu. Phần lớn test biên vẫn nên dùng thời gian điều khiển được.
+Waiting across a real deadline must have a finite timeout, use an appropriate elapsed-time source, and apply only to the small number of necessary integration tests. This is waiting on an observable condition, unlike `sleep(5000)` and hoping it is long enough. Most boundary tests should still use controllable time.
 
-### 8.3. Round-trip dữ liệu thời gian
+### 8.3. Temporal data round-trip
 
-Test nên ghi rồi đọc lại:
+Tests should write and read back:
 
-- Thời điểm UTC.
-- Dữ liệu đầu vào có offset khác nhưng biểu diễn cùng một instant.
-- Giá trị có phần lẻ sát độ chính xác lưu trữ.
-- Hạn gần ngày mới theo múi giờ nghiệp vụ.
-- Dữ liệu không hợp lệ theo hợp đồng API.
+- UTC instants.
+- Inputs with different offsets representing the same instant.
+- Values with fractional parts near storage precision.
+- Deadlines near a new day in the business timezone.
+- Invalid inputs per the API contract.
 
-Ví dụ `2026-11-22T10:00:00+07:00` và `2026-11-22T03:00:00Z` biểu diễn cùng thời điểm. Nếu API hỗ trợ cả hai dạng, sau chuẩn hóa chúng phải tạo cùng quyết định.
+For example, `2026-11-22T10:00:00+07:00` and `2026-11-22T03:00:00Z` represent the same instant. If the API supports both forms, after normalization they must produce the same decision.
 
-So sánh instant sau chuẩn hóa, không đòi chuỗi định dạng phải giống nhau. Nhưng cũng không tự bỏ phần lẻ trong assertion nếu chính sách yêu cầu giữ độ chính xác đó.
+Compare instants after normalization rather than demanding identical string formatting. However, do not drop fractional parts in assertions if policy requires preserving that precision.
 
-Sau readback, chạy lại kiểm tra biên bằng hạn thực sự lưu. Một hạn bị làm tròn khi ghi có thể khiến test trên object trong bộ nhớ đúng, còn dữ liệu production cho kết quả khác.
+After readback, re-run boundary checks using the actually persisted deadline. A deadline rounded on write can make in-memory object tests pass while production data behaves differently.
 
-## 9. Kiểm thử tranh chấp xác nhận, thu hồi và gia hạn
+## 9. Testing contention among confirm, reclaim, and renew
 
-Khởi chạy nhiều thread cùng lúc rồi chạy lặp hàng trăm lần chỉ cung cấp một phần bằng chứng. Nên tạo các thứ tự có chủ đích.
+Spawning many threads simultaneously and looping hundreds of times provides only partial evidence. Deliberate interleavings should be constructed.
 
-Trong mô hình minh họa, mọi đường ghi khóa pool trước, allocation sau. Test fixture, worker và API cũng phải tuân thủ thứ tự này.
+In the illustrative model, all write paths lock pool first, allocation second. Test fixtures, workers, and APIs must also adhere to this order.
 
-### 9.1. Xác nhận thắng
+### 9.1. Confirmation wins
 
 ~~~text
-A: khóa pool và allocation
-A: đọc decision_at trước expires_at
-A: quyết định xác nhận, dừng tại test barrier trước commit
+A: locks pool and allocation
+A: reads decision_at before expires_at
+A: decides to confirm, pauses at test barrier before commit
 
-B: thử thu hồi, phải chờ khóa
+B: attempts reclamation, must wait for lock
 
-Thời gian đi qua expires_at
-A: commit
-B: lấy khóa, đọc lại state = CONFIRMED, không thu hồi
+Time passes expires_at
+A: commits
+B: acquires lock, re-reads state = CONFIRMED, does not reclaim
 ~~~
 
-Expected với pool một đơn vị:
+Expected for a one-unit pool:
 
 ~~~text
 allocation.state = CONFIRMED
 held_units = 0
 committed_units = 1
-số lần thu hồi tài nguyên = 0
+resource reclamation count = 0
 ~~~
 
-Theo hợp đồng đã chọn, việc A commit sau hạn không làm quyết định trước hạn thành sai. Test phải tránh vô tình áp đặt một hợp đồng thời gian khác.
+Under the chosen contract, A committing after the deadline does not invalidate the pre-deadline decision. Tests must avoid unintentionally imposing a different time contract.
 
-### 9.2. Thu hồi thắng
+### 9.2. Reclamation wins
 
 ~~~text
-A: sau hạn, khóa và chuyển HELD -> EXPIRED
-B: thử xác nhận, chờ khóa
-A: hoàn held_units và commit
-B: đọc lại EXPIRED, từ chối
+A: after deadline, locks and transitions HELD -> EXPIRED
+B: attempts confirmation, waits for lock
+A: releases held_units and commits
+B: re-reads EXPIRED, rejects
 ~~~
 
 Expected:
@@ -448,118 +448,118 @@ Expected:
 allocation.state = EXPIRED
 held_units = 0
 committed_units = 0
-số lần thu hồi tài nguyên = 1
-số biên nhận xác nhận thành công = 0
+resource reclamation count = 1
+successful confirmation receipt count = 0
 ~~~
 
-### 9.3. Hai worker thu hồi cùng lượt
+### 9.3. Two workers reclaim the same allocation
 
-Cho hai worker cùng tìm thấy một ứng viên. Chỉ một worker được chuyển `HELD -> EXPIRED`; worker còn lại đọc trạng thái cuối hoặc không cập nhật được hàng nào.
+Have two workers discover the same candidate. Only one worker may transition `HELD -> EXPIRED`; the other worker reads the terminal state or updates zero rows.
 
-Khẳng định:
+Assert:
 
-- Bộ đếm chỉ giảm một lần.
-- Không có giá trị âm hoặc khả dụng lớn hơn dung lượng.
-- Chỉ một sự kiện nghiệp vụ thu hồi được tạo cho chuyển đổi đó.
-- Retry cùng sự kiện ở consumer không tạo thêm tác động.
+- Counters decrement only once.
+- No negative values or available capacity exceeding pool capacity.
+- Only one reclamation business event is produced for that transition.
+- Retrying the same event at the consumer produces no additional side effects.
 
-Nếu outbox có cơ chế phát lại, số lần giao thông điệp có thể lớn hơn một. Không nhầm số lần giao với số sự kiện nghiệp vụ hoặc số lần tác động có hiệu lực.
+If the outbox has redelivery mechanics, delivery count may exceed one. Do not confuse delivery count with business event count or effective side-effect count.
 
-### 9.4. Gia hạn thắng lịch cũ
+### 9.4. Renewal beats a stale schedule
 
 ~~~text
-A: tìm thấy ứng viên theo hạn cũ nhưng chưa khóa để thu hồi
-B: gia hạn hợp lệ, cập nhật expires_at và generation, commit
-A: khóa, đọc lại hạn hiện tại
-A: không thu hồi lượt vẫn còn hiệu lực
+A: discovers candidate under old deadline but has not locked to reclaim yet
+B: validly renews, updates expires_at and generation, commits
+A: acquires lock, re-reads current deadline
+A: does not reclaim an allocation that is still valid
 ~~~
 
-Nếu thu hồi thắng trước, gia hạn phải thất bại trên trạng thái `EXPIRED`. Không cho phép nó cập nhật hạn rồi phục hồi lượt giữ.
+If reclamation wins first, renewal must fail against the `EXPIRED` state. Never allow it to update the deadline and resurrect the hold.
 
-### Điều phối test an toàn
+### Coordinating tests safely
 
-Có thể dùng `CountDownLatch`, `CyclicBarrier` hoặc test hook có phạm vi kiểm thử. Luôn:
+You can use `CountDownLatch`, `CyclicBarrier`, or test-scoped hooks. Always:
 
-- Chạy bằng kết nối/transaction độc lập.
-- Đặt timeout cho các lần chờ.
-- Bảo đảm nhả barrier và kết thúc worker khi test lỗi.
-- Thu thập exception trong thread phụ để test chính không bỏ sót lỗi.
-- Kiểm tra dữ liệu sau khi các transaction đã hoàn tất.
+- Run with independent connections/transactions.
+- Set timeouts on waits.
+- Ensure barriers are released and worker threads terminate when tests fail.
+- Collect exceptions from background threads so the main test does not miss errors.
+- Inspect data after transactions have finished.
 
-Nếu test gặp deadlock, cần phân biệt deadlock do thiết kế khóa production với deadlock do test barrier giữ một bên trong khi chờ sự kiện không thể xảy ra.
+If a test hits a deadlock, distinguish a deadlock caused by production lock design from a deadlock caused by a test barrier holding one side while waiting for an impossible event.
 
-## 10. Scheduler, thông điệp trùng và sự kiện đến muộn
+## 10. Schedulers, duplicate messages, and late events
 
-### 10.1. Timer đánh thức sớm
+### 10.1. Early-waking timer
 
-Cho một thông điệp thu hồi đến trước `expires_at`. Consumer phải kiểm tra lại thời gian và không thu hồi sớm.
+Deliver a reclamation message before `expires_at`. The consumer must re-check time and not reclaim prematurely.
 
-Sau đó chuyển clock đến hạn và kích hoạt xử lý lại hoặc chạy bộ quét đối soát. Test cần chứng minh cuối cùng tài nguyên được thu hồi, không chỉ chứng minh lần xử lý sớm là no-op.
+Then advance the clock to the deadline and trigger reprocessing or run the reconciliation scanner. The test must prove the resource is eventually reclaimed, not just that the early handling was a no-op.
 
-Nếu consumer bỏ qua thông điệp sớm nhưng không còn lịch mới và không có bộ quét, lượt giữ có thể tồn đọng vô hạn.
+If a consumer drops an early message with no new schedule and no scanner, the hold may linger indefinitely.
 
-### 10.2. Thông điệp của thế hệ cũ
+### 10.2. Message from an old generation
 
 ~~~text
-Ban đầu:
+Initially:
   generation = 7
   expires_at = T1
 
-Sau gia hạn:
+After renewal:
   generation = 8
-  expires_at = T2, với T2 > T1
+  expires_at = T2, where T2 > T1
 
-Thông điệp đến:
+Arriving message:
   expected_generation = 7
   expected_expires_at = T1
 ~~~
 
-Expected: không dùng lịch cũ để kết thúc lượt còn hạn theo lịch mới. Consumer cần kiểm tra generation hoặc coi thông điệp chỉ là tín hiệu rồi quyết định theo trạng thái và hạn hiện tại.
+Expected: do not use the old schedule to terminate an allocation still valid under the new schedule. The consumer must check generation or treat the message merely as a hint and decide based on current state and deadline.
 
-Test thêm thông điệp cũ đến sau khi lượt đã kết thúc. Nó phải là no-op, không đổi bộ đếm.
+Also test an old message arriving after the allocation has already terminated. It must be a no-op and leave counters unchanged.
 
-### 10.3. Worker dừng và chạy lại
+### 10.3. Worker stops and restarts
 
-Tạo một nhóm lượt giữ, đưa thời gian qua hạn khi worker không chạy, sau đó khởi động lại worker hoặc gọi bộ quét.
+Create a batch of holds, advance time past their deadlines while the worker is stopped, then restart the worker or invoke the scanner.
 
-Kiểm tra:
+Verify:
 
-- Các lượt quá hạn được tìm lại từ dữ liệu bền vững.
-- Không cần timer cũ trong bộ nhớ còn sống.
-- Chạy lại bộ quét không hoàn tài nguyên thêm.
-- Lượt đã xác nhận hoặc gia hạn hợp lệ không bị thu hồi nhầm.
-- Từng lô xử lý vẫn giữ các bất biến.
+- Overdue holds are rediscovered from durable data.
+- No live in-memory old timers are required.
+- Re-running the scanner does not release capacity again.
+- Validly confirmed or renewed holds are not wrongly reclaimed.
+- Each processed batch preserves invariants.
 
-### 10.4. Callback mang thời gian quá khứ
+### 10.4. Callback carrying a past timestamp
 
-Một webhook thanh toán đến sau hạn có thể khai sự kiện xảy ra trước hạn. Bộ test cần tách:
+A payment webhook arriving after the deadline may claim the event occurred before the deadline. The test suite must separate:
 
-- Nguồn không xác thực hoặc dữ liệu bị sửa: bị từ chối theo cơ chế xác thực.
-- Sự kiện hợp lệ nhưng trùng ID: không xử lý thêm tác động.
-- Sự kiện hợp lệ đến muộn: xử lý theo chính sách sự kiện muộn.
-- Tài nguyên đã được cấp lại: không xác nhận chồng chỉ vì timestamp cũ.
+- Unauthenticated source or tampered payload: rejected per authentication mechanism.
+- Valid event with duplicate ID: no further side-effect processing.
+- Valid late-arriving event: handled per late-event policy.
+- Resource already reallocated: do not double-confirm merely because of an old timestamp.
 
-Nếu chính sách bảo vệ yêu cầu đã tiếp nhận đúng hạn, hãy test chứng cứ tiếp nhận bị đổi đối tượng, chủ thể hoặc nội dung. Một dấu thời gian hợp lệ không được tái sử dụng cho ý định khác.
+If the protection policy requires timely admission, test tampering with object, subject, or contents on the admission evidence. A valid timestamp must not be reused for a different intent.
 
-## 11. Kiểm thử ngày nghiệp vụ, múi giờ và lịch
+## 11. Testing business dates, timezones, and calendars
 
-### 11.1. Ranh giới ngày của chính sách
+### 11.1. Policy day boundaries
 
-Với quyền nhận một lần mỗi ngày theo `Asia/Ho_Chi_Minh`, chọn hai instant ở hai phía của nửa đêm địa phương, không chọn nửa đêm UTC.
+For a once-per-day benefit in `Asia/Ho_Chi_Minh`, pick two instants on either side of local midnight, not UTC midnight.
 
-Test cần chứng minh:
+Tests must prove:
 
-1. Hai request trong cùng ngày nghiệp vụ chỉ nhận một lần.
-2. Đến đúng ngày nghiệp vụ mới, chính sách cho phép quyền của ngày mới nếu các điều kiện khác đúng.
-3. Gửi `businessDate` giả không đổi kỳ được tính trên server.
-4. Đổi múi giờ thiết bị không tạo kỳ mới.
-5. Nếu múi giờ hồ sơ hoặc chi nhánh được đổi, chính sách chuyển tiếp không cho cấp lại quyền trái phép.
+1. Two requests within the same business day grant only once.
+2. Right on the new business day, policy permits the new day's entitlement if other conditions hold.
+3. Sending a fake `businessDate` does not alter the server-computed period.
+4. Changing device timezone does not create a new period.
+5. If a profile or branch timezone is changed, the transition policy does not allow unauthorized re-grants.
 
-Ràng buộc chống trùng theo kỳ cần được kiểm thử đồng thời. Hai request trong cùng kỳ không được cùng vượt qua bước “chưa có bản ghi”.
+Per-period uniqueness constraints must be tested concurrently. Two requests in the same period must not both pass a “no existing record” check.
 
-### 11.2. Ngày không dài đúng 24 giờ
+### 11.2. Days that are not exactly 24 hours long
 
-Với lịch có thay đổi giờ mùa hè, ngày nghiệp vụ có thể dài 23 hoặc 25 giờ. Một ví dụ kiểm thử Java Time dùng dữ liệu lịch sử:
+With calendars observing daylight saving time, a business day can be 23 or 25 hours long. A Java Time test example using historical data:
 
 ~~~java
 ZoneId zone = ZoneId.of("America/New_York");
@@ -571,49 +571,49 @@ Instant nextStart = date.plusDays(1).atStartOfDay(zone).toInstant();
 assertEquals(Duration.ofHours(23), Duration.between(start, nextStart));
 ~~~
 
-Mục tiêu của ví dụ là phát hiện cách tính ngày mới bằng `start + 24 giờ`. Cần dùng dữ liệu múi giờ và chính sách lịch mà môi trường triển khai hỗ trợ.
+The purpose of the example is to catch computing the next day as `start + 24 hours`. Use the timezone data and calendar policy supported by the deployment environment.
 
-Test thêm một ngày dài 25 giờ và một ngày bình thường. Nếu dữ liệu đầu vào là giờ địa phương có thể không tồn tại hoặc bị lặp khi đổi giờ, phải có expected rõ: từ chối, chọn offset cụ thể hoặc dịch chuyển theo chính sách. Không để hành vi mặc định của thư viện âm thầm trở thành quy tắc kinh doanh.
+Also test a 25-hour day and a normal day. If inputs are local times that may not exist or may repeat during clock changes, define clear expected behavior: reject, choose a specific offset, or shift per policy. Do not let default library behavior silently become a business rule.
 
-### 11.3. Cuối tháng, năm nhuận và lịch làm việc
+### 11.3. Month-ends, leap years, and business calendars
 
-Với thời hạn “một tháng”, “ba ngày làm việc” hoặc “đến cuối ngày”, bổ sung:
+For deadlines like “one month”, “three business days”, or “end of day”, add cases for:
 
-- Ngày cuối tháng có độ dài khác nhau.
-- Ngày 29 tháng 2 của năm nhuận.
-- Cuối năm và đầu năm.
-- Ngày nghỉ theo lịch kinh doanh.
-- Thay đổi phiên bản lịch hoặc múi giờ.
+- Month-ends of varying lengths.
+- February 29 in a leap year.
+- Year-end and year-start.
+- Holidays per business calendar.
+- Calendar or timezone data version changes.
 
-Không dùng cùng một expected cho thời lượng 30 ngày và một tháng theo lịch. Đây là hai hợp đồng khác nhau.
+Do not use the same expected outcome for a 30-day duration and one calendar month. Those are two different contracts.
 
-Nếu chính sách phụ thuộc lịch ngày nghỉ có thể thay đổi, fixture cần cố định phiên bản lịch. Test gọi dữ liệu lịch đang thay đổi từ môi trường ngoài sẽ khó tái hiện.
+If policy depends on a mutable holiday calendar, fixtures must pin the calendar version. Tests querying live external calendars from the outside environment will be hard to reproduce.
 
-## 12. Retry và idempotency qua ranh giới thời gian
+## 12. Retries and idempotency across time boundaries
 
-Đây là nơi test chỉ “trước hạn thành công, sau hạn thất bại” dễ bỏ sót lỗi.
+This is where “succeeds before deadline, fails after deadline” tests easily miss bugs.
 
-| Kịch bản | Expected |
+| Scenario | Expected |
 | --- | --- |
-| Lần đầu commit trước hạn, phản hồi mất, retry sau hạn cùng key và ý định | Trả kết quả đã commit, không cấp thêm |
-| Lần đầu rollback, retry sau hạn | Xét lại bằng trạng thái và thời gian của lần thử mới theo hợp đồng |
-| Cùng key nhưng đổi allocation, số lượng hoặc thao tác | Từ chối, không mượn kết quả cũ |
-| Retry gia hạn sau khi mất phản hồi | Không kéo dài hạn thêm lần nữa |
-| Retry tạo lượt giữ đã hết hạn | Không tự tạo lượt mới hoặc hạn mới bằng key cũ |
-| Retry thu hồi | Không hoàn tài nguyên thêm |
-| Hai request cùng key chạy đồng thời | Chỉ một tác động nghiệp vụ có hiệu lực |
+| First attempt commits before deadline, response lost, retry after deadline with same key and intent | Returns committed result, grants nothing extra |
+| First attempt rolls back, retry after deadline | Re-evaluated with fresh attempt's state and time per contract |
+| Same key but different allocation, quantity, or operation | Rejected, does not borrow prior result |
+| Retry renewal after lost response | Does not extend deadline a second time |
+| Retry creating an already expired hold | Does not silently create a new hold or new deadline with the old key |
+| Retry reclamation | Does not release capacity again |
+| Two requests with same key run concurrently | Only one effective business side effect |
 
-Ngoài response, cần khẳng định số lượng allocation, redemption hoặc confirmation thực sự được ghi. Một server có thể trả cùng response nhưng vẫn tạo tác động trùng phía sau.
+Beyond the response, assert the actual counts of allocations, redemptions, or confirmations persisted. A server may return the same response while still creating duplicate side effects behind the scenes.
 
-Chính sách có lưu kết quả từ chối hay không cũng cần test. Nếu một request trước thời điểm bắt đầu bị từ chối, retry khi chương trình mở có thể được xét mới hoặc tiếp tục trả kết quả cũ tùy hợp đồng. Không để cache hoặc thời gian sống của key quyết định hành vi một cách tình cờ.
+Whether policy stores rejection results also needs testing. If a pre-start request is rejected, a retry once the campaign opens may be evaluated fresh or keep returning the prior result depending on contract. Do not let caches or key TTL decide behavior accidentally.
 
-Khi idempotency hết thời gian lưu, test theo khoảng retry được hỗ trợ. Xóa key quá sớm có thể làm request cũ bị hiểu là ý định mới. Không coi việc thử lại sau khi key bị xóa là an toàn chỉ vì phép so sánh thời gian vẫn đúng.
+When idempotency retention expires, test relative to the supported retry window. Purging keys too early can cause an old request to be treated as a new intent. Never assume retrying after key deletion is safe just because time comparisons remain right.
 
-## 13. Kiểm thử người dùng thao túng dữ liệu thời gian
+## 13. Testing user manipulation of time data
 
-Các test bảo mật cần đi qua đường vào mà người dùng thực sự kiểm soát.
+Security tests must go through entry points the user actually controls.
 
-Ví dụ một request giả định gửi thêm các trường không có quyền quyết định:
+Example of a hypothetical request sending extra non-authoritative fields:
 
 ~~~json
 {
@@ -626,103 +626,103 @@ Ví dụ một request giả định gửi thêm các trường không có quy�
 }
 ~~~
 
-Đây là dữ liệu phục vụ test trên hệ thống được phép kiểm thử, không phải mô tả một API cụ thể.
+This is test input for systems authorized for testing, not a description of a specific API.
 
-Tùy hợp đồng API, trường không được hỗ trợ có thể bị từ chối hoặc bỏ qua. Dù chọn cách nào, test phải chứng minh chúng không thay đổi thời gian có thẩm quyền, hạn, chủ sở hữu hay state machine.
+Depending on the API contract, unsupported fields may be rejected or ignored. Whichever approach is chosen, tests must prove they do not change authoritative time, deadline, owner, or state machine.
 
-Các biến thể cần kiểm tra:
+Variants to verify:
 
-- Client gửi thời gian trước hạn khi server đã qua hạn.
-- Client gửi offset khác để cố làm lệch ngày.
-- Client đổi header như `X-Request-Time` hoặc `X-Business-Time`.
-- Client gửi trực tiếp timestamp vốn chỉ gateway nội bộ được phép ghi.
-- Người dùng có quyền trên một allocation thử dùng ID allocation khác.
-- Người dùng thuộc tenant khác gửi cùng thời điểm và cùng key.
-- Người dùng gửi PATCH entity để sửa hạn thay vì gọi thao tác gia hạn.
-- Tài khoản có quyền quản trị hạn chế thử vượt trần hoặc hồi sinh trạng thái cuối.
+- Client sends pre-deadline time when the server is already past deadline.
+- Client sends a different offset trying to shift the business day.
+- Client alters headers like `X-Request-Time` or `X-Business-Time`.
+- Client directly submits timestamps only internal gateways are allowed to write.
+- User authorized on one allocation tries using another allocation's ID.
+- User in a different tenant sends at the same time with the same key.
+- User sends a PATCH on the entity to edit the deadline instead of calling the renewal operation.
+- Limited-admin account attempts to exceed caps or revive a terminal state.
 
-Expected về quyền không thay đổi chỉ vì đang trong cửa sổ hợp lệ. Đối tượng của người khác vẫn phải được bảo vệ.
+Authorization expectations do not change just because the request is inside a valid time window. Other users' objects must still be protected.
 
-Nếu hệ thống tin timestamp do gateway cung cấp, test đường đi phải chứng minh giá trị giả từ ngoài bị loại bỏ, nguồn gọi nội bộ được xác thực và không có đường truy cập vòng cho phép giả mạo cùng dữ liệu.
+If the system trusts gateway-supplied timestamps, path tests must prove forged external values are stripped, internal callers are authenticated, and no bypass route permits spoofing the same data.
 
-Với nhận quyền lợi theo ngày, kiểm thử hành vi đổi cấu hình được phép cũng quan trọng. Một endpoint đổi múi giờ có thể hợp lệ về quyền nhưng vẫn tạo lỗ hổng nếu hệ thống coi mỗi múi giờ mới là một kỳ nhận độc lập.
+For daily benefit claims, testing allowed configuration changes is also important. A timezone-update endpoint may be authorized yet still create a vulnerability if the system treats every new timezone as an independent claim period.
 
-## 14. Kiểm thử lỗi và đồng hồ bất thường
+## 14. Testing failures and anomalous clocks
 
-### 14.1. Đồng hồ quay lùi
+### 14.1. Clock steps backward
 
-Kịch bản:
+Scenario:
 
 ~~~text
-T0: tạo lượt giữ
-T1: đến hạn, thu hồi commit, state = EXPIRED
-T2: nguồn thời gian trả về mốc trước T1
-T3: gọi confirm hoặc renew
+T0: create hold
+T1: deadline reached, reclamation commits, state = EXPIRED
+T2: time source returns an instant before T1
+T3: call confirm or renew
 ~~~
 
-Expected: trạng thái cuối không hồi sinh; không tăng cam kết và không gia hạn.
+Expected: terminal state does not revive; no commitment increase and no renewal.
 
-Nếu việc quay lùi xảy ra trước khi một lượt được kết thúc, kết quả phụ thuộc chính sách xử lý độ tin cậy của nguồn thời gian. Không tự đặt expected rằng mọi hệ thống đều phải biết thời gian thật khi nguồn có thẩm quyền đã sai. Cần test cơ chế phát hiện hoặc tạm dừng theo chính sách vận hành của ứng dụng.
+If the backward step occurs before a hold terminates, the outcome depends on the time-source reliability policy. Do not blindly expect every system to know true time when its authoritative source is wrong. Test the detection or suspension mechanisms per the application's operational policy.
 
-### 14.2. Đồng hồ nhảy tiến
+### 14.2. Clock jumps forward
 
-Đưa thời gian vượt xa hạn rồi cho worker hoặc API xử lý. Sau đó chỉnh lại clock thử nghiệm.
+Advance time far past the deadline and let workers or the API process. Then reset the test clock back.
 
-Kiểm tra:
+Verify:
 
-- Các thay đổi đã commit không tự biến mất.
-- Không tự cấp lại quyền do thời gian quay về.
-- Nếu hệ thống có chế độ tạm dừng quyết định nhạy cảm, nó được kích hoạt đúng chính sách.
-- Bản ghi audit đủ giải thích quyết định dùng mốc nào.
+- Committed changes do not vanish.
+- Entitlements are not automatically re-granted because time went back.
+- If the system has a mode to pause sensitive decisions, it activates per policy.
+- Audit records sufficiently explain which timestamp the decision used.
 
-Mục tiêu là kiểm thử cách phản ứng với nguồn lỗi, không chứng minh clock giả trong test có thể làm đồng hồ production chính xác.
+The goal is testing the response to a faulty source, not proving a fake test clock makes production clocks accurate.
 
-### 14.3. Không đọc được nguồn thời gian
+### 14.3. Unreadable time source
 
-Cho adapter báo lỗi hoặc timeout. Test cần chứng minh:
+Make the adapter return errors or time out. Tests must prove:
 
-- Không lấy timestamp từ request để thay thế.
-- Không cấp quyền bằng một giá trị mặc định như đầu epoch hoặc hạn vô tận.
-- Những thay đổi chưa commit cùng rollback.
-- Chính sách fallback, nếu có, được giới hạn và audit rõ.
-- Có thể retry an toàn khi nguồn phục hồi.
+- Request timestamps are not substituted.
+- Entitlements are not granted using default values like epoch zero or infinite deadlines.
+- Uncommitted changes roll back together.
+- Fallback policies, if any, are bounded and clearly audited.
+- Safe retry is possible once the source recovers.
 
-Không áp đặt một quy tắc chung cho mọi thao tác. Đọc thông tin, hủy, xác nhận và thu hồi có rủi ro khác nhau; expected phải dựa trên hợp đồng cụ thể.
+Do not impose a single blanket rule on all operations. Reads, cancellations, confirmations, and reclamations carry different risks; expectations must follow the specific contract.
 
-### 14.4. Lỗi tại các điểm trong transaction
+### 14.4. Failures at points inside the transaction
 
-Chèn lỗi có kiểm soát tại các điểm:
+Inject controlled faults at these points:
 
-| Điểm lỗi | Điều cần khẳng định |
+| Fault point | What must be asserted |
 | --- | --- |
-| Sau kiểm tra hạn, trước ghi dữ liệu | Không có tác động nghiệp vụ đã commit |
-| Sau đổi trạng thái, trước đổi bộ đếm | Cả trạng thái và bộ đếm rollback |
-| Sau đổi bộ đếm, trước ghi outbox | Không có cập nhật một phần |
-| Sau ghi idempotency, trước commit | Key và tác động cùng rollback |
-| Sau commit, trước trả response | Retry trả kết quả cũ, không thực hiện thêm |
-| Khi consumer xử lý lại outbox | Tác động ngoài có tính idempotent theo giao thức |
+| After deadline check, before data write | No committed business side effect |
+| After state change, before counter change | Both state and counters roll back |
+| After counter change, before outbox write | No partial update |
+| After idempotency write, before commit | Key and side effect roll back together |
+| After commit, before returning response | Retry returns prior result, executes nothing extra |
+| When consumer reprocesses outbox | External side effect is idempotent per protocol |
 
-Một lỗi mất kết nối tại lúc commit có thể khiến caller không biết transaction đã commit hay chưa. Test cần bao phủ cả kết quả thực tế có thể xảy ra: nếu đã commit thì retry đọc kết quả cũ; nếu chưa commit thì lần thử mới xét lại theo hợp đồng. Không suy luận “không nhận response” đồng nghĩa “không có tác động”.
+A connection drop right at commit can leave the caller uncertain whether the transaction committed. Tests must cover both real possibilities: if committed, retry reads the prior result; if not committed, the new attempt re-evaluates per contract. Never infer “no response received” means “no side effect occurred”.
 
-Test cũng cần xác nhận transaction retry lấy lại thời gian. Nếu lần đầu đúng hạn nhưng rollback, lần retry sau hạn không được tái sử dụng `decision_at` cũ để cấp quyền.
+Tests must also confirm retrying transactions fetch fresh time. If the first attempt was on time but rolled back, a retry after the deadline must not reuse the old `decision_at` to grant access.
 
-## 15. Kiểm thử theo mô hình và các thuộc tính
+## 15. Model-based and property-based testing
 
-Các ví dụ cụ thể bắt lỗi tại mốc đã chọn. Kiểm thử theo mô hình giúp tìm lỗi trong những chuỗi dài hơn.
+Concrete examples catch bugs at chosen points. Model-based testing helps find bugs across longer sequences.
 
-Có thể xây dựng mô hình nhỏ gồm:
+You can build a small model containing:
 
 ~~~text
 state: HELD | CONFIRMED | CANCELLED | EXPIRED
 expires_at
 max_hold_until
 units
-pool capacity và các bộ đếm
-kết quả theo idempotency key
-danh tính người gọi và quyền trên đối tượng
+pool capacity and counters
+results by idempotency key
+caller identity and object permissions
 ~~~
 
-Sinh các lệnh như:
+Generate commands such as:
 
 ~~~text
 create
@@ -737,117 +737,117 @@ fail_before_commit
 restart_worker
 ~~~
 
-Mô hình kỳ vọng phải được viết từ hợp đồng, đơn giản hơn hệ thống thật và không gọi lại implementation đang kiểm thử để tự tính expected.
+The oracle model must be written from the contract, simpler than the real system, and never call back into the implementation under test to compute expectations.
 
-### Các thuộc tính hữu ích
+### Useful properties
 
-1. Sau mỗi chuỗi đã hoàn tất transaction, tổng tài nguyên không vượt dung lượng.
-2. Không có bộ đếm âm.
-3. Trạng thái cuối không quay về trạng thái giữ tạm.
-4. Giao lại cùng một thông điệp không làm hoàn tài nguyên thêm.
-5. Retry cùng ý định đã commit không tăng số tác động có hiệu lực.
-6. Gia hạn thành công không vượt `max_hold_until`.
-7. Người không có quyền không được đổi allocation.
-8. Timestamp do khách cung cấp không thay thế thời gian có thẩm quyền.
-9. Dữ liệu audit cho quyết định sử dụng đúng mốc và phiên bản chính sách.
-10. Sau phục hồi và xử lý hết công việc đến hạn, không còn lượt quá hạn thuộc phạm vi cần thu hồi mà bị bỏ quên.
+1. After every completed transaction sequence, total resources never exceed capacity.
+2. No negative counters exist.
+3. Terminal states never revert to temporary hold states.
+4. Redelivering the same message never releases capacity again.
+5. Retrying the same committed intent never increases effective side effects.
+6. Successful renewals never exceed `max_hold_until`.
+7. Unauthorized users cannot modify allocations.
+8. Client-supplied timestamps never replace authoritative time.
+9. Audit data for decisions uses the right timestamp and policy version.
+10. After recovery and draining due work, no overdue holds within reclamation scope remain forgotten.
 
-Thuộc tính cuối cần giới hạn rõ: giả định worker tiếp tục chạy, nguồn thời gian khả dụng và hệ thống không liên tục tạo thêm việc. Không thể yêu cầu một lần quét hữu hạn xử lý vô hạn công việc mới.
+The last property needs explicit scoping: it assumes workers continue running, the time source is available, and the system is not continuously generating new work. You cannot require a finite scan to clear unbounded new work.
 
-Một request bị từ chối không luôn có nghĩa mọi dữ liệu giữ nguyên. Với hợp đồng tự thu hồi khi phát hiện quá hạn, response lỗi nghiệp vụ đi kèm chuyển `HELD -> EXPIRED` đã commit. Mô hình phải thể hiện điều đó.
+A rejected request does not always mean all data stays unchanged. Under a contract that self-reclaims upon detecting expiration, a business error response accompanies a committed `HELD -> EXPIRED` transition. The model must reflect that.
 
-### Kiểm thử biến đổi đầu vào
+### Input-transformation testing
 
-Với chính sách cửa sổ tuyệt đối không phụ thuộc lịch, có thể dịch đồng thời `starts_at`, `ends_at` và `decision_at` cùng một khoảng; kết quả phải giữ nguyên nếu vẫn nằm trong miền thời gian hợp lệ.
+For calendar-independent absolute-window policies, you can shift `starts_at`, `ends_at`, and `decision_at` simultaneously by the same offset; the outcome must stay identical as long as values remain in the valid time range.
 
-Với hai chuỗi biểu diễn cùng instant nhưng khác offset, quyết định trên cửa sổ tuyệt đối phải giống nhau.
+For two strings representing the same instant with different offsets, decisions on an absolute window must match.
 
-Không áp dụng máy móc những thuộc tính này cho ngày nghỉ, tháng theo lịch hoặc chính sách múi giờ. Dịch thêm 24 giờ có thể đi sang ngày nghiệp vụ khác.
+Do not apply these properties mechanically to holidays, calendar months, or timezone policies. Shifting by 24 hours can cross into a different business day.
 
-Khi một chuỗi sinh ngẫu nhiên thất bại, lưu seed và chuỗi lệnh đã rút gọn để tái hiện. Một lỗi với ba bước “gia hạn → thông điệp cũ → xác nhận” dễ sửa hơn log hàng nghìn thao tác không có thứ tự rõ ràng.
+When a randomly generated sequence fails, save the seed and the shrunk command sequence to reproduce it. A three-step bug “renew → stale message → confirm” is far easier to fix than logs of thousands of unordered operations.
 
-## 16. Đánh giá sức mạnh của test bằng thay đổi có chủ đích
+## 16. Evaluating test strength with intentional mutations
 
-Có nhiều test chạy thành công chưa chắc bộ test phát hiện được lỗi quan trọng. Có thể thử thay đổi có chủ đích trong phạm vi kiểm thử hoặc dùng công cụ mutation testing phù hợp.
+Many passing tests do not guarantee the suite catches critical bugs. You can introduce intentional changes within test scope or use appropriate mutation-testing tools.
 
-| Thay đổi sai giả định | Test nào cần thất bại? |
+| Broken assumption change | Which test must fail? |
 | --- | --- |
-| Cho phép `decision_at == expires_at` | Test đúng tại hạn |
-| Bỏ kiểm tra thời gian, chỉ giữ state | Test quá hạn khi worker chưa chạy |
-| Đọc thời gian trước khóa | Test request chờ khóa qua hạn |
-| Dùng thời gian bắt đầu transaction thay giờ sau khóa | Regression test transaction chạy lâu |
-| Dùng `Instant.now()` trực tiếp thay nguồn đã truyền vào | Test điều khiển clock và kiểm tra nguồn |
-| Tin `clientNow` hoặc `expiresAt` trong request | Test ranh giới tin cậy |
-| Bỏ kiểm tra chủ sở hữu | Test ID của người hoặc tenant khác |
-| Gia hạn từ `EXPIRED` | Test không hồi sinh |
-| Mỗi retry renew lại cộng thời lượng | Test retry gia hạn |
-| Luôn hoàn bộ đếm khi nhận thông điệp | Test thu hồi trùng |
-| Tính ngày mới bằng 24 giờ cố định | Test ngày thay đổi giờ mùa hè |
-| Tách ghi trạng thái và bộ đếm thành hai transaction | Test lỗi giữa hai lần ghi |
-| Đánh giá lại thành công cũ bằng thời gian retry | Test mất response rồi retry sau hạn |
+| Allow `decision_at == expires_at` | Exact-deadline test |
+| Skip time check, rely only on state | Overdue test while worker has not run |
+| Read time before lock | Request waits on lock past deadline test |
+| Use transaction start time instead of post-lock time | Long-running transaction regression test |
+| Use `Instant.now()` directly instead of injected source | Controllable-clock and source-verification tests |
+| Trust `clientNow` or `expiresAt` in request | Trust-boundary test |
+| Skip owner check | Another user's or tenant's ID test |
+| Renew from `EXPIRED` | Non-revival test |
+| Add duration on every renew retry | Renewal retry test |
+| Always refund counters upon message delivery | Duplicate reclamation test |
+| Compute next day as fixed 24 hours | Daylight saving time change day test |
+| Split state and counter writes into two transactions | Fault-between-two-writes test |
+| Re-evaluate prior success using retry time | Lost-response then retry-after-deadline test |
 
-Không cần mọi thay đổi đều có một test riêng nếu một test tốt đã phát hiện được nhiều lỗi. Nhưng một thay đổi quan trọng không làm test nào thất bại là tín hiệu cần xem xét thiếu assertion, thiếu kịch bản hoặc expected chưa độc lập.
+Not every mutation needs its own dedicated test if one good test catches multiple bugs. However, an important mutation that causes zero test failures signals missing assertions, missing scenarios, or non-independent expectations.
 
-Các thay đổi này phục vụ đánh giá test trong môi trường phát triển; không đưa phiên bản cố ý sai vào hệ thống đang phục vụ người dùng.
+These mutations serve test evaluation in development environments; never deploy intentionally broken versions into systems serving users.
 
-## 17. Giữ bộ test ổn định và dễ chẩn đoán
+## 17. Keeping the test suite stable and easy to diagnose
 
-Một số nguyên tắc vận hành:
+Operational principles:
 
-- Dùng thời điểm cố định cho test chính sách; tránh phụ thuộc ngày chạy test.
-- Mỗi test có dữ liệu, clock và namespace idempotency riêng.
-- Chỉ dùng transaction thật khi cần chứng minh tích hợp hoặc đồng thời.
-- Có timeout hữu hạn cho thread, truy vấn và barrier.
-- Thu thập exception của worker phụ và dọn tài nguyên ngay cả khi assertion lỗi.
-- Cố định cấu hình múi giờ của fixture; không dựa vào múi giờ máy CI.
-- Với quy tắc lịch, quản lý phiên bản dữ liệu lịch/múi giờ mà môi trường dùng.
-- Chạy test đồng thời theo các thứ tự có chủ đích trước khi bổ sung stress test.
+- Use fixed instants for policy tests; avoid depending on the date tests are run.
+- Give each test its own data, clock, and idempotency namespace.
+- Use real transactions only when integration or concurrency must be proven.
+- Set finite timeouts on threads, queries, and barriers.
+- Collect background worker exceptions and clean up resources even when assertions fail.
+- Pin fixture timezone configurations; do not rely on CI host timezone.
+- For calendar rules, manage the version of calendar/timezone data used by the environment.
+- Run concurrency tests in deliberate interleavings before adding stress tests.
 
-Khi có test chập chờn, ghi lại timeline:
+When a test flakes, record the timeline:
 
 ~~~text
-request bắt đầu
-transaction bắt đầu
-bắt đầu chờ khóa
-lấy đủ khóa
+request started
+transaction started
+lock wait started
+locks acquired
 decision_at
-trạng thái và hạn được đọc
-kết quả ghi
-commit hoặc rollback
-kết quả consumer nếu có
+state and deadline read
+write outcome
+commit or rollback
+consumer outcome if any
 ~~~
 
-Phân biệt thời gian đo cục bộ để chẩn đoán độ trễ với `decision_at` có thẩm quyền. Không sắp xếp tuyệt đối sự kiện từ nhiều máy chỉ bằng đồng hồ cục bộ có thể lệch.
+Distinguish local elapsed timings for latency diagnosis from the authoritative `decision_at`. Do not strictly order events across multiple machines using only potentially skewed local clocks.
 
-Chạy lại một test lỗi có thể giúp chẩn đoán, nhưng “chạy lại thì xanh” không chứng minh lỗi đã được giải quyết. Cần xác định giả định sai: thiếu đồng bộ, dùng clock thật, chia sẻ state hay có một cuộc đua production.
+Re-running a failing test can aid diagnosis, but “green on rerun” does not prove the bug is fixed. Identify the false assumption: missing synchronization, real clock usage, shared state, or a production race.
 
-Test chỉ tăng `sleep` thường che triệu chứng. Hướng sửa là chờ điều kiện quan sát được, điều khiển lịch thực thi hoặc chuyển phần chính sách sang clock có thể kiểm soát.
+Tests that merely increase `sleep` usually mask symptoms. The proper fix is waiting on observable conditions, controlling execution schedules, or moving policy parts onto a controllable clock.
 
-## 18. Tiêu chí hoàn tất kiểm thử quy tắc thời gian
+## 18. Completion criteria for time-rule testing
 
-Một bản ghi kết quả nên cho biết:
+A result record should state:
 
-- Hợp đồng và phiên bản chính sách được kiểm tra.
-- Nguồn thời gian, mốc quyết định và độ chính xác.
-- Các mốc biên đã chạy.
-- Những thứ tự đồng thời đã tạo.
-- Các trường do người dùng kiểm soát đã thử sửa.
-- Trạng thái và bất biến đã đối chiếu sau commit.
-- Cơ chế retry, sự kiện muộn và phục hồi đã kiểm tra.
-- Phạm vi còn chưa được kiểm chứng.
+- Contract and policy version tested.
+- Time source, decision point, and precision.
+- Boundary instants executed.
+- Concurrency interleavings constructed.
+- User-controlled fields attempted to be tampered with.
+- States and invariants verified after commit.
+- Retry, late-event, and recovery mechanisms tested.
+- Scope not yet verified.
 
-Ví dụ cách mô tả một kết quả, sau khi thực sự chạy test tương ứng:
+Example of how to describe a result, after actually running the corresponding test:
 
 ~~~text
-Kịch bản: xác nhận chờ khóa qua hạn
-Hợp đồng: decision_at được đọc sau khi lấy đủ khóa
-Dữ liệu: allocation HELD, units = 1, expires_at = T
-Thứ tự: T1 giữ khóa; T2 chờ; nguồn thời gian qua T; T1 nhả khóa
-Kỳ vọng: không có xác nhận mới sau hạn
-Bằng chứng cần lưu: decision_at, trạng thái cuối, held/committed,
-                   confirmation, outbox và kết quả transaction
+Scenario: confirmation waits on lock past deadline
+Contract: decision_at read after acquiring required locks
+Data: allocation HELD, units = 1, expires_at = T
+Order: T1 holds lock; T2 waits; time source crosses T; T1 releases lock
+Expected: no new confirmation after deadline
+Evidence to retain: decision_at, final state, held/committed,
+                    confirmation, outbox, and transaction outcome
 ~~~
 
-Không báo “đã kiểm thử thời gian” chỉ vì unit test phép so sánh thành công. Mức bảo đảm phải tương ứng với bằng chứng: chính sách thuần, adapter thật, transaction, đồng thời hay toàn bộ đường vào.
+Do not report “time rules tested” merely because comparison unit tests passed. The assurance level must match the evidence: pure policy, real adapter, transaction, concurrency, or full entry path.
 
-Một bộ kiểm thử tốt phải phát hiện được cả sai toán tử biên lẫn sai quy trình: lấy giờ quá sớm, tin thời gian do khách gửi, hồi sinh trạng thái cuối, xử lý lặp tạo thêm quyền và cập nhật tài nguyên không nguyên tử.
+A strong test suite must catch both boundary-operator bugs and workflow bugs: reading time too early, trusting client-sent time, reviving terminal states, duplicate processing granting extra entitlements, and non-atomic resource updates.

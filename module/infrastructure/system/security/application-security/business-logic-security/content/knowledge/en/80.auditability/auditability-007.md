@@ -1,24 +1,24 @@
-# Audit retention — Chính sách lưu giữ dữ liệu kiểm toán
+# Audit retention
 
-## 1. Audit retention bảo vệ điều gì?
+## 1. What does audit retention protect?
 
-**Audit retention** là việc xác định dữ liệu kiểm toán nào cần được giữ, giữ đến khi nào, ở đâu, ai được truy cập và khi nào được phép hủy. Nó bao gồm cả thời gian lưu, khả năng đọc lại bằng chứng và quá trình xóa có kiểm soát.
+**Audit retention** defines which audit data must be kept, until when, where, who can access it, and when controlled disposal is allowed. It covers retention duration, continued readability of evidence, and verifiable deletion workflows.
 
-Trong bảo mật logic nghiệp vụ, audit giúp giải thích một hành động đã diễn ra như thế nào: ai sửa giá, ai phê duyệt, đối tượng đang ở trạng thái gì, chính sách quyền nào đã được áp dụng, giao dịch nào thực sự commit và yêu cầu nào chỉ là lần gửi lại.
+In business logic security, audits explain how an action unfolded: who modified a price, who approved, what state the object was in, which permission policy applied, which transaction actually committed, and which requests were merely retries.
 
-Những bằng chứng đó có thể không được sử dụng ngay. Một tranh chấp hoàn tiền, dấu hiệu lạm dụng quyền hoặc lỗi xử lý trùng có thể chỉ được phát hiện sau nhiều tuần. Nếu dữ liệu đã bị xóa, nhóm vận hành có thể không còn khả năng nối chuỗi quyết định. Ngược lại, lưu vô hạn làm tăng chi phí, lượng dữ liệu nhạy cảm có thể bị lộ và phạm vi truy cập cần kiểm soát.
+That evidence might not be used immediately. A refund dispute, signs of privilege abuse, or a duplicate-processing bug may only surface weeks later. If data has already been deleted, operations teams may lose the ability to reconstruct the decision chain. Conversely, retaining indefinitely raises costs, increases the volume of sensitive data exposed to leaks, and expands the access scope requiring control.
 
-Một chính sách retention cần đáp ứng đồng thời ba mục tiêu:
+A retention policy must simultaneously satisfy three goals:
 
-1. Giữ đủ bằng chứng để giải thích hành động trong phạm vi thời gian đã xác định.
-2. Bảo đảm bằng chứng còn nguyên vẹn, có thể tìm thấy và diễn giải được.
-3. Hủy dữ liệu đúng điều kiện, có thể kiểm chứng, trên các bản sao thuộc phạm vi quản lý.
+1. Retain enough evidence to explain actions within the defined time window.
+2. Ensure evidence remains intact, discoverable, and interpretable.
+3. Dispose of data under proper conditions, verifiably, across managed copies.
 
-Audit retention không sửa được một quy tắc nghiệp vụ đã bị bỏ qua. Nó hỗ trợ phát hiện, điều tra và đối chiếu việc thực thi các quy tắc đó.
+Audit retention cannot fix a bypassed business rule. It supports detecting, investigating, and reconciling the enforcement of those rules.
 
-## 2. Tình huống xuyên suốt: lịch sử phê duyệt hoàn tiền
+## 2. Running scenario: refund approval history
 
-Giả sử hoàn tiền R-420 có chuỗi sự kiện:
+Suppose refund R-420 has the event sequence:
 
 ~~~text
 REFUND_REQUESTED
@@ -28,130 +28,130 @@ REFUND_REQUESTED
     -> PAYMENT_CONFIRMED
 ~~~
 
-Yêu cầu đầu tiên bị từ chối vì người tạo tự phê duyệt. Sau đó một người có thẩm quyền độc lập phê duyệt. Worker gửi lệnh thanh toán, nhận timeout rồi gửi lại với cùng mã nghiệp vụ. Cuối cùng hệ thống xác nhận một lần thanh toán có hiệu lực.
+The first attempt was denied because the creator attempted self-approval. Afterward, an independent authorized party approved it. The worker sent the payment command, timed out, and retried with the same business identifier. Finally, the system confirmed one effective payment.
 
-Hai tháng sau, khách hàng báo bị hoàn tiền sai số tiền. Để điều tra, hệ thống có thể cần:
+Two months later, the customer reports being refunded the wrong amount. To investigate, the system may need:
 
-- Số tiền và tiền tệ tại thời điểm yêu cầu và phê duyệt.
-- Người tạo, người thao tác thực tế và chủ thể được đại diện, nếu có.
-- Trạng thái và phiên bản đối tượng khi đưa ra từng quyết định.
-- Quyền theo tenant, đối tượng và phiên bản chính sách đã sử dụng.
-- Liên kết giữa quyết định phê duyệt, lệnh thanh toán, các lần retry và kết quả commit.
-- Dữ kiện giải thích vì sao lần bị từ chối và lần được chấp nhận khác nhau.
+- Amount and currency at request time and approval time.
+- Creator, actual operator, and represented subject, if any.
+- Object state and version when each decision was made.
+- Tenant-level and object-level permissions and policy version used.
+- Links among approval decision, payment command, retries, and commit outcome.
+- Facts explaining why the denied attempt and accepted attempt differed.
 
-Nếu chỉ giữ sự kiện PAYMENT_CONFIRMED, hệ thống biết tiền đã được chuyển nhưng khó giải thích ai đã cho phép số tiền đó. Nếu chỉ giữ log HTTP, phản hồi thành công cũng chưa đủ chứng minh giao dịch đã commit. Nếu bản ghi còn tồn tại nhưng khóa giải mã đã mất, khả năng điều tra vẫn bị phá vỡ.
+Keeping only `PAYMENT_CONFIRMED` tells the system money moved, yet makes explaining who authorized that amount difficult. Keeping only HTTP logs means a success response still does not prove the transaction committed. If records remain yet decryption keys were lost, investigative capability is still broken.
 
-Đối tượng cần được lưu giữ vì vậy không chỉ là các dòng log độc lập. Nó còn gồm những liên kết và thông tin cần thiết để hiểu chuỗi quyết định nghiệp vụ.
+What must be retained is therefore not merely isolated log lines. It includes the links and context needed to understand the business decision chain.
 
-## 3. Phân biệt retention với các cơ chế liên quan
+## 3. Distinguishing retention from related mechanisms
 
-| Khái niệm | Mục đích | Quan hệ với audit retention |
+| Concept | Purpose | Relationship to audit retention |
 |---|---|---|
-| Application log | Chẩn đoán hoạt động và lỗi kỹ thuật | Có thể có thời hạn riêng; không mặc nhiên là bằng chứng nghiệp vụ đầy đủ |
-| Audit record | Ghi nhận hành động, quyết định và kết quả | Là dữ liệu chính cần phân loại và quản lý vòng đời |
-| Archive | Chuyển dữ liệu sang tầng lưu ít được truy cập hơn | Dữ liệu vẫn được giữ và vẫn cần quyền đọc, tính toàn vẹn, khả năng phục hồi |
-| Backup | Khôi phục hệ thống sau sự cố | Không thay thế khả năng tra cứu audit; cũng có thể chứa dữ liệu cần hết hạn |
-| Outbox | Giữ sự kiện để chuyển tiếp nhất quán sau commit | Là thành phần giao nhận; thời hạn dọn outbox khác thời hạn giữ bằng chứng cuối cùng |
-| Idempotency store | Ngăn hoặc nhận diện việc xử lý lại cùng lệnh | Thời hạn có thể khác audit; xóa audit không được làm mất invariant chống xử lý trùng |
-| Business ledger | Lưu trạng thái hoặc bút toán có thẩm quyền | Có thể có yêu cầu lưu riêng, không được coi là log tạm |
-| Event store | Nguồn để dựng lại trạng thái trong mô hình event sourcing | Không được xóa như audit phụ nếu ứng dụng còn phụ thuộc vào lịch sử đó |
-| Hold | Tạm ngăn hủy một phạm vi dữ liệu vì một lý do được xác định | Có thể chặn xóa dù thời hạn thông thường đã hết |
+| Application log | Operational diagnostics and technical errors | May have its own lifespan; not automatically complete business evidence |
+| Audit record | Record actions, decisions, and outcomes | Primary data requiring classification and lifecycle management |
+| Archive | Move data to less-frequently accessed storage tier | Data is still retained and still requires read access, integrity, and recoverability |
+| Backup | Restore systems after incidents | Does not replace audit lookup capability; may also hold data due for expiration |
+| Outbox | Hold events for consistent forwarding after commit | Delivery component; outbox cleanup window differs from final evidence retention |
+| Idempotency store | Prevent or detect reprocessing the same command | Lifespan may differ from audits; purging audits must not break deduplication invariants |
+| Business ledger | Store authoritative state or journal entries | May carry distinct retention requirements; never treat as temporary logs |
+| Event store | Source to reconstruct state in event sourcing | Must not be deleted like auxiliary audits if the application relies on that history |
+| Hold | Temporarily block disposal of a data scope for a defined reason | Can block deletion even after normal retention expires |
 
-**Retention** trả lời “cần giữ đến khi nào”. **Archive** trả lời “giữ ở tầng nào”. **Backup** trả lời “khôi phục ra sao”. Ba câu hỏi liên quan nhưng không thay thế nhau.
+**Retention** answers "keep until when." **Archive** answers "store in which tier." **Backup** answers "how to recover." The three questions relate but do not substitute for one another.
 
-Một file archive không đủ nếu không biết cách giải mã hoặc không còn schema để đọc. Một backup đầy đủ cũng chưa chắc cho phép tìm ra lịch sử của một hoàn tiền trong thời gian điều tra yêu cầu.
+An archive file is insufficient if nobody knows how to decrypt it or lacks the schema to read it. A full backup does not guarantee locating a single refund's history within the required investigation timeframe.
 
-## 4. Xây dựng chính sách theo loại bằng chứng
+## 4. Building policies by evidence type
 
-Không nên đặt một TTL duy nhất cho mọi bảng và mọi loại sự kiện.
+Do not apply a single TTL across every table and every event type.
 
-Một bản ghi phê duyệt có hiệu lực, một lần thử sai quyền và một log debug có giá trị điều tra, mức nhạy cảm và quan hệ phụ thuộc khác nhau. Chính sách cần xuất phát từ yêu cầu nghiệp vụ, thời gian có thể phát hiện sai phạm, nhu cầu xử lý tranh chấp, yêu cầu áp dụng với dữ liệu và khả năng vận hành.
+An effective approval record, a failed permission attempt, and a debug log carry different investigative value, sensitivity, and dependency relationships. Policies must derive from business requirements, windows for detecting misconduct, dispute-resolution needs, data requirements, and operational capabilities.
 
-### 4.1. Ma trận phân loại
+### 4.1. Classification matrix
 
-| Nhóm dữ liệu | Câu hỏi quyết định thời hạn | Dữ liệu cần giữ cùng hoặc tham chiếu được |
+| Data category | Question determining duration | Data to keep alongside or keep referenceable |
 |---|---|---|
-| Từ chối quyền hoặc vi phạm invariant | Trong bao lâu cần phát hiện chuỗi thử lạm dụng? | Actor đã xác minh, hành động, phạm vi, lý do và liên kết yêu cầu |
-| Phê duyệt và thay đổi trạng thái | Trong bao lâu quyết định còn phải được giải thích hoặc đối chiếu? | Trạng thái, phiên bản, dữ kiện quyết định và actor context |
-| Thay đổi giá hoặc hạn mức | Khi nào có thể phát hiện hoặc xử lý hậu quả của thay đổi? | Giá trị trước/sau cần thiết, đơn vị, chính sách và lý do |
-| Lệnh thanh toán và xử lý trùng | Trong bao lâu cần đối chiếu tác động thực tế và retry? | Business reference, command ID, liên kết kết quả gốc |
-| Thay đổi quyền hoặc quan hệ đại diện | Có cần giải thích thẩm quyền của các hành động phát sinh sau đó không? | Phạm vi grant, phiên bản, thời điểm hiệu lực và thu hồi |
-| Dữ liệu chẩn đoán | Cần bao lâu để xử lý lỗi kỹ thuật? | Chỉ các trường cần thiết cho mục tiêu chẩn đoán |
-| Bản ghi hủy dữ liệu | Trong bao lâu cần chứng minh việc thực hiện chính sách retention? | Phiên bản chính sách, phạm vi, kết quả và người hoặc dịch vụ thực hiện |
+| Permission denials or invariant violations | How long do we need to detect abuse-attempt patterns? | Verified actor, action, scope, reason, and request link |
+| Approvals and state transitions | How long must decisions remain explainable or reconcilable? | State, version, decision facts, and actor context |
+| Price or limit changes | When might consequences of changes surface or need handling? | Needed before/after values, units, policy, and reason |
+| Payment commands and deduplication | How long must actual effects and retries be reconciled? | Business reference, command ID, link to original result |
+| Permission or delegation changes | Must we explain authority for subsequent actions? | Grant scope, version, effective time, and revocation |
+| Diagnostic data | How long is needed to resolve technical issues? | Only fields required for diagnostics |
+| Disposal records | How long must execution of retention policies be proven? | Policy version, scope, outcome, and executing user or service |
 
-Ma trận không yêu cầu giữ mọi trường mãi mãi. Có thể giảm chi tiết hoặc tách thông tin nhạy cảm thành phần có chính sách riêng, miễn là phần còn lại vẫn đáp ứng mục đích đã xác định.
+The matrix does not demand keeping every field forever. Detail can be reduced or sensitive parts separated under their own policies, provided the remainder still fulfills its defined purpose.
 
-### 4.2. Một chính sách phải có nhiều hơn số ngày
+### 4.2. A policy needs more than a day count
 
-Ví dụ chính sách cho nhóm REFUND_DECISION cần xác định:
+For example, a policy for the REFUND_DECISION group must define:
 
-- Chủ sở hữu chính sách và phạm vi sự kiện áp dụng.
-- Phiên bản chính sách, thời điểm có hiệu lực và cách áp dụng cho dữ liệu cũ.
-- Mốc thời gian bắt đầu tính và đơn vị thời gian.
-- Thời hạn giữ tối thiểu theo yêu cầu của nhóm dữ liệu.
-- Các điều kiện phụ thuộc nghiệp vụ có thể ngăn xóa.
-- Điều kiện và phạm vi hold.
-- Thời gian tra cứu trực tuyến, thời gian ở archive và mục tiêu phục hồi.
-- Điều kiện hủy, độ trễ dọn dữ liệu cho phép và cách xác nhận hoàn tất.
-- Cách xử lý bản sao, index, cache, backup và dữ liệu xuất ra.
-- Cách bảo vệ quyền đọc, khóa mã hóa và thông tin giải thích schema.
+- Policy owner and applicable event scope.
+- Policy version, effective date, and applicability to older data.
+- Starting timestamp milestone and time unit.
+- Minimum retention period required for the data group.
+- Business dependencies capable of blocking deletion.
+- Hold conditions and scope.
+- Online lookup duration, archive duration, and recovery objectives.
+- Disposal conditions, allowed cleanup lag, and completion confirmation method.
+- Handling of replicas, indexes, caches, backups, and exported data.
+- Protection of read permissions, encryption keys, and schema interpretation info.
 
-Nếu chưa phân loại được dữ liệu hoặc metadata retention không hợp lệ, không được coi đó là “đã hết hạn”. Cần đưa vào luồng xử lý ngoại lệ có theo dõi để xác định chính sách, đồng thời tránh để dữ liệu bị giữ vô thời hạn mà không ai xử lý.
+If data cannot yet be classified or retention metadata is invalid, never treat it as "expired." Route it to a monitored exception workflow to determine policy while avoiding silent indefinite retention with nobody responsible.
 
-## 5. Chọn đúng mốc thời gian bắt đầu tính
+## 5. Choosing the right starting timestamp
 
-Một sự kiện thường có nhiều loại thời gian:
+An event typically carries multiple timestamps:
 
-| Thời gian | Ý nghĩa |
+| Timestamp | Meaning |
 |---|---|
-| occurredAt | Thời điểm hành động hoặc sự kiện được cho là đã xảy ra |
-| acceptedAt | Thời điểm thành phần lưu audit có thẩm quyền tiếp nhận sự kiện |
-| recordedAt | Thời điểm bản ghi được lưu ở một tầng hoặc kho cụ thể |
-| caseClosedAt | Thời điểm một hồ sơ nghiệp vụ liên quan kết thúc |
-| archivedAt | Thời điểm chuyển sang archive |
-| purgedAt | Thời điểm hoàn tất hủy trong phạm vi được ghi nhận |
+| occurredAt | When the action or event supposedly occurred |
+| acceptedAt | When the authoritative audit store accepted the event |
+| recordedAt | When the record was saved in a specific tier or store |
+| caseClosedAt | When a related business case closed |
+| archivedAt | When moved to archive |
+| purgedAt | When disposal completed within the recorded scope |
 
-Không có một mốc đúng cho mọi chính sách. Điểm bắt đầu phải được định nghĩa rõ và nguồn của nó phải đáng tin cậy.
+No single milestone fits every policy. The starting point must be explicitly defined and its source trusted.
 
-### 5.1. Không để client quyết định thời hạn
+### 5.1. Do not let clients dictate retention deadlines
 
-Nếu retention được tính bằng occurredAt do client tự gửi, kẻ tấn công có thể gửi một mốc rất cũ để bản ghi lập tức đủ điều kiện xóa. Mốc quá xa trong tương lai cũng có thể gây tích lũy dữ liệu ngoài dự kiến.
+If retention is calculated from a client-sent `occurredAt`, an attacker could send a very old timestamp so the record immediately qualifies for deletion. A timestamp far in the future could also cause unintended data accumulation.
 
-Có thể chọn acceptedAt do hệ thống kiểm soát làm mốc cơ sở cho một nhóm sự kiện. Nếu chính sách cần dùng thời điểm nghiệp vụ, cần xác minh nguồn, kiểm tra sai lệch và định nghĩa cách xử lý sự kiện đến muộn.
+An audit-service-controlled `acceptedAt` can serve as the baseline for an event group. If policy must use business timestamps, verify the source, check skew, and define how late-arriving events are handled.
 
-Giữ nguyên thông tin sự kiện đến muộn khi cần điều tra, nhưng không đánh đồng thời gian tự khai với thời gian đã xác minh. Việc nhập lại archive hoặc chuyển storage không được tự ý làm thay đổi mốc retention.
+Preserve late-arriving event info when needed for investigation, but never equate self-declared timestamps with verified timestamps. Re-importing archives or migrating storage must not arbitrarily reset retention clocks.
 
-### 5.2. Ví dụ tính thời hạn
+### 5.2. Retention calculation example
 
-Giả sử một bài toán minh họa chọn:
-
-~~~text
-Mốc cơ sở: acceptedAt do dịch vụ audit xác định
-Tổng thời gian giữ: 90 ngày, mỗi ngày là 24 giờ
-Tra cứu trực tuyến: 14 ngày đầu
-Archive: phần thời gian còn lại
-~~~
-
-Với acceptedAt bằng 2026-01-01T00:00:00Z:
+Suppose an illustrative scenario selects:
 
 ~~~text
-Chuyển tầng dự kiến: 2026-01-15T00:00:00Z
-Không được xóa trước: 2026-04-01T00:00:00Z
+Baseline milestone: acceptedAt determined by audit service
+Total retention duration: 90 days, each day is 24 hours
+Online lookup: first 14 days
+Archive: remaining duration
 ~~~
 
-Các con số này chỉ phục vụ ví dụ tính toán. Thời hạn thực tế phải được suy ra từ yêu cầu của loại bằng chứng và hệ thống cụ thể.
+With `acceptedAt` equal to 2026-01-01T00:00:00Z:
 
-“90 ngày” và “3 tháng lịch” là hai quy tắc khác nhau. Nếu chính sách dùng tháng lịch, cần định nghĩa lịch, múi giờ và cách xử lý ngày cuối tháng. Không thay tháng bằng một số giây cố định rồi cho rằng kết quả luôn tương đương.
+~~~text
+Planned tier transition: 2026-01-15T00:00:00Z
+Must not delete before: 2026-04-01T00:00:00Z
+~~~
 
-### 5.3. Thời điểm hết hạn không phải lệnh xóa ngay
+These numbers serve only as calculation examples. Actual durations must derive from requirements of the specific evidence type and system.
 
-Tại 2026-04-01T00:00:00Z, bản ghi trong ví dụ mới vượt qua điều kiện thời gian. Nó vẫn có thể chưa được phép xóa nếu đang có hold, còn phụ thuộc nghiệp vụ hoặc chưa hoàn thành nghĩa vụ chuyển tiếp bằng chứng.
+"90 days" and "3 calendar months" are two different rules. If a policy uses calendar months, define the calendar, time zone, and month-end handling. Never substitute a fixed number of seconds for a month and assume results always match.
 
-Chính sách cũng cần quy định độ trễ dọn dữ liệu. Ví dụ, job chạy theo lô có thể thực hiện sau mốc đủ điều kiện; cần đo độ trễ đó thay vì khẳng định dữ liệu biến mất đúng một giây cụ thể mà kiến trúc không bảo đảm.
+### 5.3. Expiration timestamp is not an immediate delete command
 
-## 6. Các invariant của vòng đời retention
+At 2026-04-01T00:00:00Z, the record in the example has only passed the time condition. It may still be ineligible for deletion if under hold, having open business dependencies, or awaiting uncompleted evidence forwarding obligations.
 
-Có thể mô hình hóa điều kiện lập kế hoạch xóa như sau:
+Policies must also define cleanup lag. For example, a batch job may run after eligibility; measure that lag instead of claiming data disappears at an exact second the architecture does not guarantee.
+
+## 6. Invariants of the retention lifecycle
+
+Deletion-planning eligibility can be modeled as:
 
 ~~~text
 timeEligible =
@@ -165,11 +165,11 @@ purgeCandidate =
     AND effectivePolicyIsKnown
 ~~~
 
-Đây là điều kiện tạo ứng viên. Nó chưa thay thế kiểm tra quyền, kiểm tra lại trạng thái hiện tại và kiểm soát cạnh tranh tại bước thực sự cho phép hủy.
+This is candidate-generation criteria. It does not replace authorization checks, current-state re-verification, and concurrency control at the actual purge-authorization step.
 
-### 6.1. Deadline hiệu lực phải xét các phụ thuộc
+### 6.1. Effective deadline must account for dependencies
 
-Nếu chính sách có cả thời hạn cơ sở và thời hạn tính từ lúc hồ sơ đóng, một mô hình có thể là:
+If a policy has both a baseline window and a window starting at case closure, a model might be:
 
 ~~~text
 baseDeadline = trustedAcceptedAt + baseWindow
@@ -178,124 +178,124 @@ caseDeadline = trustedCaseClosedAt + windowAfterClosure
 effectiveDeleteNotBefore = max(baseDeadline, caseDeadline)
 ~~~
 
-Công thức chỉ có ý nghĩa khi các mốc đã được xác định và chính sách thực sự dùng hai điều kiện này. Nếu hồ sơ còn mở, không bịa caseClosedAt hoặc thay bằng thời gian hiện tại. Biểu diễn rõ phụ thuộc chưa được giải quyết.
+This formula is meaningful only once milestones are defined and the policy genuinely uses both conditions. If a case remains open, never fabricate `caseClosedAt` or substitute current time. Represent unresolved dependencies explicitly.
 
-Một hold vô thời hạn cũng không nên bị thay bằng một ngày xa tùy ý. Nó là một điều kiện chặn riêng có định danh, phạm vi, lý do và vòng đời quản lý.
+An indefinite hold should likewise not be replaced with an arbitrary distant date. It is a distinct blocking condition with its own ID, scope, reason, and management lifecycle.
 
-### 6.2. Những invariant cần giữ
+### 6.2. Invariants to preserve
 
-1. Không hủy dữ liệu trước deadline hiệu lực.
-2. Không hủy phạm vi có hold đang có hiệu lực.
-3. Không xóa bằng chứng đầu vào trong khi chính sách còn yêu cầu giải thích một quyết định phụ thuộc vào nó.
-4. Không dọn bản outbox chưa đáp ứng nghĩa vụ chuyển tiếp chỉ vì nó đã cũ.
-5. Không báo hoàn tất hủy nếu mới xóa một bản sao trong phạm vi cần xử lý.
-6. Không để job retention có quyền sửa quyết định hoặc tạo lại tác động nghiệp vụ.
-7. Không để việc restore đưa dữ liệu đã hủy theo chính sách trở lại phục vụ người dùng mà không xử lý trạng thái hủy.
-8. Không thay đổi chính sách hoặc metadata retention một cách âm thầm để che dấu vết.
+1. Never dispose of data before its effective deadline.
+2. Never dispose of a scope under an active hold.
+3. Never delete input evidence while policy still requires it to explain a dependent decision.
+4. Never clean up an outbox entry whose forwarding obligation is incomplete merely because it is old.
+5. Never report disposal complete after deleting only one replica within the required scope.
+6. Never grant retention jobs authority to edit decisions or re-create business effects.
+7. Never let restores bring policy-disposed data back into user service without processing disposal state.
+8. Never silently alter retention policies or metadata to hide trails.
 
-Các invariant phải được thực thi bằng trạng thái và quyền của hệ thống, không chỉ ghi trong tài liệu vận hành.
+Invariants must be enforced through system state and permissions, not merely written in runbooks.
 
-## 7. Hold và thay đổi chính sách
+## 7. Holds and policy changes
 
-### 7.1. Hold phải có phạm vi xác định
+### 7.1. Holds must have a defined scope
 
-Một hold có thể được đặt cho một hồ sơ tranh chấp, nhóm giao dịch hoặc phạm vi điều tra theo yêu cầu của tổ chức. Khi có yêu cầu pháp lý áp dụng, hold cần tuân theo yêu cầu đó; bài này không ấn định thời hạn pháp lý cho một ngành hay địa phương.
+A hold may be placed on a disputed case, transaction group, or investigation scope per organizational needs. Where legal requirements apply, holds must follow them; this lesson does not prescribe legal durations for any industry or jurisdiction.
 
-Thông tin quản lý hold nên gồm:
+Hold management data should include:
 
-- Hold ID và phạm vi dữ liệu được bảo vệ.
-- Lý do, tham chiếu hồ sơ và người hoặc hệ thống có thẩm quyền đặt.
-- Thời điểm có hiệu lực và phiên bản trạng thái.
-- Chủ sở hữu chịu trách nhiệm theo dõi.
-- Điều kiện xem xét lại và thông tin gỡ hold khi được phép.
+- Hold ID and protected data scope.
+- Reason, case reference, and authorizing person or system.
+- Effective timestamp and state version.
+- Owner responsible for tracking.
+- Review conditions and release details when permitted.
 
-Quyền đặt, thay đổi và gỡ hold phải được kiểm tra theo phạm vi đối tượng. Một nhân viên vận hành tenant t-a không được gỡ hold của tenant t-b bằng cách đổi ID trong API.
+Permissions to place, modify, and release holds must be checked at object scope. An operations staff member in tenant t-a must not release a hold in tenant t-b by swapping IDs in the API.
 
-Không mặc nhiên cho phép người bị điều tra tự gỡ hold. Các thao tác nhạy cảm có thể cần tách biệt nhiệm vụ hoặc phê duyệt theo mô hình quản trị của hệ thống.
+Do not allow someone under investigation to release their own hold by default. Sensitive actions may require separation of duties or approvals per the system's governance model.
 
-### 7.2. Gỡ hold không tự đặt lại mọi đồng hồ
+### 7.2. Releasing a hold does not reset every clock
 
-Trong ví dụ 90 ngày, giả sử một hold được đặt ngày 25/03 và gỡ ngày 10/04. Dữ liệu không được xóa ngày 01/04 trong khi hold còn hiệu lực.
+In the 90-day example, suppose a hold was placed on 03/25 and released on 04/10. Data must not be deleted on 04/01 while the hold remained active.
 
-Sau khi gỡ hold, hệ thống phải tính lại các điều kiện hiện hành. Nếu deadline đã qua và không còn phụ thuộc nào khác, dữ liệu có thể trở thành ứng viên xóa. Không tự động “giữ thêm 90 ngày kể từ lúc gỡ hold” nếu chính sách không quy định điều đó.
+Once the hold is released, the system must recompute active conditions. If the deadline has passed and no other dependencies remain, data becomes eligible for disposal. Do not automatically "keep another 90 days from hold release" unless the policy specifies that.
 
-Ngược lại, việc gỡ một hold không bảo đảm mọi hold khác đã hết. Cần xét tất cả hold đang có hiệu lực trên cùng phạm vi.
+Conversely, releasing one hold does not guarantee all other holds are gone. Evaluate every active hold covering the same scope.
 
-### 7.3. Thay đổi chính sách phải có cách chuyển tiếp
+### 7.3. Policy changes require migration rules
 
-Nếu chính sách được kéo dài, cần chặn việc xóa theo deadline cũ trong giai đoạn cập nhật, rồi tính lại dữ liệu chịu ảnh hưởng. Đổi cấu hình cho sự kiện mới không tự bảo vệ được các bản ghi cũ đã nằm trong danh sách chờ xóa.
+If retention is extended, block deletion under old deadlines during the rollout, then recalculate affected records. Updating config for new events does not automatically protect old records already sitting in purge queues.
 
-Nếu chính sách được rút ngắn, cần xác định rõ nhóm dữ liệu nào được áp dụng, kiểm tra hold và phụ thuộc, sau đó thực hiện qua luồng hủy có theo dõi. Một thay đổi cấu hình không nên lập tức làm job xóa hàng loạt dữ liệu mà không có khả năng đánh giá phạm vi.
+If retention is shortened, explicitly identify which datasets apply, check holds and dependencies, and run through a monitored disposal flow. A configuration change should not immediately trigger a job deleting bulk data without scope assessment.
 
-Bản ghi audit có thể giữ phiên bản chính sách retention lúc tiếp nhận. Deadline hiệu lực hiện tại có thể nằm trong metadata quản lý riêng, được kiểm soát phiên bản và lưu lịch sử thay đổi. Không cần sửa nội dung sự kiện nghiệp vụ đã được niêm phong để áp dụng một chính sách mới.
+Audit records may keep the retention policy version from intake. The current effective deadline can live in separate, version-controlled management metadata with change history. There is no need to alter sealed business event contents to apply a new policy.
 
-Cần phân biệt:
+Distinguish:
 
-- **Decision policy version:** chính sách đã quyết định cho phép hoặc từ chối hành động nghiệp vụ.
-- **Retention policy version:** chính sách quản lý thời gian giữ bằng chứng của hành động đó.
+- **Decision policy version:** the policy that decided to allow or deny the business action.
+- **Retention policy version:** the policy governing how long evidence of that action is kept.
 
-Hai phiên bản trả lời hai câu hỏi khác nhau.
+The two versions answer two different questions.
 
-## 8. Từ ghi nhận đến archive và hủy
+## 8. From capture to archive and disposal
 
 ~~~mermaid
 flowchart TD
-    A["Ghi audit bền vững và phân loại"] --> B["Lưu ở tầng phục vụ tra cứu"]
-    B --> C{"Đến thời điểm chuyển tầng?"}
-    C -- "Có" --> D["Archive và xác minh khả năng đọc lại"]
-    C -- "Chưa" --> E["Theo dõi deadline và phụ thuộc"]
+    A["Durable audit capture and classification"] --> B["Store in online lookup tier"]
+    B --> C{"Reached tier transition time?"}
+    C -- "Yes" --> D["Archive and verify readability"]
+    C -- "No" --> E["Track deadlines and dependencies"]
     D --> E
-    E --> F{"Đủ điều kiện lập kế hoạch xóa?"}
-    F -- "Chưa" --> E
-    F -- "Có" --> G["Tạo ứng viên với phiên bản policy và hold"]
-    G --> H{"Kiểm tra lại và cho phép hủy"}
-    H -- "Điều kiện đã đổi" --> E
-    H -- "Hợp lệ" --> I["Hủy theo phạm vi và theo dõi từng bản sao"]
-    I --> J{"Đã xác minh đủ phạm vi?"}
-    J -- "Chưa" --> K["Retry có kiểm soát hoặc xử lý ngoại lệ"]
+    E --> F{"Eligible to plan deletion?"}
+    F -- "No" --> E
+    F -- "Yes" --> G["Create candidate with policy and hold versions"]
+    G --> H{"Re-verify and authorize disposal"}
+    H -- "Conditions changed" --> E
+    H -- "Valid" --> I["Dispose by scope and track every copy"]
+    I --> J{"Full scope verified?"}
+    J -- "No" --> K["Controlled retry or exception handling"]
     K --> J
-    J -- "Đủ" --> L["Ghi biên nhận hủy và hoàn tất"]
+    J -- "Yes" --> L["Record disposal receipt and complete"]
 ~~~
 
-### 8.1. Archive vẫn phải là bằng chứng dùng được
+### 8.1. Archives must remain usable evidence
 
-Trước khi xóa bản trực tuyến sau khi archive, cần xác minh theo yêu cầu của hệ thống:
+Before deleting online copies after archiving, verify according to system requirements:
 
-- Dữ liệu đã được ghi đầy đủ ở đích.
-- Nội dung hoặc manifest có thể kiểm tra tính toàn vẹn.
-- Có thể tìm ra dữ liệu theo các định danh cần cho điều tra.
-- Khóa giải mã và thông tin schema còn được quản lý.
-- Quyền truy cập ở archive không mở rộng hơn phạm vi được phép.
-- Quy trình phục hồi thực sự đọc được dữ liệu trong thời gian yêu cầu.
+- Data was written completely at the destination.
+- Content or manifests can be verified for integrity.
+- Data remains searchable by identifiers needed for investigation.
+- Decryption keys and schema info remain managed.
+- Archive access permissions are no broader than authorized scope.
+- Restore workflows genuinely read the data within the required time.
 
-Một phản hồi “upload thành công” chưa tự chứng minh toàn bộ chuỗi này. Checksum giúp phát hiện thay đổi nội dung nhưng không thay thế việc kiểm tra nguồn phát, khóa bảo vệ hoặc khả năng đọc lại.
+An "upload succeeded" response does not prove the entire chain. Checksums detect content changes but do not replace verifying origin, key protection, or readability.
 
-Nếu tra cứu trực tuyến phải trả lời trong vài giây nhưng archive mất nhiều giờ để phục hồi, giao diện và quy trình điều tra cần phản ánh đúng khả năng đó. Không nên đánh đồng “dữ liệu còn tồn tại” với “có thể dùng ngay”.
+If online lookup responds in seconds while archive retrieval takes hours, investigative UIs and workflows must accurately reflect that capability. Never equate "data still exists" with "immediately usable."
 
-### 8.2. Giữ đủ ngữ nghĩa để đọc dữ liệu cũ
+### 8.2. Preserve enough semantics to read old data
 
-Các ID và phiên bản chỉ hữu ích khi còn cách giải thích:
+IDs and versions are useful only while ways to interpret them exist:
 
-- SchemaVersion cần có bộ đọc hoặc tài liệu định dạng tương ứng.
-- PolicyVersion cần trỏ tới quy tắc được giữ lại, nếu việc điều tra phụ thuộc vào quy tắc đó.
-- Định danh actor cần có cách phân giải được kiểm soát, hoặc snapshot tối thiểu đủ cho mục đích điều tra.
-- Đơn vị tiền tệ, trạng thái và mã lý do cần có ý nghĩa ổn định.
+- SchemaVersion needs corresponding readers or format docs.
+- PolicyVersion must point to preserved rules, if investigations rely on those rules.
+- Actor identifiers need controlled resolution, or minimal snapshots sufficient for investigative goals.
+- Currency units, states, and reason codes need stable meanings.
 
-Không nhất thiết giữ nguyên toàn bộ hồ sơ cá nhân hoặc toàn bộ cấu hình hệ thống. Cần chọn tập bằng chứng tối thiểu đủ để giải thích quyết định, đồng thời bảo vệ việc truy cập vào dữ liệu tham chiếu.
+Keeping entire personal profiles or entire system configurations is not required. Select minimal evidence sufficient to explain decisions while protecting access to referenced data.
 
-### 8.3. Append-only không có nghĩa phải giữ vô hạn
+### 8.3. Append-only does not mean keep forever
 
-Trong thời gian được giữ, dữ liệu audit có thể được thiết kế chỉ cho phép thêm, hạn chế sửa hoặc phát hiện sửa đổi. Khi hết điều kiện lưu giữ, một luồng hủy có thẩm quyền vẫn có thể loại bỏ dữ liệu theo chính sách.
+During retention, audit data can be designed as append-only, tamper-resistant, or tamper-evident. Once retention conditions expire, an authorized disposal flow can still remove data per policy.
 
-Nếu dùng chuỗi hash, việc xóa một đoạn lịch sử có thể làm mất khả năng kiểm chứng các đoạn còn lại. Cần thiết kế ranh giới niêm phong, manifest hoặc checkpoint phù hợp và giữ thông tin kiểm chứng cần thiết.
+When using hash chains, deleting a historical segment can break verification of remaining segments. Design sealing boundaries, manifests, or checkpoints appropriately and retain necessary verification metadata.
 
-Không tự nối lại chuỗi rồi tuyên bố rằng lịch sử chưa từng bị thay đổi. Phải phân biệt rõ việc hủy theo chính sách với việc chỉnh sửa trái phép.
+Never re-link a chain and claim history was never changed. Clearly distinguish policy-authorized disposal from unauthorized tampering.
 
-## 9. Thiết kế tác vụ xóa không phá invariant
+## 9. Designing deletion jobs without breaking invariants
 
-### 9.1. Điều kiện Java minh họa chỉ dùng để lập kế hoạch
+### 9.1. Illustrative Java planning check only
 
-Mã dưới đây là ví dụ theo phong cách Java, không phải một job xóa hoàn chỉnh:
+The snippet below is Java-style pseudocode, not a complete deletion job:
 
 ~~~java
 record RetentionSnapshot(
@@ -319,126 +319,126 @@ boolean canPlanPurge(RetentionSnapshot snapshot, Instant now) {
 }
 ~~~
 
-Tên hàm **canPlanPurge** thể hiện giới hạn: kết quả đúng chỉ có nghĩa là có thể đưa bản ghi vào danh sách ứng viên tại thời điểm chụp snapshot.
+The function name **canPlanPurge** signals its limit: returning true means only that the record may enter a candidate list at snapshot capture time.
 
-Không được giữ kết quả boolean này nhiều giờ rồi coi đó là quyền xóa vĩnh viễn. Policy, hold và phụ thuộc có thể đã thay đổi.
+Never cache this boolean for hours and treat it as permanent deletion authority. Policies, holds, and dependencies may have changed.
 
-### 9.2. Luồng thực thi cần kiểm soát cạnh tranh
+### 9.2. Execution flows need concurrency control
 
-Một quy trình hủy có thể tổ chức theo các bước:
+A disposal workflow can be structured as follows:
 
-1. Chọn ứng viên, ghi rõ phạm vi và các phiên bản trạng thái đã quan sát.
-2. Tại bước cho phép hủy, đọc lại chính sách, hold, phụ thuộc và deadline từ nguồn có thẩm quyền.
-3. Dùng cơ chế đồng bộ phù hợp để quyết định hủy và việc đăng ký hold không bỏ qua nhau.
-4. Ghi trạng thái cho phép hủy bền vững trước khi thực hiện tác động không thể đảo ngược.
-5. Thực hiện hủy theo mã tác vụ ổn định và theo dõi từng đích lưu.
-6. Xác minh kết quả, ghi biên nhận hoặc trạng thái chưa hoàn tất.
-7. Retry theo cách không xóa nhầm phạm vi mới và không báo hoàn tất nhiều lần với ngữ nghĩa sai.
+1. Select candidates, recording explicit scope and observed state versions.
+2. At purge authorization, re-read policy, holds, dependencies, and deadlines from authoritative sources.
+3. Use appropriate synchronization so purge authorization and hold placement cannot miss each other.
+4. Persist purge authorization durably before executing irreversible effects.
+5. Execute disposal using a stable job ID and track each storage target.
+6. Verify results, writing a receipt or incomplete status.
+7. Retry in ways that never delete new scopes by mistake or falsely report completion multiple times.
 
-Cần định nghĩa điểm bắt đầu hủy không thể đảo ngược trong hợp đồng hệ thống. Một hold đã được đăng ký thành công trước điểm đó phải ngăn được hủy. Nếu phạm vi đã vượt điểm đó, API đặt hold phải trả trạng thái phù hợp, không được hứa rằng dữ liệu đã được bảo vệ.
+Define the irreversible point of disposal in the system contract. Any hold registered successfully before that point must stop disposal. Once past that point, hold-placement APIs must return an appropriate status rather than promising the data is protected.
 
-Một phép kiểm tra hold ở database rồi xóa object ở storage ngoài database không tạo thành transaction nguyên tử. Cơ chế điều phối phải giải quyết khoảng trống này, chẳng hạn bằng một state machine quản lý quyền bắt đầu hủy và thứ tự các lệnh có thẩm quyền. Chỉ thêm bước “check lại một lần” vẫn có thể còn race condition.
+Checking a hold in the database and then deleting an object in external storage does not form an atomic transaction. Orchestration must bridge that gap, such as a state machine governing purge authorization and authoritative command ordering. Adding just a "double-check once more" step can still leave race conditions.
 
-Không giữ transaction database kéo dài nhiều giờ chỉ để chờ archive hoặc storage phản hồi. Thiết kế cần có trạng thái bền vững, phiên bản hoặc cơ chế khóa phù hợp với ranh giới thực tế.
+Do not hold a database transaction open for hours waiting on archive or storage responses. Design with durable state, versions, or locking mechanisms fitted to real boundaries.
 
-### 9.3. Quyền của dịch vụ retention phải có giới hạn
+### 9.3. Retention service permissions must be bounded
 
-Dịch vụ retention có thể cần quyền xóa dữ liệu thuộc phạm vi chính sách, nhưng không vì vậy mà được:
+A retention service may need rights to delete policy-scoped data, yet must never gain permission to:
 
-- Sửa số tiền hoặc trạng thái hoàn tiền.
-- Tạo quyết định phê duyệt mới.
-- Gỡ mọi hold.
-- Rút ngắn deadline bằng cách sửa metadata tùy ý.
-- Truy xuất và xuất toàn bộ dữ liệu nhạy cảm ngoài nhu cầu công việc.
+- Alter refund amounts or states.
+- Create new approval decisions.
+- Release arbitrary holds.
+- Shorten deadlines by arbitrarily editing metadata.
+- Query and export sensitive data outside operational needs.
 
-Tách quyền quản lý chính sách, đặt hold, thi hành hủy và xem dữ liệu theo mô hình trách nhiệm của hệ thống. Mỗi lệnh quản trị cũng cần actor context và audit tương ứng.
+Segregate permissions for managing policies, placing holds, executing disposals, and viewing data per the system's accountability model. Every admin command also needs actor context and corresponding audits.
 
-### 9.4. Xóa theo partition phải xét mọi bản ghi bên trong
+### 9.4. Partition-based deletion must examine every record inside
 
-Giả sử một partition chứa audit của nhiều tenant trong cùng ngày. Một tenant có dữ liệu hết hạn, tenant khác còn hold. Xóa cả partition theo ngày có thể làm mất bằng chứng đang được bảo vệ.
+Suppose a partition holds audits for multiple tenants on the same day. One tenant's data has expired, while another tenant still has a hold. Deleting the whole partition by date could destroy protected evidence.
 
-Chỉ được hủy cả partition hoặc object gộp khi mọi phần dữ liệu bên trong đều đủ điều kiện. Chỉ dùng deadline nhỏ nhất của các bản ghi là sai; ngay cả deadline lớn nhất cũng chưa thay thế việc kiểm tra hold và phụ thuộc.
+Purge an entire partition or bundled object only when every piece of data inside qualifies. Using the minimum deadline among records is wrong; even the maximum deadline does not replace checking holds and dependencies.
 
-Có thể thiết kế cách phân vùng theo lớp retention hoặc phạm vi quản trị để giảm xung đột. Nếu phải tách dữ liệu đang được giữ khỏi một khối, cần một quy trình bảo toàn được xác minh trước khi hủy khối gốc, không chỉ một thao tác sao chép chưa kiểm tra.
+Partitioning can be designed by retention class or administrative boundary to reduce conflicts. If retained data must be split out of a bundle, use a verified preservation workflow before deleting the original bundle, not an unverified copy operation.
 
-## 10. Outbox, transaction và idempotency có vòng đời riêng
+## 10. Outbox, transactions, and idempotency have separate lifecycles
 
-### 10.1. Không dọn outbox chỉ bằng tuổi bản ghi
+### 10.1. Do not clean outbox by record age alone
 
-Outbox thường cùng commit với thay đổi nghiệp vụ. Nếu job xóa các bản ghi quá cũ trong khi publisher chưa chuyển tiếp thành công, thay đổi nghiệp vụ còn tồn tại nhưng audit ở kho đích bị thiếu.
+Outboxes usually commit alongside business changes. If a job deletes old entries before the publisher successfully forwards them, the business change persists while the destination audit store lacks the record.
 
-Dọn outbox cần dựa trên trạng thái giao nhận và nghĩa vụ đã định nghĩa, không chỉ dựa vào createdAt. Việc đã gửi tới broker cũng chưa mặc nhiên bằng việc kho audit cuối cùng đã ghi bền vững nếu hợp đồng hệ thống yêu cầu mức bảo đảm đó.
+Outbox cleanup must rely on delivery status and defined obligations, not `createdAt` alone. Having sent to a broker also does not automatically equal durable persistence in the final audit store if the system contract requires that assurance.
 
-Nếu outbox chỉ là tầng giao nhận, có thể dọn sau khi hoàn tất hợp đồng chuyển tiếp và thời gian hỗ trợ vận hành cần thiết. Nếu nó đồng thời là bản bằng chứng có thẩm quyền duy nhất, phải quản lý retention như bằng chứng, không coi nó là hàng đợi tạm.
+If the outbox is purely a delivery layer, clean it up after forwarding contracts and operational support windows finish. If it also acts as the sole authoritative evidence store, manage its retention as evidence rather than treating it as a temporary queue.
 
-### 10.2. Audit TTL không phải idempotency TTL
+### 10.2. Audit TTL is not idempotency TTL
 
-Giả sử bản ghi chống trùng của lệnh thanh toán hết hạn sớm hơn audit. Kẻ tấn công gửi lại một lệnh cũ. Việc audit vẫn ghi rằng lệnh từng được xử lý không tự ngăn hệ thống thực hiện lại, trừ khi có cơ chế kiểm tra có thẩm quyền được thiết kế cho mục đích đó.
+Suppose a payment command's deduplication record expires earlier than the audit. An attacker resends an old command. The audit still showing the command was once processed does not automatically prevent re-execution, unless an authoritative check mechanism is designed for that purpose.
 
-Ngược lại, xóa một phần audit không được làm mất ràng buộc nghiệp vụ như “mỗi hoàn tiền chỉ thanh toán một lần”.
+Conversely, purging part of the audit must not drop business constraints such as "each refund is paid only once."
 
-Cần xác định riêng:
+Separately define:
 
-- Cửa sổ nhận retry và thời hạn lưu kết quả idempotency.
-- Phạm vi khóa chống trùng theo tenant, hành động và chủ thể phù hợp.
-- Ràng buộc bền vững trên business reference hoặc trạng thái nghiệp vụ.
-- Thời hạn giữ bằng chứng về các lần thử và kết quả có hiệu lực.
+- Retry window and storage duration for idempotency results.
+- Deduplication key scope by tenant, action, and appropriate subject.
+- Durable constraints on business references or business states.
+- Retention period for evidence of attempts and effective results.
 
-Hết hạn key không đồng nghĩa một yêu cầu cũ được phép tạo thêm tác động. State machine, unique constraint hoặc ledger phải tiếp tục giữ invariant theo mô hình nghiệp vụ.
+Key expiration does not mean an old request may produce additional effects. State machines, unique constraints, or ledgers must keep enforcing invariants per the business model.
 
-### 10.3. Giữ liên kết thay vì giữ mọi lần thử giống nhau
+### 10.3. Keep links rather than keeping every identical attempt
 
-Có thể có nhiều sự kiện kỹ thuật cho một command. Chính sách có thể phân biệt bằng chứng về tác động đã commit với các lần giao nhận lặp, miễn là vẫn giải thích được quan hệ giữa chúng.
+Multiple technical events may exist for one command. Policy can distinguish evidence of committed effects from duplicate deliveries, as long as their relationship remains explainable.
 
-Nếu rút gọn dữ liệu, cần nêu rõ thông tin nào được giữ và thông tin nào không còn. Không sửa lịch sử actor của sự kiện gốc thành actor của lần gọi gần nhất, cũng không tổng hợp theo cách làm mất dấu những lần bị từ chối do khác quyền hoặc khác tenant.
+When compacting data, state clearly what is kept and what is dropped. Never overwrite the original event's actor with the latest caller's actor, nor aggregate in ways that lose traces of attempts rejected due to different permissions or different tenants.
 
-## 11. Bản sao, backup và khóa mã hóa
+## 11. Replicas, backups, and encryption keys
 
-### 11.1. Phạm vi hủy phải được liệt kê
+### 11.1. Disposal scope must be enumerated
 
-Dữ liệu audit có thể xuất hiện ở:
+Audit data can reside in:
 
-- Bảng chính và các replica.
-- Search index hoặc hệ thống phân tích.
-- Object archive và phiên bản object cũ.
-- Cache, file tạm và gói export.
-- Kho dữ liệu phục vụ điều tra.
-- Backup và các môi trường khôi phục.
+- Primary tables and replicas.
+- Search indexes or analytics systems.
+- Archive objects and old object versions.
+- Caches, temporary files, and export packages.
+- Investigative data stores.
+- Backups and recovery environments.
 
-Một thao tác DELETE ở bảng chính không chứng minh tất cả bản sao đã biến mất. Chính sách cần chỉ rõ hệ thống nào phải xóa ngay, hệ thống nào hết hạn theo vòng đời backup và cách kiểm soát việc phục hồi.
+A `DELETE` on the primary table does not prove all copies vanished. Policy must specify which systems delete immediately, which expire by backup lifecycle, and how restores are controlled.
 
-Với cơ chế xóa bất đồng bộ hoặc nhất quán cuối cùng, cần có trạng thái tiến độ và giới hạn độ trễ. Không báo “đã hủy toàn bộ” khi mới gửi yêu cầu xóa.
+For asynchronous or eventually consistent deletion, track progress states and lag bounds. Never report "fully disposed" when only a deletion request was sent.
 
-### 11.2. Backup không được làm dữ liệu bị hủy xuất hiện trở lại
+### 11.2. Backups must not resurrect disposed data
 
-Không phải mọi kiến trúc đều có thể xóa chọn lọc một sự kiện trong một backup bất biến. Có thể quản lý thời hạn của backup và hạn chế phục hồi, nhưng phải mô tả đúng giới hạn đó.
+Not every architecture can selectively delete an event inside an immutable backup. Backup lifetimes can be managed and restores restricted, provided those limits are accurately documented.
 
-Khi restore một snapshot cũ, dữ liệu từng được hủy theo chính sách có thể xuất hiện trở lại. Quy trình khôi phục cần đối chiếu trạng thái hủy hoặc áp dụng lại các quyết định hủy trước khi đưa dữ liệu vào phục vụ.
+When restoring an older snapshot, previously policy-disposed data can reappear. Recovery workflows must reconcile disposal states or re-apply disposal decisions before serving data.
 
-Thông tin đối chiếu này cũng là dữ liệu phải được quản lý: nó cần đủ để ngăn tái xuất hiện, nhưng không nên chứa nguyên bản dữ liệu đã hủy. Có thể dùng định danh và thông tin phạm vi tối thiểu theo thiết kế.
+This reconciliation data must also be governed: it must suffice to prevent reappearance without storing raw copies of the disposed data. Minimal identifiers and scope info per design can be used.
 
-Nếu dữ liệu đang bị hold, kế hoạch backup và restore phải bảo đảm vẫn còn bản bằng chứng cần giữ. Không được để mọi bản có thể đọc đều hết hạn trong khi dashboard vẫn hiển thị hold còn hiệu lực.
+If data is under hold, backup and restore plans must ensure readable evidence copies remain. Never let all readable copies expire while dashboards still display an active hold.
 
-### 11.3. Vòng đời khóa phải khớp vòng đời dữ liệu
+### 11.3. Key lifecycles must match data lifecycles
 
-Archive mã hóa có thể mất giá trị nếu khóa giải mã bị hủy quá sớm. Cần giữ khả năng giải mã cho dữ liệu còn phải lưu và kiểm tra việc phục hồi khóa theo yêu cầu.
+Encrypted archives lose value if decryption keys are destroyed too early. Retain decryption capability for data still within retention and test key recovery as required.
 
-Hủy khóa có thể là một phần của cơ chế hủy dữ liệu, nhưng chỉ phù hợp khi:
+Key destruction can be part of data disposal, but is appropriate only when:
 
-- Phạm vi khóa đủ hẹp để không làm mất dữ liệu khác còn phải giữ.
-- Các bản sao khóa và đường khôi phục khóa được quản lý.
-- Không còn bản plaintext hoặc bản được mã hóa bằng khóa khác ngoài phạm vi xử lý.
-- Hold và các điều kiện phụ thuộc đã được giải quyết.
+- Key scope is narrow enough not to lose other data that must be kept.
+- Key copies and key recovery paths are managed.
+- No plaintext copies or copies encrypted under other keys exist outside handling scope.
+- Holds and dependencies have been resolved.
 
-Một khóa dùng chung cho nhiều tenant không thể bị hủy để xóa một tenant mà không ảnh hưởng tenant khác.
+A key shared across multiple tenants cannot be destroyed to delete one tenant without impacting other tenants.
 
-Khóa giải mã và khóa dùng để kiểm tra chữ ký có vai trò khác nhau. Nếu bằng chứng được ký, hệ thống có thể cần giữ public key, thông tin phiên bản thuật toán và manifest để xác minh dữ liệu còn được giữ. Không coi “đã xoay khóa” là đồng nghĩa “dữ liệu cũ đã được hủy” hoặc “bằng chứng cũ không còn cần kiểm tra”.
+Decryption keys and signature-verification keys play different roles. When evidence is signed, systems may need to retain public keys, algorithm version info, and manifests to verify remaining retained data. Never treat "keys rotated" as equivalent to "old data disposed" or "old evidence no longer needs verification."
 
-## 12. Biên nhận hủy và giám sát retention
+## 12. Disposal receipts and retention monitoring
 
-### 12.1. Biên nhận phải phản ánh đúng kết quả
+### 12.1. Receipts must accurately reflect outcomes
 
-Một biên nhận hủy có thể gồm:
+A disposal receipt can contain:
 
 ~~~json
 {
@@ -464,70 +464,70 @@ Một biên nhận hủy có thể gồm:
 }
 ~~~
 
-Ví dụ chỉ tuyên bố hoàn tất cho phạm vi đã khai báo. Nếu còn backup chờ hết hạn theo chính sách, trạng thái và báo cáo phải thể hiện điều đó theo hợp đồng quản lý dữ liệu.
+The example declares completion only for the declared scope. If backups remain awaiting policy expiration, status and reports must reflect that per the data governance contract.
 
-Không chép toàn bộ actor context, payload và dữ liệu cá nhân đã bị hủy vào biên nhận. Nếu làm vậy, hệ thống chỉ chuyển dữ liệu sang một kho mới rồi gọi là “đã xóa”.
+Never copy disposed actor contexts, payloads, and personal data into the receipt. Doing so merely moves the data to a new store and calls it "deleted."
 
-Bản ghi hủy có chính sách retention riêng. Cần tránh chuỗi ghi nhận vô hạn khi cứ hủy một biên nhận lại tạo một bản sao đầy đủ của nó.
+Disposal records have their own retention policy. Avoid infinite chains where deleting a receipt creates another full copy of it.
 
-Nếu tiến trình crash sau khi storage đã xóa nhưng trước khi ghi COMPLETED, lần chạy sau phải đối chiếu trạng thái và hoàn tất cùng dispositionId. Không xóa sang phạm vi mới hoặc ghi nhận một lần hủy khác chỉ vì tác vụ được retry.
+If a process crashes after storage deletion yet before writing `COMPLETED`, subsequent runs must reconcile state and finish the same `dispositionId`. Never delete a new scope or record a separate disposal simply because the job retried.
 
-### 12.2. Chỉ số vận hành cần trả lời câu hỏi cụ thể
+### 12.2. Operational metrics must answer concrete questions
 
-| Chỉ số | Điều cần phát hiện |
+| Metric | What to detect |
 |---|---|
-| Số bản ghi đủ điều kiện nhưng chưa xử lý | Job dọn dữ liệu bị chậm hoặc ngừng |
-| Tuổi của ứng viên quá hạn lâu nhất | Có lớp dữ liệu bị bỏ sót khỏi vòng đời |
-| Số bản ghi chưa xác định chính sách | Lỗi phân loại hoặc thay đổi schema |
-| Số ứng viên bị chặn bởi hold hoặc phụ thuộc | Khối lượng bằng chứng cần tiếp tục giữ |
-| Lỗi chuyển archive và lỗi đọc lại | Dữ liệu tồn tại nhưng có nguy cơ không dùng được |
-| Số bản sao chưa xác minh hủy | Việc hoàn tất giữa các kho chưa đồng đều |
-| Outbox tồn đọng | Nghĩa vụ chuyển tiếp có thể chưa hoàn thành |
-| Kết quả restore có áp dụng trạng thái hủy | Nguy cơ dữ liệu tái xuất hiện |
-| Thao tác thay đổi policy hoặc hold bất thường | Lạm dụng quyền quản trị vòng đời |
+| Eligible records awaiting processing | Cleanup job stalled or stopped |
+| Age of oldest overdue candidate | Data class left out of lifecycle |
+| Records with undetermined policy | Classification bug or schema change |
+| Candidates blocked by holds or dependencies | Volume of evidence requiring continued retention |
+| Archive write and read-back errors | Data exists yet risks being unusable |
+| Replicas with unverified disposal | Uneven completion across stores |
+| Outbox backlog | Forwarding obligations may be incomplete |
+| Restore outcomes applying disposal state | Risk of data reappearing |
+| Anomalous policy or hold modifications | Lifecycle admin privilege abuse |
 
-Theo dõi hold lâu ngày để chủ sở hữu xem xét không đồng nghĩa tự gỡ hold theo tuổi. Chỉ được gỡ khi điều kiện và thẩm quyền tương ứng được đáp ứng.
+Monitoring long-lived holds for owner review does not mean auto-releasing holds by age. Release only when corresponding conditions and authority are met.
 
-## 13. Tình huống kiểm thử khi triển khai
+## 13. Test scenarios during implementation
 
-Các tình huống sau dùng để thiết kế kiểm thử cho một hệ thống thực tế; mã minh họa trong bài chưa phải triển khai đã được chạy.
+The following scenarios are for designing tests on a real system; illustrative code in this lesson is not an executed implementation.
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Outcome to verify |
 |---|---|
-| now đứng ngay trước deadline | Không tạo quyền hủy trước thời điểm được phép |
-| now đúng tại deadline | Chỉ vượt điều kiện thời gian; vẫn xét hold và phụ thuộc |
-| Client gửi occurredAt rất cũ | Không làm bản ghi bị xóa ngay bằng một mốc tự khai |
-| Sự kiện đến muộn hoặc nhập lại archive | Mốc retention theo chính sách, không vô tình rút ngắn hoặc kéo dài |
-| Job đã lấy ứng viên rồi xuất hiện hold | Hold được chấp nhận trước điểm hủy không thể đảo ngược phải ngăn hủy |
-| Gỡ một trong nhiều hold | Các hold còn hiệu lực vẫn bảo vệ dữ liệu |
-| Policy kéo dài khi job đang chạy | Không xóa theo snapshot deadline cũ |
-| Partition có bản ghi đang bị giữ | Không xóa toàn bộ partition chỉ vì phần lớn dữ liệu hết hạn |
-| Archive ghi thiếu hoặc không giải mã được | Không xóa bản còn đọc được trước khi đáp ứng điều kiện chuyển tầng |
-| Xóa bản ghi được quyết định khác tham chiếu | Không phá khả năng giải thích khi phụ thuộc vẫn cần giữ |
-| Outbox cũ nhưng chưa hoàn tất giao nhận | Không mất sự kiện cần chuyển tiếp |
-| Idempotency key hết hạn rồi nhận lệnh cũ | Không tạo lại tác động trái invariant nghiệp vụ |
-| Worker crash sau khi đã xóa một đích | Retry đúng disposition, theo dõi phần chưa hoàn tất |
-| Search index còn dữ liệu sau khi bảng đã xóa | Không báo hoàn tất ngoài phạm vi đã xác minh |
-| Restore backup chứa dữ liệu đã bị hủy | Áp dụng trạng thái hủy trước khi phục vụ dữ liệu |
-| Khóa mã hóa dùng chung nhiều phạm vi | Không hủy khóa làm mất dữ liệu còn phải giữ |
-| Tenant t-a đổi ID để gỡ hold của t-b | Bị chặn bởi quyền theo đối tượng |
-| Payload chứa credential hoặc dữ liệu dư thừa | Không đưa chúng vào audit hoặc biên nhận hủy |
+| `now` immediately before deadline | No deletion authorization created before permitted time |
+| `now` exactly at deadline | Passes time condition only; holds and dependencies still checked |
+| Client sends very old `occurredAt` | Record not made immediately deletable via self-declared timestamp |
+| Late-arriving event or archive re-import | Retention clock follows policy; not accidentally shortened or extended |
+| Job picks candidate then hold arrives | Hold accepted before irreversible point must block deletion |
+| Release one of multiple holds | Remaining active holds still protect the data |
+| Policy extended while job runs | Does not delete under stale deadline snapshot |
+| Partition contains held records | Entire partition not deleted merely because most data expired |
+| Incomplete or undecryptable archive write | Readable copy not deleted before tier-transition checks pass |
+| Delete record referenced by another decision | Does not break explainability while dependency must remain |
+| Old outbox entry with incomplete delivery | Events requiring forwarding are not lost |
+| Idempotency key expires then old command arrives | Does not re-create effects violating business invariants |
+| Worker crashes after deleting one target | Retries same disposition, tracks unfinished targets |
+| Search index retains data after table deletion | Does not report completion beyond verified scope |
+| Backup restore contains disposed data | Disposal state applied before serving data |
+| Encryption key shared across scopes | Key not destroyed causing loss of data still required |
+| Tenant t-a swaps ID to release t-b's hold | Blocked by object-level permissions |
+| Payload contains credentials or excess data | Excluded from audits and disposal receipts |
 
-Đối chiếu cả trạng thái nghiệp vụ, kho bằng chứng và trạng thái tác vụ retention. Kiểm tra “job đã chạy thành công” không đủ nếu archive không đọc được, hold bị bỏ qua hoặc backup làm dữ liệu xuất hiện trở lại.
+Reconcile business state, evidence stores, and retention job state. Checking "job succeeded" is insufficient if archives are unreadable, holds were bypassed, or backups resurrect data.
 
-## 14. Checklist thiết kế một chính sách audit retention
+## 14. Checklist for designing an audit retention policy
 
-Trước khi triển khai cho hành động sửa giá, phê duyệt, thanh toán hoặc thay đổi quyền, hãy xác định:
+Before deploying for price edits, approvals, payments, or permission changes, determine:
 
-1. Những loại bằng chứng nào cần giữ để giải thích quyết định và tác động đã commit?
-2. Mỗi loại bắt đầu tính thời gian từ mốc nào, mốc đó do ai xác nhận?
-3. Deadline, đơn vị thời gian và độ trễ hủy cho phép đã được định nghĩa rõ chưa?
-4. Có giữ được actor context, schema, chính sách và các liên kết cần thiết trong thời gian điều tra không?
-5. Hold được đặt, gỡ và kiểm tra theo quyền nào; cạnh tranh với việc hủy được giải quyết ra sao?
-6. Khi policy thay đổi, dữ liệu cũ và ứng viên đang chờ xóa được xử lý thế nào?
-7. Archive có thể tìm, đọc và xác minh được với quyền và khóa phù hợp không?
-8. Outbox, idempotency store và ledger có vòng đời riêng mà vẫn giữ invariant nghiệp vụ không?
-9. Mọi bản sao, backup, index và export thuộc phạm vi quản lý đã có cách hết hạn hoặc xử lý chưa?
-10. Biên nhận có phản ánh đúng phạm vi hoàn tất mà không sao chép lại dữ liệu cần hủy không?
+1. Which evidence types must be retained to explain decisions and committed effects?
+2. Which timestamp starts the clock for each type, and who confirms that timestamp?
+3. Are deadlines, time units, and allowed disposal lag clearly defined?
+4. Are actor contexts, schemas, policies, and necessary links preserved throughout investigative windows?
+5. Under which permissions are holds placed, released, and checked; how is contention with disposal resolved?
+6. When policies change, how are existing data and pending deletion candidates handled?
+7. Are archives searchable, readable, and verifiable with appropriate permissions and keys?
+8. Do outboxes, idempotency stores, and ledgers have distinct lifecycles while maintaining business invariants?
+9. Do all managed replicas, backups, indexes, and exports have expiration or handling procedures?
+10. Do receipts accurately reflect completion scope without copying back data slated for disposal?
 
-Một chính sách audit retention có giá trị khi hệ thống vừa giữ được bằng chứng cần thiết, vừa giải thích được vì sao một dữ liệu còn tồn tại hoặc đã được hủy. Điều đó đòi hỏi thời gian, quyền theo đối tượng, state machine, transaction và cơ chế xử lý trùng cùng tuân theo các điều kiện nghiệp vụ đã xác định.
+An audit retention policy is valuable when the system both keeps required evidence and explains why any piece of data remains or was disposed of. That requires time rules, object-level permissions, state machines, transactions, and deduplication mechanisms to all adhere to defined business conditions.

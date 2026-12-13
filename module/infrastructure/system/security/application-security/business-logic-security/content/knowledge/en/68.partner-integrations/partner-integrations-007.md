@@ -1,115 +1,115 @@
-# Partner action audit — Kiểm toán hành động của đối tác
+# Partner action audit — Auditing partner actions
 
-Một đối tác phản ánh rằng tồn kho đã bị thay đổi ngoài ý muốn. Access log chỉ cho biết một credential đã gọi `PATCH /partner/offers/...` và nhận HTTP 200. Chừng đó chưa trả lời được: credential đại diện cho ai, dữ liệu thuộc tenant nào, hành động được cho phép theo quyền nào, giá trị nào thực sự thay đổi, và request là lần đầu hay lần thử lại.
+A partner reports that inventory changed unexpectedly. Access logs show only that a credential called `PATCH /partner/offers/...` and received HTTP 200. That alone cannot answer: whom the credential represented, which tenant the data belonged to, under what permission the action was allowed, which values actually changed, and whether the request was an initial call or a retry.
 
-**Partner action audit** là việc ghi nhận có cấu trúc các hành động liên quan đến đối tác để có thể tái dựng quyết định quyền và tác động nghiệp vụ. Nó đặc biệt cần thiết khi điều tra sửa giá, bỏ qua phê duyệt, thao tác sai quyền, chuyển ownership hoặc gửi yêu cầu trùng.
+**Partner action audit** is the structured recording of partner-related actions so authorization decisions and business impacts can be reconstructed. It is especially critical when investigating price tampering, approval bypasses, unauthorized actions, ownership transfers, or duplicate requests.
 
-Bài học thuộc chương **Partner Integrations** của module **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**. Trọng tâm là thiết kế dấu vết gắn với business invariants, state machine, quyền theo đối tượng, transaction và idempotency.
+This lesson belongs to the **Partner Integrations** chapter of module **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**. The focus is designing audit trails tied to business invariants, state machines, object-level permissions, transactions, and idempotency.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Thiết kế audit event phân biệt ý định, quyết định quyền và kết quả thực tế.
-- Bảo đảm thay đổi quan trọng không commit mà thiếu bản ghi audit tương ứng.
-- Theo dõi retry, webhook và tác vụ nền mà không đếm trùng tác động nghiệp vụ.
-- Bảo vệ audit khỏi sửa đổi, rò rỉ và dữ liệu giả do bên gọi cung cấp.
-- Xác định tình huống kiểm thử để chứng minh audit phản ánh đúng nghiệp vụ.
+- Design audit events distinguishing intent, authorization decisions, and actual outcomes.
+- Ensure critical changes never commit without corresponding audit records.
+- Track retries, webhooks, and background tasks without double-counting business effects.
+- Protect audits from tampering, leaks, and forged caller-supplied data.
+- Define test cases proving audit trails accurately reflect business reality.
 
-## 1. Audit phải trả lời câu hỏi nghiệp vụ
+## 1. Audits must answer business questions
 
-Giả sử một nền tảng phục vụ nhiều tenant và tích hợp nhiều nhà cung cấp. Đối tác A được cập nhật tồn kho chào bán của A trong tenant T1. A chỉ được đề xuất giá; nền tảng giữ quyền phê duyệt giá chính thức.
+Suppose a platform serves multiple tenants and integrates multiple suppliers. Partner A may update stock on A's offers in tenant T1. A may only propose prices; the platform retains authority to approve official prices.
 
-Một bản ghi kiểu sau có giá trị chẩn đoán rất hạn chế:
+A log line like this has very limited diagnostic value:
 
 ~~~text
 INFO partner update successful
 ~~~
 
-Ngay cả thông điệp nhiều dữ liệu hơn cũng có thể gây hiểu nhầm:
+Even a more detailed message can be misleading:
 
 ~~~text
 partner=A action=UPDATE status=SUCCESS resource=offer-42
 ~~~
 
-Nếu được ghi trước commit, `SUCCESS` có thể tồn tại dù transaction rollback. Nếu `partner=A` lấy từ body, bên gửi có thể giả danh A trong audit.
+If logged before commit, `SUCCESS` can persist even if the transaction rolls back. If `partner=A` came from the body, the caller could impersonate A in the audit trail.
 
-Một audit có ích cần trả lời ít nhất sáu nhóm câu hỏi:
+Useful audits must answer at least six groups of questions:
 
-| Nhóm | Câu hỏi |
+| Group | Questions |
 |---|---|
-| Chủ thể | Ai đã được xác thực, bằng credential nào, có đại diện cho bên khác không? |
-| Phạm vi | Tenant, tích hợp, đối tác và tài nguyên nào liên quan? |
-| Hành động | Muốn thực hiện thao tác nghiệp vụ gì, trên những trường nào? |
-| Cơ sở quyền | Policy, scope, ownership hoặc grant nào được kiểm tra? |
-| Kết quả | Bị từ chối, bị chặn bởi invariant, đã commit hay còn chưa xác định? |
-| Liên kết | Request, operation, lần retry, tác vụ nền và tác dụng phụ liên quan thế nào? |
+| Principal | Who was authenticated, with which credential, acting on behalf of another party? |
+| Scope | Which tenant, integration, partner, and resource were involved? |
+| Action | What business operation was attempted, and on which fields? |
+| Authorization basis | Which policy, scope, ownership, or grant was evaluated? |
+| Outcome | Denied, blocked by invariant, committed, or still undetermined? |
+| Correlation | How do request, operation, retries, background jobs, and side effects connect? |
 
-Audit phản ánh **sự kiện mà hệ thống có bằng chứng xác nhận**. Một ý định gửi tiền không phải bằng chứng tiền đã được chuyển; một lệnh export được nhận không phải bằng chứng tệp đã được tải.
+Audits record **events for which the system holds confirmed evidence**. A payment-send intent is not proof funds moved; an accepted export command is not proof the file was downloaded.
 
-## 2. Phân biệt audit với các loại telemetry khác
+## 2. Distinguish audit from other telemetry types
 
-| Loại dữ liệu | Mục đích chính | Giới hạn |
+| Data type | Primary purpose | Limitations |
 |---|---|---|
-| Access log | Ghi nhận giao tiếp HTTP | Không tự biết thay đổi nghiệp vụ đã commit hay chưa |
-| Application log | Chẩn đoán lỗi và vận hành | Nội dung có thể thay đổi theo mức log và cách triển khai |
-| Trace | Theo dõi đường đi và thời gian xử lý | Có thể bị sampling; không tự bảo đảm đầy đủ audit |
-| Audit nghiệp vụ | Tái dựng hành động, quyền và tác động | Cần schema, độ bền và quy tắc truy cập riêng |
-| Lịch sử phiên bản dữ liệu | Lưu các giá trị qua thời gian | Có thể thiếu chủ thể, quyết định quyền và yêu cầu bị từ chối |
+| Access log | Record HTTP exchanges | Does not know whether business changes committed |
+| Application log | Error diagnosis and operations | Content varies with log levels and implementation |
+| Trace | Track execution paths and latency | Often sampled; does not guarantee audit completeness |
+| Business audit | Reconstruct actions, permissions, and impact | Requires dedicated schema, durability, and access controls |
+| Data version history | Store values over time | May lack actor, authorization decision, and denied requests |
 
-Các loại này có thể chia sẻ `trace_id` hoặc `attempt_id` nhưng không thay thế cho nhau.
+These types may share `trace_id` or `attempt_id`, yet none replaces the others.
 
-Database trigger cũng có thể ghi nhận thay đổi hàng, song trigger không tự biết chủ thể đối tác thực sự, policy nào cho phép hoặc request đã bị từ chối trước khi vào database. Nếu bổ sung context cho trigger, context đó phải do server quản lý và được đặt lại đúng cách trên connection pool.
+Database triggers can also capture row changes, but triggers do not inherently know the true partner principal, which policy allowed it, or requests denied before reaching the database. If context is passed to triggers, it must be server-managed and cleanly reset across connection pools.
 
-Audit cũng không tự đồng nghĩa với event sourcing. Không nên mặc định mọi audit event đủ dữ liệu để dựng lại toàn bộ trạng thái ứng dụng hoặc đủ an toàn để phát lại thành lệnh nghiệp vụ.
+Auditing also does not automatically equal event sourcing. Never assume every audit event carries enough data to rebuild full application state or is safe to replay as a business command.
 
-## 3. Những sự kiện nào cần ghi nhận?
+## 3. Which events should be recorded?
 
-Danh mục audit nên đi theo **hành động nghiệp vụ**, không chỉ theo tên endpoint:
+Audit catalogs should follow **business actions**, not just endpoint names:
 
-| Nhóm hành động | Ví dụ cần quan sát |
+| Action group | Examples to observe |
 |---|---|
-| Thay đổi dữ liệu do đối tác quản lý | Cập nhật tồn kho, thay mã hàng, điều chỉnh thông tin giao nhận |
-| Thao tác giá và phê duyệt | Gửi đề xuất giá, phê duyệt, từ chối, áp dụng giá đã duyệt |
-| Thay đổi quyền | Cấp hoặc thu hồi grant, đổi scope, đổi ownership |
-| Vòng đời tích hợp | Kích hoạt, tạm khóa, thu hồi, xoay credential |
-| Dữ liệu nhạy cảm | Tạo export, tải export, truy cập tập dữ liệu được bảo vệ |
-| Webhook và đồng bộ | Tiếp nhận, áp dụng, bỏ qua bản cũ, phát hiện trùng hoặc xung đột |
-| Thất bại an ninh và nghiệp vụ | Sai đối tượng, sửa trường bị cấm, bỏ qua bước, phiên bản cũ |
-| Công việc nền | Nhận lệnh, bắt đầu thực thi, áp dụng, thất bại, hủy vì quyền hết hiệu lực |
+| Partner-managed data changes | Stock updates, SKU edits, fulfillment info adjustments |
+| Pricing and approval actions | Price proposal submissions, approvals, rejections, applying approved prices |
+| Permission changes | Granting or revoking grants, changing scopes, ownership transfers |
+| Integration lifecycle | Activation, suspension, revocation, credential rotation |
+| Sensitive data access | Export creation, export downloads, protected dataset reads |
+| Webhooks and sync | Intake, application, stale-event skips, duplicate or conflict detection |
+| Security and business failures | Wrong object, forbidden field edits, skipped steps, stale versions |
+| Background jobs | Command intake, execution start, application, failure, cancellation due to revoked rights |
 
-Không ghi tất cả thao tác thành một sự kiện `PARTNER_UPDATE` chung. Tên như `OFFER_STOCK_CHANGE`, `PRICE_PROPOSAL_SUBMIT` hoặc `OWNERSHIP_TRANSFER_APPROVE` giúp phân biệt tác động và invariant liên quan.
+Never lump all actions into one generic `PARTNER_UPDATE` event. Names like `OFFER_STOCK_CHANGE`, `PRICE_PROPOSAL_SUBMIT`, or `OWNERSHIP_TRANSFER_APPROVE` distinguish impacts and relevant invariants.
 
-Đối tác được đánh dấu “tin cậy” vẫn cần audit. Sự cố credential, cấu hình sai hoặc lạm dụng nội bộ có thể xảy ra cả trong tích hợp lâu dài.
+Even partners marked "trusted" require auditing. Credential compromises, misconfigurations, or insider abuse can occur in long-standing integrations too.
 
-## 4. Mô hình sự kiện: ý định, quyền và kết quả
+## 4. Event model: intent, authorization, and outcome
 
-### 4.1. Chọn trạng thái có ý nghĩa rõ
+### 4.1. Choose unambiguous outcomes
 
-Ví dụ này dùng các giá trị `outcome` sau:
+This example uses the following `outcome` values:
 
-| Outcome | Ý nghĩa |
+| Outcome | Meaning |
 |---|---|
-| `RECEIVED` | Hệ thống đã ghi nhận một lần yêu cầu, chưa khẳng định được phép hoặc thành công |
-| `ACCEPTED` | Lệnh đã được tiếp nhận bền vững để xử lý sau |
-| `DENIED` | Kiểm tra quyền hoặc xác thực không cho phép hành động |
-| `REJECTED` | Không thỏa validation, trạng thái, phiên bản hoặc invariant nghiệp vụ |
-| `COMMITTED` | Tác động trong phạm vi transaction được ghi nhận đã commit |
-| `REPLAYED` | Trả lại hoặc tham chiếu kết quả operation cũ; không tạo tác động mới |
-| `FAILED` | Có bằng chứng bước xử lý thất bại và phạm vi thất bại đã được xác định |
-| `UNKNOWN` | Chưa đủ bằng chứng để kết luận tác động đã commit hay chưa |
+| `RECEIVED` | System recorded an inbound attempt, not yet asserting permission or success |
+| `ACCEPTED` | Command durably accepted for later processing |
+| `DENIED` | Authentication or authorization checks disallowed the action |
+| `REJECTED` | Failed validation, state, version, or business invariant checks |
+| `COMMITTED` | Effects within the transaction scope recorded as committed |
+| `REPLAYED` | Returned or referenced prior operation result; no new effect created |
+| `FAILED` | Evidence confirms step failed and failure scope is established |
+| `UNKNOWN` | Insufficient evidence to conclude whether effects committed |
 
-`authz_decision` là một trường riêng, có thể là `ALLOW`, `DENY`, `NOT_EVALUATED` hoặc `UNKNOWN`. Không ép mọi request thất bại thành `DENY`: đối tác có quyền nhưng gửi phiên bản cũ là một kết quả khác.
+`authz_decision` is a separate field, such as `ALLOW`, `DENY`, `NOT_EVALUATED`, or `UNKNOWN`. Never force every failed request into `DENY`: an authorized partner sending a stale version is a different outcome.
 
-`COMMITTED` phải ghi rõ phạm vi. Database đã commit một yêu cầu gọi hệ thống thanh toán không có nghĩa hệ thống thanh toán đã thực hiện thành công.
+`COMMITTED` must state its exact scope. Committing a database request to call a payment gateway does not mean the payment gateway executed successfully.
 
-### 4.2. HTTP status không phải trạng thái nghiệp vụ
+### 4.2. HTTP status is not business state
 
-HTTP 202 thể hiện request được chấp nhận để xử lý, trong khi việc xử lý chưa hoàn thành và có thể không được thực hiện về sau. Vì vậy, audit không được suy ra “đã hoàn tất” chỉ từ 202. [RFC 9110, mục 15.3.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.3).
+HTTP 202 indicates a request was accepted for processing while processing is incomplete and may not even execute later. Therefore, audits must never infer "completed" from 202 alone. [RFC 9110, Section 15.3.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.3).
 
-HTTP 200 cũng có thể là response của lần retry trả kết quả đã lưu. Không tạo thêm một bản ghi “tồn kho thay đổi” cho lần retry đó.
+HTTP 200 may also come from a retry returning a stored result. Never emit a second "stock changed" record for that retry.
 
-### 4.3. Không ghi đè lịch sử để cập nhật kết quả
+### 4.3. Never overwrite history to update outcomes
 
-Có thể tạo nhiều event liên kết với nhau:
+Multiple linked events can be emitted:
 
 ~~~text
 partner.action.received
@@ -118,55 +118,55 @@ partner.action.committed
 partner.external_effect.confirmed
 ~~~
 
-Nếu cần bảng hiển thị trạng thái operation hiện tại, đó là projection có thể cập nhật. Các audit event gốc vẫn giữ nguyên. Khi phát hiện thông tin sai, thêm sự kiện hiệu chỉnh tham chiếu bản ghi cũ thay vì âm thầm sửa lịch sử.
+If a table showing current operation state is needed, maintain an updatable projection. Original audit events remain immutable. When errors are discovered, append a corrective event referencing the old record rather than silently editing history.
 
-Không phải mọi hành động đều cần đủ bốn sự kiện. Luồng đồng bộ đơn giản có thể chỉ có sự kiện tiếp nhận và một kết quả cuối; chọn theo nhu cầu chứng minh và chi phí lưu trữ.
+Not every action requires all four events. Simple synchronous flows may emit only an intake event and one terminal outcome; choose based on evidentiary needs and storage costs.
 
-## 5. Danh tính và context nào có thể tin cậy?
+## 5. Which identities and contexts can be trusted?
 
-### 5.1. Phân biệt chủ thể, bên khởi tạo và bên thực thi
+### 5.1. Distinguish subject, initiator, and executor
 
-Trong một tác vụ nền:
+In a background job:
 
 ~~~text
-Đối tác A gửi yêu cầu
-    → API tiếp nhận lệnh
-    → worker nội bộ thực thi
-    → service khác áp dụng thay đổi
+Partner A sends request
+    → API accepts command
+    → internal worker executes
+    → another service applies mutation
 ~~~
 
-Nếu chỉ ghi `actor=inventory-worker`, hệ thống mất dấu A. Nếu chỉ ghi `actor=PARTNER_A`, hệ thống mất dấu service thực sự thực thi.
+Recording only `actor=inventory-worker` loses track of A. Recording only `actor=PARTNER_A` loses track of which service actually executed.
 
-Có thể tách:
+Separate these fields:
 
-- `actor_subject_id`: chủ thể được xác thực ở điểm tiếp nhận.
-- `partner_id` và `integration_id`: quan hệ tích hợp đã được server xác nhận.
-- `initiator_subject_id`: chủ thể khởi tạo gốc, nếu có bằng chứng truyền context hợp lệ.
-- `executor_service`: service hoặc worker đang thực thi bước hiện tại.
-- `delegation_ref`: bằng chứng ủy quyền hoặc grant, nếu hành động được thực hiện thay.
+- `actor_subject_id`: principal authenticated at the intake boundary.
+- `partner_id` and `integration_id`: server-verified integration relationship.
+- `initiator_subject_id`: original initiating principal when valid context-propagation evidence exists.
+- `executor_service`: service or worker executing the current step.
+- `delegation_ref`: delegation or grant evidence when acting on behalf of another party.
 
-Thông tin “on behalf of” phải được kiểm chứng từ cơ chế ủy quyền, không lấy trực tiếp từ header tự khai.
+"On behalf of" details must be verified via authorization mechanisms, never copied verbatim from self-declared headers.
 
-Audit chứng minh credential hoặc session nào được hệ thống chấp nhận. Nó không tự chứng minh con người cụ thể đã sử dụng credential đó; phân tích sự cố cần kết hợp các bằng chứng khác.
+Audits prove which credential or session the system accepted. They do not by themselves prove which specific human used that credential; incident investigations require correlating additional evidence.
 
-### 5.2. Dữ liệu tự khai cần có nhãn riêng
+### 5.2. Self-declared data needs separate labels
 
-| Trường | Nguồn phù hợp | Cách diễn giải |
+| Field | Appropriate source | Interpretation |
 |---|---|---|
-| `verified_tenant_id` | Ánh xạ và xác nhận của server | Phạm vi đã xác minh |
-| `partner_id` | Credential hoặc session đã xác thực | Đối tác đã nhận diện |
-| `credential_ref` | Mã tham chiếu credential trong hệ thống | Dùng điều tra xoay hoặc lộ credential |
-| `client_correlation_id` | Header hoặc body có giới hạn | Chỉ là dữ liệu đối chiếu do client khai |
-| `requested_resource_ref` | Tham số request sau kiểm tra định dạng | Tài nguyên được yêu cầu; chưa chắc được phép truy cập |
-| `source_address` | Kết nối mạng hoặc proxy đã cấu hình tin cậy | Dữ liệu hỗ trợ, không phải danh tính |
+| `verified_tenant_id` | Server mapping and verification | Verified scope |
+| `partner_id` | Authenticated credential or session | Identified partner |
+| `credential_ref` | Internal credential reference ID | Investigating key rotation or exposure |
+| `client_correlation_id` | Bounded header or body field | Client-declared correlation data only |
+| `requested_resource_ref` | Format-checked request parameter | Requested resource; not necessarily permitted |
+| `source_address` | Network connection or trusted proxy config | Supporting signal, not identity |
 
-Khi xác thực thất bại, `partner_id` đã xác minh có thể chưa tồn tại. Hãy ghi actor chưa xác định và loại lỗi phù hợp; không biến `partnerId` trong body thành danh tính đã xác thực.
+When authentication fails, a verified `partner_id` may not exist. Record an unknown actor and appropriate error type; never promote `partnerId` from the request body into a verified identity.
 
-Không dùng `X-Forwarded-For` từ mọi nguồn như địa chỉ đáng tin cậy. Nếu cần trường này, ranh giới proxy tin cậy phải được cấu hình rõ.
+Do not treat `X-Forwarded-For` from arbitrary sources as trusted addresses. If needed, trusted proxy boundaries must be explicitly configured.
 
-## 6. Thiết kế schema đủ để tái dựng quyết định
+## 6. Designing schemas sufficient to reconstruct decisions
 
-Một event cập nhật tồn kho thành công có thể có dạng:
+A successful stock-update audit event might look like:
 
 ~~~json
 {
@@ -221,110 +221,110 @@ Một event cập nhật tồn kho thành công có thể có dạng:
 }
 ~~~
 
-Các ID và giá trị là dữ liệu minh họa, không quy định format bắt buộc của hệ thống.
+These IDs and values are illustrative, not a mandatory system-wide format.
 
-### 6.1. Ý nghĩa của các loại ID
+### 6.1. Meaning of identifier types
 
-| ID | Phạm vi nhận diện | Quy tắc |
+| ID | Identification scope | Rule |
 |---|---|---|
-| `event_id` | Một audit event logic | Giữ nguyên khi relay gửi lại cùng event |
-| `attempt_id` | Một lần request hoặc một lần thực thi | Retry tạo attempt mới |
-| `operation_id` | Một ý định nghiệp vụ đã được hệ thống nhận diện | Các retry của cùng operation liên kết vào đây |
-| `business_effect_id` | Một tác động nghiệp vụ cụ thể | Không tạo effect mới khi chỉ trả kết quả cũ |
-| `causation_event_id` | Sự kiện trực tiếp dẫn đến sự kiện hiện tại | Dùng nối các bước bất đồng bộ |
-| `trace_id` | Đường xử lý kỹ thuật | Không dùng thay khóa idempotency hoặc bằng chứng quyền |
+| `event_id` | One logical audit event | Keep unchanged when relays redeliver the same event |
+| `attempt_id` | One request or execution attempt | Retries mint a new attempt ID |
+| `operation_id` | One recognized business intent | Retries of the same operation link here |
+| `business_effect_id` | One concrete business effect | Do not create a new effect when returning a stored result |
+| `causation_event_id` | Event that directly caused this event | Links asynchronous steps |
+| `trace_id` | Technical execution path | Never substitutes for idempotency keys or permission evidence |
 
-Một operation có thể có nhiều attempt và nhiều effect, chẳng hạn một batch. Không đặt unique constraint một `COMMITTED` duy nhất cho operation nếu thiết kế cho phép nhiều tác động độc lập.
+One operation may have multiple attempts and multiple effects, such as a batch. Do not enforce a single-`COMMITTED` unique constraint per operation if the design permits multiple independent effects.
 
-### 6.2. Thời gian không tự chứng minh thứ tự commit
+### 6.2. Timestamps do not prove commit order
 
-`occurred_at` mô tả thời điểm sự kiện nghiệp vụ được ghi nhận tại nguồn. `recorded_at` mô tả thời điểm nguồn tạo bản ghi. Có thể thêm `observed_at` tại hệ thống thu thập.
+`occurred_at` records when the business event was noted at source. `recorded_at` records when the source created the record. `observed_at` may be added at the collector.
 
-OpenTelemetry cũng phân biệt thời điểm sự kiện xảy ra với thời điểm được quan sát; đồng thời có các trường liên kết trace và span. Đây là mô hình tham khảo khi ánh xạ audit sang telemetry. [OpenTelemetry Logs Data Model](https://opentelemetry.io/docs/specs/otel/logs/data-model/).
+OpenTelemetry similarly separates event occurrence time from observation time, alongside trace and span correlation fields. This is a useful reference model when mapping audits to telemetry. [OpenTelemetry Logs Data Model](https://opentelemetry.io/docs/specs/otel/logs/data-model/).
 
-Trong ví dụ, event được chuẩn bị trước commit nhưng chỉ trở thành audit bền vững cùng dữ liệu khi commit thành công. `recorded_at` không phải timestamp commit chính xác.
+In this example, the event is prepared pre-commit yet becomes a durable audit record together with the data only when commit succeeds. `recorded_at` is not the exact commit timestamp.
 
-Không sắp thứ tự thay đổi của cùng tài nguyên chỉ bằng đồng hồ giữa các máy. Kết hợp phiên bản tài nguyên, quan hệ nhân quả và thế hệ ownership. UUID hoặc sequence cấp trước commit cũng không tự chứng minh thứ tự commit.
+Never order mutations on the same resource solely by clocks across machines. Combine resource versions, causal links, and ownership epochs. Pre-commit UUIDs or sequences also do not prove commit order.
 
-### 6.3. Snapshot quyền cần đủ, nhưng có giới hạn
+### 6.3. Permission snapshots must suffice yet remain bounded
 
-Ghi `policy_version`, rule khớp, basis ownership hoặc grant và thế hệ quyền giúp trả lời “tại sao lúc đó được phép”.
+Recording `policy_version`, matched rule, ownership or grant basis, and authorization epochs answers "why was it permitted then?"
 
-Để tái dựng chính sách, cần giữ hoặc truy cập được phiên bản policy tương ứng. Chỉ ghi tên `policy-v12` rồi xóa mọi nội dung của v12 sẽ hạn chế khả năng điều tra.
+To reconstruct policies, retain or keep accessible the matching policy version. Recording `policy-v12` while deleting all v12 contents hampers investigations.
 
-Không cần lưu nguyên token hoặc toàn bộ danh sách claim. Có thể lưu các thuộc tính đã xác minh thực sự tham gia quyết định, với quyền truy cập và thời gian giữ phù hợp.
+Storing raw tokens or full claim lists is unnecessary. Store the verified attributes that actually participated in the decision under proper access controls and retention periods.
 
-## 7. Bảo đảm audit thành công đi cùng transaction nghiệp vụ
+## 7. Ensuring success audits travel with business transactions
 
-Invariant quan trọng của ví dụ là:
+A core invariant of the example is:
 
-> Không có thay đổi tồn kho đã commit mà thiếu audit event tương ứng; không có audit event khẳng định thay đổi đã commit khi transaction thực tế rollback.
+> No committed stock change lacks a corresponding audit event; no audit event asserts a committed change when the transaction actually rolled back.
 
-### 7.1. Ba cách dễ tạo khoảng trống
+### 7.1. Three common ways gaps appear
 
-**Ghi log “thành công” trước commit:**
+**Logging "success" before commit:**
 
 ~~~text
-UPDATE tồn kho
+UPDATE stock
 logger.info("committed")
-COMMIT bị lỗi
+COMMIT fails
 ~~~
 
-Thông điệp sai vẫn còn trong hệ thống log.
+The false message persists in logs.
 
-**Commit rồi gọi dịch vụ audit qua HTTP:**
+**Committing then calling an audit service over HTTP:**
 
 ~~~text
-COMMIT tồn kho
-process bị dừng
-chưa gửi audit
+COMMIT stock
+process crashes
+audit not sent
 ~~~
 
-Thay đổi đã xảy ra nhưng dấu vết thành công bị thiếu.
+The mutation occurred while the success trail is missing.
 
-**Dùng transaction độc lập cho audit thành công:**
+**Using an independent transaction for success audits:**
 
 ~~~text
-COMMIT audit thành công ở transaction riêng
-ROLLBACK transaction nghiệp vụ
+COMMIT success audit in separate transaction
+ROLLBACK business transaction
 ~~~
 
-Bản ghi thành công tồn tại mà không có tác động nghiệp vụ tương ứng.
+A success record exists without any corresponding business effect.
 
-### 7.2. Ghi audit và outbox cùng database transaction
+### 7.2. Writing audit and outbox in the same database transaction
 
 ~~~mermaid
 flowchart TD
-    A[Nhận request và tạo attempt] --> B[Ghi nhận attempt theo kênh độc lập]
-    B --> C[Bắt đầu transaction nghiệp vụ]
-    C --> D[Khóa và kiểm tra quyền, trạng thái, phiên bản]
-    D --> E[Ghi thay đổi nghiệp vụ]
+    A[Receive request and create attempt] --> B[Record attempt via independent channel]
+    B --> C[Begin business transaction]
+    C --> D[Lock and check permissions, state, version]
+    D --> E[Write business mutation]
     E --> F[INSERT audit event]
     F --> G[INSERT outbox]
-    G --> H{Commit thành công?}
-    H -->|Có| I[Relay đọc outbox đã commit]
-    I --> J[Kho audit trung tâm]
-    H -->|Không hoặc chưa rõ| K[Rollback hoặc đối soát kết quả]
-    D -->|Từ chối| L[Rollback và ghi kết quả từ chối độc lập]
+    G --> H{Commit succeeded?}
+    H -->|Yes| I[Relay reads committed outbox]
+    I --> J[Central audit store]
+    H -->|No or unclear| K[Rollback or reconcile outcome]
+    D -->|Rejected| L[Rollback and record rejection independently]
 ~~~
 
-Điều kiện để mô hình này giữ invariant:
+Conditions required for this model to uphold the invariant:
 
-- Dữ liệu nghiệp vụ, audit nguồn và outbox tham gia cùng transaction thực.
-- Lỗi ghi audit bắt buộc làm transaction thay đổi quan trọng rollback.
-- Relay chỉ đọc dữ liệu đã commit.
-- Event xuất ra có `event_id` ổn định để bên nhận khử trùng.
-- Outbox không bị xóa trước khi có xác nhận lưu bền theo hợp đồng của hệ thống nhận.
+- Business data, source audit, and outbox share the same real transaction.
+- Audit insert failures must roll back critical mutation transactions.
+- Relays read only committed data.
+- Emitted events carry stable `event_id` values so receivers deduplicate safely.
+- Outbox rows are not deleted before durable storage confirmation per receiver contract.
 
-Nếu audit thuộc database khác, một transaction cục bộ không tự bao phủ cả hai nơi. Outbox đóng vai trò cầu nối từ bản ghi bền vững tại nguồn đến kho trung tâm.
+If audits reside in a separate database, one local transaction cannot span both. The outbox bridges the durable source record to the central store.
 
-Trong Spring, `@TransactionalEventListener` mặc định gắn với pha `AFTER_COMMIT`. Pha callback không tự tạo ra hàng đợi bền vững: nếu cần bảo đảm gửi lại khi process dừng, vẫn cần cơ chế lưu như outbox. [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html).
+In Spring, `@TransactionalEventListener` defaults to the `AFTER_COMMIT` phase. That callback phase does not create a durable queue: if delivery must survive process crashes, a persistent store like an outbox is still required. [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html).
 
-## 8. Minh họa Java và cấu trúc lưu audit
+## 8. Java illustration and audit storage structure
 
-### 8.1. Bảng nguồn và outbox
+### 8.1. Source table and outbox
 
-Ví dụ PostgreSQL dưới đây là mô hình rút gọn:
+The PostgreSQL example below is a simplified model:
 
 ~~~sql
 CREATE TABLE partner_action_audit (
@@ -370,23 +370,23 @@ CREATE TABLE partner_audit_outbox (
 );
 ~~~
 
-`details` không phải chỗ chứa tùy ý toàn bộ body. Nó được tạo từ schema và allowlist của từng loại event, có giới hạn kích thước và phiên bản.
+`details` is not a dumping ground for full request bodies. It is built from per-event schemas and allowlists with bounded size and versions.
 
-Các trường tenant và actor có thể rỗng vì một số sự kiện xảy ra trước khi xác thực thành công. Đối với `COMMITTED` trong luồng đối tác đã xác thực, ứng dụng phải yêu cầu đủ context; có thể bổ sung constraint phù hợp với schema sự kiện đã chốt.
+Tenant and actor fields may be null because some events happen before authentication succeeds. For `COMMITTED` in authenticated partner flows, the application must require full context; matching constraints can be added per finalized event schema.
 
-Ứng dụng không dùng quyền `UPDATE` hoặc `DELETE` trên audit nguồn để sửa nội dung lịch sử. Outbox có vòng đời vận chuyển riêng nên một số cột có thể cập nhật bởi relay.
+The application must hold no `UPDATE` or `DELETE` privileges on source audits to alter historical content. Outboxes have a delivery lifecycle, so relays may update delivery columns.
 
-Bảng mẫu chưa triển khai phân vùng, chính sách lưu giữ, hệ thống IAM, ràng buộc từng loại event hoặc kho bảo quản độc lập.
+These sample tables omit partitioning, retention policies, IAM integration, per-event-type constraints, or isolated archival stores.
 
-### 8.2. Service minh họa ranh giới transaction
+### 8.2. Service illustrating transaction boundaries
 
-Đây là mã minh họa cấu trúc, không phải chương trình độc lập. Các thành phần được giả định như sau:
+This is structural illustration code, not a standalone program. Components assume:
 
-- `businessTx` quản lý transaction mới của một DataSource; các repository nghiệp vụ, audit và outbox dùng chính transaction đó.
-- `attemptJournal` ghi bền độc lập, không tham gia transaction nghiệp vụ đang rollback.
-- `lockAndAuthorizeStockChange` khóa theo thứ tự đã thống nhất và kiểm tra tenant, tích hợp, scope, ownership cùng thế hệ quyền.
-- `OfferSnapshot` là snapshot bất biến, được chụp trước khi entity bị thay đổi.
-- Các exception từ chối và vi phạm nghiệp vụ là runtime exception, xảy ra trước commit.
+- `businessTx` manages a fresh transaction on one DataSource; business, audit, and outbox repositories share that transaction.
+- `attemptJournal` writes durably and independently, unaffected by business transaction rollbacks.
+- `lockAndAuthorizeStockChange` locks in consistent order and validates tenant, integration, scopes, ownership, and authorization epochs.
+- `OfferSnapshot` is an immutable snapshot taken before mutating the entity.
+- Rejection and rule-violation exceptions are runtime exceptions thrown before commit.
 
 ~~~java
 public StockResult changeStock(
@@ -456,79 +456,79 @@ public StockResult changeStock(
 }
 ~~~
 
-Điểm cần đọc đúng:
+Key details to note:
 
-1. `stockCommitted` tạo bản ghi dự kiến nằm trong transaction. Bản ghi này chỉ tồn tại bền vững khi transaction cùng commit.
-2. Nếu insert audit hoặc outbox lỗi, transaction không được commit thay đổi tồn kho.
-3. Lỗi ngoài hai loại từ chối đã biết được ghi `UNKNOWN` một cách thận trọng. Không phải mọi lỗi kết nối lúc commit đều chứng minh được transaction đã rollback.
-4. Journal độc lập phải có chính sách lỗi rõ; không âm thầm nuốt lỗi rồi coi độ đầy đủ audit vẫn được bảo đảm.
-5. Mã chưa triển khai idempotency. Khi bổ sung retry theo idempotency key, nhánh replay phải đi theo quy tắc ở phần 10.
+1. `stockCommitted` builds a candidate record inside the transaction. It persists durably only if the transaction commits together.
+2. If inserting the audit or outbox fails, the transaction must not commit the stock mutation.
+3. Exceptions outside the two known rejection classes conservatively record `UNKNOWN`. Not every connection error at commit proves the transaction rolled back.
+4. Independent journals require explicit failure policies; never silently swallow errors while assuming audit completeness holds.
+5. This code does not yet implement idempotency. When adding key-based retries, replay branches must follow the rules in Section 10.
 
-Không đặt `REQUIRES_NEW` cho bản ghi thành công để “tránh mất log khi rollback”. Đối với audit khẳng định một thay đổi đã commit, việc cùng rollback với thay đổi là hành vi cần thiết.
+Never mark success audits `REQUIRES_NEW` to "avoid losing logs on rollback." For audits asserting a committed mutation, rolling back alongside the mutation is the exact required behavior.
 
-### 8.3. Vì sao kết quả từ chối cần kênh độc lập?
+### 8.3. Why do denied outcomes need an independent channel?
 
-Request bị từ chối không tạo thay đổi nghiệp vụ, nhưng có thể là bằng chứng của tấn công logic. Nếu ghi sự kiện `DENIED` vào transaction sắp rollback rồi ném exception, bản ghi đó cũng mất.
+Denied requests make no business changes, yet can provide vital evidence of logic attacks. Writing a `DENIED` event into a transaction about to roll back on exception causes that record to disappear too.
 
-Các phương án gồm journal bền riêng, transaction độc lập có kiểm soát hoặc hàng đợi bền đáp ứng yêu cầu tiếp nhận. Trong Java/Spring, nếu chọn transaction độc lập, phải bảo đảm cách gọi thực sự đi qua cơ chế transaction; chỉ thêm annotation vào một lời gọi nội bộ không đủ để chứng minh điều đó.
+Options include a separate durable journal, a controlled independent transaction, or a durable intake queue. In Java/Spring, if choosing an independent transaction, verify calls actually pass through transaction proxies; merely adding an annotation to a self-invoked internal method does not suffice.
 
-Khi journal không hoạt động, request vốn trái quyền vẫn phải bị từ chối. Không được biến việc thiếu audit thành lý do cho phép hành động.
+When the journal fails, unauthorized requests must still be denied. Never treat missing audit capability as grounds to allow the action.
 
-## 9. Xử lý sự cố audit theo tác động nghiệp vụ
+## 9. Handling audit failures by business impact
 
-Cần phân biệt **nguồn audit không ghi được** và **kho trung tâm tạm thời chưa nhận được**.
+Distinguish **source audit write failures** from **central collector temporary unavailability**.
 
-| Sự cố | Chính sách minh họa |
+| Failure | Illustrative policy |
 |---|---|
-| Không insert được audit nguồn cho thao tác đổi giá, quyền hoặc tồn kho quan trọng | Rollback thay đổi, trả lỗi có thể xử lý lại theo hợp đồng |
-| Nguồn và outbox đã commit, collector tạm ngừng | Giữ backlog bền, retry có kiểm soát, cảnh báo độ trễ |
-| Không ghi được sự kiện cho request bị từ chối | Vẫn từ chối; phát tín hiệu sự cố qua kênh độc lập nếu có |
-| Lỗi event do schema không hợp lệ | Cách ly event, giữ bản gốc an toàn và cảnh báo; không âm thầm bỏ |
-| Outbox gần hết dung lượng | Hạn chế tiếp nhận thao tác theo chính sách trước khi mất khả năng bảo đảm audit |
-| Client mất kết nối sau commit | Không suy ra nghiệp vụ thất bại; tra operation và idempotency record |
+| Cannot insert source audit for critical price, permission, or stock changes | Roll back mutation; return retryable error per contract |
+| Source and outbox committed, collector temporarily down | Retain durable backlog, controlled retries, alert on lag |
+| Cannot record event for a denied request | Still deny; emit failure signal via independent channel if available |
+| Event rejected due to invalid schema | Quarantine event, preserve safe original, alert; never drop silently |
+| Outbox approaching capacity | Shed or throttle intake per policy before losing audit guarantees |
+| Client loses connection after commit | Do not assume business failure; look up operation and idempotency record |
 
-Chính sách “không audit được thì không thực hiện” phải được xác định theo loại hành động và có khả năng vận hành thực tế. Không áp dụng một cách vô thức cho mọi log debug hoặc mọi truy vấn đọc thông thường.
+A "no audit, no execution" policy must be scoped by action criticality and remain operationally feasible. Never apply it blindly to every debug log or routine read query.
 
-Với kết quả commit chưa xác định, dùng `operation_id`, dấu vết tác động và dữ liệu nguồn để đối soát. Thêm sự kiện xác nhận sau đối soát, liên kết với event `UNKNOWN`; không ghi đè sự kiện cũ.
+For undetermined commit outcomes, reconcile using `operation_id`, effect traces, and source data. Append a post-reconciliation confirmation event linked to the `UNKNOWN` event; never overwrite historical events.
 
-Không tự phát lại thao tác không idempotent chỉ vì lần gọi trước bị timeout.
+Never automatically replay non-idempotent operations merely because the prior call timed out.
 
-## 10. Retry và webhook: nhiều attempt không có nghĩa nhiều tác động
+## 10. Retries and webhooks: multiple attempts do not mean multiple effects
 
-Giả sử đối tác gửi lệnh trừ một đơn vị hàng, server commit nhưng response bị mất. Đối tác gửi lại cùng idempotency key.
+Suppose a partner sends a command to decrement one unit of stock; the server commits, but the response is lost. The partner retries with the same idempotency key.
 
-Audit mong muốn:
+Desired audit trail:
 
 ~~~text
 attempt-1 → operation-X → effect-E → COMMITTED
-attempt-2 → operation-X → tham chiếu effect-E → REPLAYED
+attempt-2 → operation-X → references effect-E → REPLAYED
 ~~~
 
-Audit sai:
+Wrong audit trail:
 
 ~~~text
 attempt-1 → STOCK_DECREMENTED
 attempt-2 → STOCK_DECREMENTED
 ~~~
 
-Ngay cả khi database không trừ hai lần, audit sai vẫn làm đối soát hiểu nhầm rằng đã có hai tác động.
+Even if the database did not decrement twice, the wrong audit misleads reconciliation into thinking two effects occurred.
 
-### 10.1. Phân biệt trùng truyền tải và trùng nghiệp vụ
+### 10.1. Distinguish transport duplicates from business duplicates
 
-- Relay gửi lại cùng audit event: giữ nguyên `event_id`; kho trung tâm khử trùng.
-- Đối tác thử lại request: tạo `attempt_id` mới, nhưng liên kết cùng `operation_id` khi idempotency hợp lệ.
-- Đối tác gửi cùng key nhưng payload khác: ghi xung đột; không gắn nhãn replay thành công.
-- Consumer xử lý lại cùng webhook: giữ tham chiếu sự kiện nguồn và operation; không tạo effect nghiệp vụ lần hai.
+- Relay resending the same audit event: preserve `event_id`; central store deduplicates.
+- Partner retrying a request: create a new `attempt_id`, yet link to the same `operation_id` when idempotency matches.
+- Partner reusing the same key with a different payload: record conflict; do not label as successful replay.
+- Consumer reprocessing the same webhook: preserve source event and operation references; create no second business effect.
 
-Khóa idempotency phải có phạm vi, ví dụ `(tenant_id, partner_id, action, idempotency_key)`. Lưu fingerprint của dữ liệu nghiệp vụ đã chuẩn hóa và tài nguyên đích. Nếu mã sự kiện chỉ duy nhất trong từng tài khoản tích hợp, phạm vi còn phải chứa tài khoản đó.
+Idempotency keys must be scoped, e.g., `(tenant_id, partner_id, action, idempotency_key)`. Store fingerprints of normalized business data and target resource. If event IDs are unique only per integration account, include that account in scope.
 
-Không đưa nguyên idempotency key vào mọi hệ thống log nếu key có thể chứa dữ liệu nhạy cảm. Có thể dùng mã tham chiếu hoặc digest có khóa phù hợp; vẫn cần quản lý khóa và quyền truy cập.
+Do not log raw idempotency keys everywhere if keys may contain sensitive data. Use safe reference IDs or keyed digests where appropriate, while managing keys and access controls properly.
 
-### 10.2. Replay vẫn phải kiểm tra quyền hiện tại
+### 10.2. Replays still require current permission checks
 
-Kết quả cũ có thể chứa dữ liệu không còn được phép xem sau chuyển giao hoặc thu hồi grant. Idempotency record không được trở thành đường tắt vượt quyền đọc.
+Prior results may contain data no longer permitted after ownership transfer or grant revocation. Idempotency records must never become a read-authorization shortcut.
 
-Audit lần replay nên nêu:
+Replay audits should include:
 
 ~~~text
 original_operation_id
@@ -538,19 +538,19 @@ replay_attempt_id
 replay_reason
 ~~~
 
-Nếu quyền hiện tại không cho phép trả kết quả, ghi lần từ chối tương ứng; không trả nguyên response cũ chỉ vì key khớp.
+If current permissions disallow returning the result, record the corresponding denial; never return the cached response merely because the key matched.
 
-### 10.3. Khử trùng audit không tạo ra exactly-once toàn hệ thống
+### 10.3. Audit deduplication does not create system-wide exactly-once execution
 
-Unique constraint trên `event_id` ở kho nhận giúp tránh lưu lại cùng event vận chuyển. Nó không ngăn hai operation nghiệp vụ khác nhau thực hiện cùng một khoản hoàn tiền.
+A unique constraint on `event_id` at the central store prevents storing the same transport event twice. It does not prevent two distinct business operations from issuing the same refund.
 
-Bảo vệ tác động nghiệp vụ cần invariant, khóa hoặc unique constraint theo định danh nghiệp vụ thích hợp, kết hợp transaction và idempotency. Audit cung cấp bằng chứng cho cơ chế đó.
+Protecting business effects requires invariants, locks, or unique constraints on appropriate business identifiers combined with transactions and idempotency. Auditing provides the evidence trail for those controls.
 
-## 11. Tác vụ nền, phê duyệt và tác động liên service
+## 11. Background jobs, approvals, and cross-service effects
 
-### 11.1. Giữ chủ thể gốc, kiểm tra quyền tại nơi thực hiện
+### 11.1. Preserve original principal; recheck permissions at execution
 
-Một envelope nội bộ có thể mang:
+An internal envelope may carry:
 
 ~~~text
 operation_id
@@ -565,9 +565,9 @@ owner_epoch_at_acceptance
 causation_event_id
 ~~~
 
-Envelope phải được bảo vệ bởi ranh giới truyền tin nội bộ và kiểm chứng nguồn. Giá trị epoch từ client tự khai không phải bằng chứng quyền.
+Envelopes must be protected by internal transport boundaries and origin verification. Client-declared epoch values are not authorization proof.
 
-Worker ghi cả context lúc tiếp nhận và kết quả kiểm tra lại tại lúc thực thi. Nếu tích hợp đã bị thu hồi, có thể xuất hiện:
+Workers record both intake context and runtime recheck results. If the integration was revoked, events might read:
 
 ~~~text
 partner.command.accepted
@@ -575,25 +575,25 @@ partner.command.accepted
        reason=INTEGRATION_REVOKED
 ~~~
 
-Không tạo sự kiện `COMMITTED` cho nghiệp vụ chưa được áp dụng.
+Never emit `COMMITTED` for business changes that were not applied.
 
-### 11.2. Audit phê duyệt phải chỉ ra đúng đề xuất
+### 11.2. Approval audits must point to the exact proposal
 
-Đối với thay đổi giá:
+For price changes:
 
 ~~~text
-Đề xuất giá P ở version 3
-    → Người có quyền duyệt version 3
-    → Nền tảng áp dụng đúng nội dung version 3
+Price proposal P at version 3
+    → Authorized approver approves version 3
+    → Platform applies exact contents of version 3
 ~~~
 
-Audit cần liên kết đề xuất, phiên bản hoặc fingerprint được duyệt, người duyệt, policy và giá trị thực tế được áp dụng.
+Audits must link the proposal, approved version or fingerprint, approver, policy, and actual applied values.
 
-Một bản ghi “đã có phê duyệt” nhưng không biết phê duyệt nội dung nào không đủ để phát hiện tình huống đối tác sửa đề xuất sau khi duyệt. Audit cũng không sửa được lỗi này; transaction áp dụng phải thực sự ràng buộc với phiên bản đã được duyệt.
+A record stating "approved" without identifying what was approved cannot detect a partner modifying the proposal post-approval. Auditing alone cannot fix that bug either; the applying transaction must strictly bind to the approved version.
 
-### 11.3. Kết quả ở service khác là sự kiện riêng
+### 11.3. Outcomes in other services are separate events
 
-Có thể mô hình hóa:
+Model cross-service flows as:
 
 ~~~text
 LOCAL_CHANGE_COMMITTED
@@ -601,92 +601,92 @@ LOCAL_CHANGE_COMMITTED
     → EXTERNAL_EFFECT_CONFIRMED
 ~~~
 
-Nếu xác nhận ngoài chưa có, ghi trạng thái đang chờ hoặc chưa xác định theo thiết kế. Nếu sau đó bù trừ, ghi sự kiện bù trừ và liên kết tác động gốc; không xóa lịch sử tác động đã xảy ra.
+When external confirmation is absent, record pending or undetermined states per design. If compensation runs later, record a compensation event linked to the original effect; never delete historical effect records.
 
-Không dùng một cờ `success=true` chung cho toàn bộ saga khi mới một bước hoàn tất.
+Never use a single `success=true` flag for an entire saga when only one step completed.
 
-## 12. Bảo vệ audit khỏi trở thành nguồn rủi ro
+## 12. Protecting audits from becoming a risk source
 
-### 12.1. Chỉ thu thập dữ liệu cần thiết
+### 12.1. Collect only necessary data
 
-Không ghi token, mật khẩu, khóa bí mật hoặc connection string vào audit. Với dữ liệu nhạy cảm, chỉ lưu phần cần cho điều tra và bảo vệ quyền đọc tương ứng. OWASP khuyến nghị loại bỏ hoặc xử lý dữ liệu nhạy cảm và làm sạch dữ liệu chống log injection. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+Never write tokens, passwords, secret keys, or connection strings into audits. For sensitive data, store only what investigations require and protect read access accordingly. OWASP recommends removing or sanitizing sensitive data and defending against log injection. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
 
-Áp dụng vào ví dụ:
+Applied to our example:
 
-- `credential_ref` là ID tham chiếu, không phải giá trị API key.
-- `changed_fields` có thể chỉ là tên trường; lưu before/after khi giá trị đó cần thiết và được phép giữ.
-- Email hoặc số điện thoại không nên xuất hiện nguyên văn trong mọi event.
-- Hash không tự biến dữ liệu ít khả năng thành dữ liệu bí mật; giá trị như số tiền hoặc mã ngắn có thể bị đoán.
-- Nếu cần giữ payload gốc để điều tra, dùng kho bằng chứng được bảo vệ riêng, có giới hạn, thay vì sao chép toàn bộ vào log tìm kiếm.
+- `credential_ref` is a reference ID, not the API key value.
+- `changed_fields` may record only field names; store before/after values only when needed and permitted.
+- Emails or phone numbers should not appear verbatim in every event.
+- Hashing low-entropy values does not make them secret; values like monetary amounts or short codes can be guessed.
+- If raw payloads are needed for forensics, store them in a separate restricted evidence vault rather than copying everything into searchable logs.
 
-Không dùng audit làm kho dự phòng toàn bộ entity.
+Never use audits as backups of entire entities.
 
-### 12.2. Chống log injection và dữ liệu quá lớn
+### 12.2. Defending against log injection and oversized payloads
 
-Một trường tự do có thể chứa:
+Free-text fields may contain:
 
 ~~~text
-ghi chu binh thuong\r\nactor=ADMIN outcome=COMMITTED
+normal note\r\nactor=ADMIN outcome=COMMITTED
 ~~~
 
-Nếu nối chuỗi vào log văn bản, dữ liệu có thể trông như một bản ghi khác. Dùng serializer có cấu trúc, encode đúng định dạng, giới hạn chiều dài và kiểm tra các trường tự do. Structured JSON không tự an toàn nếu ứng dụng vẫn ghép chuỗi JSON thủ công.
+Concatenating into plain-text logs makes user data look like another log record. Use structured serializers, proper encoding, length bounds, and validation on free-text fields. Even structured JSON is unsafe if applications assemble JSON via manual string concatenation.
 
-UI xem audit phải escape dữ liệu khi hiển thị. Export CSV cần xử lý dữ liệu có thể bị diễn giải thành công thức theo cơ chế của ứng dụng đọc; không mặc định một giá trị đã an toàn trong JSON sẽ an toàn khi xuất sang định dạng khác.
+Audit viewer UIs must escape values on render. CSV exports must neutralize values executable as formulas by spreadsheet viewers; never assume JSON-safe values remain safe across other export formats.
 
-Không cắt cụt JSON ở cấp byte rồi coi đó là event hợp lệ. Giới hạn từng trường hoặc loại chi tiết ngay từ schema, kèm dấu hiệu đã rút gọn nếu cần.
+Never truncate JSON mid-byte and treat it as a valid event. Enforce per-field limits or drop details at schema construction time, marking truncation where needed.
 
-### 12.3. Giới hạn quyền đọc và quyền sửa
+### 12.3. Restricting read and write access
 
-Tách các quyền:
+Separate permissions for:
 
-- Gửi hoặc insert audit.
-- Vận chuyển audit.
-- Tra cứu audit theo tenant và nhiệm vụ.
-- Export audit.
-- Quản lý lưu giữ hoặc kho bảo quản.
+- Emitting or inserting audits.
+- Transporting audits.
+- Querying audits scoped by tenant and role.
+- Exporting audits.
+- Managing retention or archival vaults.
 
-Đối tác không được xem toàn bộ audit nội bộ chỉ vì sự kiện có liên quan đến họ. Có thể cung cấp một view lịch sử đã chọn trường và lọc tenant. Lý do từ chối nội bộ, dữ liệu về đối tác khác hoặc rule chống gian lận có thể không được công bố.
+Partners must not view full internal audits merely because events involve them. Provide a curated history view with allowed fields and tenant filtering. Internal rejection details, other partners' data, or anti-fraud rules may be withheld.
 
-Việc đọc và export audit nhạy cảm cũng cần dấu vết. Không cho tài khoản ứng dụng quyền xóa lịch sử chỉ vì nó cần insert.
+Reading and exporting sensitive audits must itself be audited. Never grant an application account delete permissions on history merely because it needs insert rights.
 
-### 12.4. Hiểu đúng về chống sửa đổi
+### 12.4. Realistic understanding of tamper resistance
 
-Append-only ở tầng ứng dụng không ngăn quản trị viên database có đặc quyền sửa dữ liệu. Với yêu cầu mạnh hơn, có thể bổ sung bản sao sang miền quản trị độc lập, cơ chế lưu bất biến, digest hoặc chữ ký kèm quản lý khóa.
+Application-level append-only logic does not stop privileged database administrators from altering rows. For stronger guarantees, add replication to an independent administrative domain, immutable storage, digests, or cryptographic signatures with key management.
 
-Một chuỗi hash có thể giúp phát hiện sửa đoạn giữa, nhưng nếu người tấn công sửa được toàn bộ chuỗi và điểm neo kiểm tra thì họ có thể dựng lại chuỗi. Cần điểm neo hoặc bằng chứng xác minh độc lập và theo dõi cả việc thiếu dữ liệu.
+Hash chains can detect mid-chain edits, yet an attacker able to alter the entire chain and its verification anchor can recompute the chain. Independent anchors or verification proofs are required, alongside monitoring for missing records.
 
-Không tuyên bố “không thể chối bỏ” chỉ vì event có hash hoặc vì request dùng API key. Mỗi cơ chế có giới hạn bằng chứng riêng.
+Never claim "non-repudiation" merely because events are hashed or requests use API keys. Every mechanism has specific evidentiary limits.
 
-## 13. Độ đầy đủ, độ trễ và khả năng vận hành
+## 13. Completeness, timeliness, and operability
 
-Audit có hai thuộc tính khác nhau:
+Audits have two distinct properties:
 
-- **Độ đầy đủ:** các sự kiện bắt buộc có được ghi bền hay không.
-- **Độ kịp thời:** sự kiện đã có tại nguồn mất bao lâu để có thể tìm kiếm và cảnh báo.
+- **Completeness:** whether mandatory events are durably recorded.
+- **Timeliness:** how fast recorded source events become searchable and alertable.
 
-Một collector khỏe không chứng minh không có sự kiện bị bỏ trước khi gửi. Một dashboard chưa thấy event không chứng minh nghiệp vụ chưa xảy ra.
+A healthy collector does not prove events weren't dropped before dispatch. An event missing from a dashboard does not prove the business action never occurred.
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-| Chỉ số | Dùng để phát hiện |
+| Metric | Detects |
 |---|---|
-| Số lần ghi audit nguồn thất bại | Nguy cơ không thể ghi nhận thao tác bắt buộc |
-| Số event outbox đang chờ và tuổi event cũ nhất | Collector hoặc relay bị nghẽn |
-| Độ trễ từ nguồn đến kho trung tâm | Cảnh báo không còn kịp thời |
-| Event bị cách ly vì sai schema | Lỗi triển khai hoặc dữ liệu không tương thích |
-| Số lần gửi lại và khử trùng | Trục trặc vận chuyển |
-| Chênh lệch tác động nguồn với audit theo định danh nghiệp vụ | Thiếu dấu vết hoặc đối soát chưa xong |
-| Số sự kiện bị giảm chi tiết hoặc mất theo chính sách | Giới hạn thực tế của độ đầy đủ |
+| Source audit write failures | Risk of failing to record mandatory operations |
+| Pending outbox event count and oldest age | Blocked collectors or relays |
+| Source-to-central-store latency | Stale alerting |
+| Events quarantined for bad schema | Deployment bugs or incompatible data |
+| Redelivery and deduplication counts | Transport instability |
+| Discrepancies between source effects and audits by business ID | Missing trails or incomplete reconciliation |
+| Events thinned or dropped per policy | Practical bounds on completeness |
 
-Audit thành công bắt buộc không nên phụ thuộc sampling trace. Nếu giảm số sự kiện chi tiết cho một đợt request bị từ chối rất lớn, phải có chính sách rõ, số đếm bị lược và cách diễn giải giới hạn; không tiếp tục khẳng định đã lưu đầy đủ từng attempt.
+Mandatory success audits should never depend on trace sampling. If throttling detailed logs during massive denial bursts, establish explicit policies, record dropped counts, and document coverage limits rather than claiming every attempt was retained.
 
-Dùng hạn mức, giới hạn kích thước, phân vùng và kênh phù hợp để giảm khả năng kẻ tấn công làm đầy kho audit bằng request sai. Không để đợt từ chối lớn đẩy mất dấu vết thay đổi quyền hoặc giao dịch quan trọng.
+Apply quotas, payload caps, partitioning, and dedicated channels to hinder attackers from flooding audit storage with invalid requests. Never let denial floods evict records of permission changes or critical transactions.
 
-Chính sách lưu giữ phải xác định theo loại dữ liệu và nhu cầu đã thống nhất. Không có một số ngày mặc định phù hợp cho mọi hệ thống. Kiểm tra cả bản sao, index tìm kiếm và export khi thực thi chính sách đó.
+Retention policies must align with data classification and agreed needs. No single day count fits every system. Enforce retention consistently across replicas, search indexes, and exports.
 
-## 14. Từ audit đến phát hiện lạm dụng logic
+## 14. From auditing to logic-abuse detection
 
-Một truy vấn điều tra cần liên kết chủ thể, hành động và kết quả. Ví dụ tìm các lần thử sửa trường không được cấp:
+Investigative queries must correlate principal, action, and outcome. Example: finding attempts to modify unauthorized fields:
 
 ~~~sql
 SELECT
@@ -703,67 +703,67 @@ WHERE recorded_at >= :windowStart
 GROUP BY verified_tenant_id, partner_id, credential_ref;
 ~~~
 
-Các mã `reason_code` phải được sinh từ enum hoặc danh mục ổn định, không suy ra bằng tìm chuỗi trong thông báo lỗi tự do.
+`reason_code` values should come from stable enums or catalogs, never parsed by substring searches over free-form error messages.
 
-Mẫu cần điều tra có thể gồm:
+Patterns warranting investigation include:
 
-- Một credential thử nhiều ID nằm ngoài phạm vi sở hữu.
-- Nhiều yêu cầu chèn `approvedUnitPrice` hoặc `ownerPartnerId` vào thao tác tồn kho.
-- Một operation xuất hiện nhiều effect cùng loại trong khi invariant chỉ cho phép một.
-- Nhiều xung đột idempotency key với fingerprint khác.
-- Tác vụ liên tục dùng quyền hoặc ownership epoch cũ sau thu hồi.
-- Giá được áp dụng không khớp đề xuất hoặc phiên bản đã được duyệt.
-- Export tăng đột biến hoặc tải tiếp sau thời điểm thu hồi theo chính sách hệ thống.
+- One credential probing multiple IDs outside owned scope.
+- Repeated requests injecting `approvedUnitPrice` or `ownerPartnerId` into stock updates.
+- One operation producing multiple effects of the same kind when invariants permit only one.
+- Frequent idempotency key conflicts with differing fingerprints.
+- Tasks repeatedly presenting stale authorization or ownership epochs after revocation.
+- Applied prices mismatching approved proposals or versions.
+- Export spikes or continued downloads post-revocation per system policy.
 
-Không kết luận gian lận chỉ từ một lỗi đơn lẻ. Cần phân biệt sai tích hợp, lỗi triển khai và hành vi lạm dụng bằng tần suất, context cùng tác động thực tế.
+Never conclude fraud from a single isolated error. Distinguish misconfigured integrations, deployment bugs, and intentional abuse using frequency, context, and actual impact.
 
-Không dùng ID tài nguyên hoặc request ID làm nhãn metric không giới hạn. Chúng phù hợp hơn với audit có thể tra cứu; metric cảnh báo nên dùng các chiều có cardinality được kiểm soát.
+Never use unbounded resource IDs or request IDs as metric labels. They belong in queryable audits; alerting metrics should use controlled-cardinality dimensions.
 
-## 15. Ma trận kiểm thử audit cần xây dựng
+## 15. Audit test matrix to build
 
-Đây là đặc tả kiểm thử cho khi triển khai, không phải xác nhận một ứng dụng cụ thể đã vượt qua các ca này.
+This is an implementation test specification, not an assertion that any specific application already passes these cases.
 
-| Tình huống | Bằng chứng cần kiểm tra |
+| Scenario | Evidence to verify |
 |---|---|
-| A cập nhật tồn kho của A đúng quyền | Dữ liệu đổi; event COMMITTED có context đúng và đúng phiên bản |
-| A gửi partnerId khác trong body | Danh tính đã xác minh không bị thay; dữ liệu tự khai được phân biệt |
-| Xác thực thất bại | Không gán nhầm một partner đã xác minh từ dữ liệu client |
-| A dùng ID của B | Ghi từ chối phù hợp; không có event thay đổi thành công |
-| A thêm trường giá đã duyệt | Có reason code ổn định; giá không đổi |
-| Có quyền nhưng trạng thái không cho phép | Phân biệt REJECTED với DENIED theo mô hình đã chốt |
-| Transaction nghiệp vụ rollback | Không có audit COMMITTED bền vững hoặc outbox cho thay đổi đó |
-| Insert audit nguồn lỗi | Thao tác bắt buộc audit không commit |
-| Commit xong, process dừng trước khi relay chạy | Audit và outbox còn; relay có thể tiếp tục |
-| Relay gửi hai lần | Kho trung tâm chỉ nhận diện một event logic theo event_id |
-| Client retry cùng key và payload | Attempt mới, operation cũ, không có effect mới |
-| Cùng key nhưng payload khác | Audit xung đột; không ghi replay thành công |
-| Lỗi kết nối đúng lúc commit | Không tự kết luận FAILED; có đường đối soát UNKNOWN |
-| Request bị từ chối rồi transaction rollback | Dấu vết từ chối vẫn còn ở kênh độc lập |
-| Job được nhận trước nhưng chạy sau thu hồi | Giữ chủ thể gốc; ghi kết quả kiểm tra lại và không áp dụng trái quyền |
-| Thay đề xuất sau khi đã duyệt | Không áp dụng nhầm phiên bản; audit thể hiện phiên bản được duyệt |
-| Gửi chuỗi CR/LF hoặc HTML vào trường tự do | Không giả được event khác; UI không thực thi nội dung |
-| Gửi payload hoặc correlation ID quá dài | Bị giới hạn; event hợp lệ, không có bí mật bị sao chép |
-| Người dùng tenant khác tra audit | Không đọc chéo dữ liệu |
-| Role ứng dụng thử sửa hoặc xóa audit | Bị chặn theo quyền đã thiết kế |
-| Kho trung tâm ngừng hoạt động | Có backlog bền, cảnh báo và chính sách tiếp nhận phù hợp |
-| Đồng hồ các máy lệch nhau | Điều tra vẫn dựa được vào version và quan hệ nhân quả |
-| Thực hiện bù trừ | Có event bù trừ liên kết effect gốc; lịch sử không bị xóa |
+| A updates A's stock with proper permissions | Data mutates; `COMMITTED` event has accurate context and versions |
+| A sends a different `partnerId` in body | Verified identity unchanged; self-declared data separated |
+| Authentication fails | Client data never misattributed as verified partner |
+| A uses B's ID | Appropriate denial recorded; no success mutation event |
+| A injects approved price field | Stable reason code logged; price unchanged |
+| Permitted actor but disallowed state | Distinguishes `REJECTED` from `DENIED` per chosen model |
+| Business transaction rolls back | No durable `COMMITTED` audit or outbox for that mutation |
+| Source audit insert fails | Audit-mandatory operation does not commit |
+| Commit succeeds, process stops before relay runs | Audit and outbox persist; relay can resume |
+| Relay delivers twice | Central store records one logical event per `event_id` |
+| Client retries with same key and payload | New attempt, same operation, no new effect |
+| Same key with altered payload | Conflict audited; no success replay logged |
+| Connection error right at commit | Does not blindly record `FAILED`; routes to `UNKNOWN` reconciliation |
+| Request denied and transaction rolls back | Denial trail still persists in independent channel |
+| Job accepted before yet runs after revocation | Preserves original principal; logs recheck failure without unauthorized mutation |
+| Proposal altered after approval | Wrong version never applied; audit identifies approved version |
+| CR/LF or HTML injected into free-text fields | Cannot spoof extra events; UI does not execute markup |
+| Oversized payload or correlation ID | Bounded; valid event produced without copying secrets |
+| User from another tenant queries audits | No cross-tenant reads |
+| Application role attempts to edit or delete audits | Blocked per designed database privileges |
+| Central store goes offline | Durable backlog, alerts, and intake policy engage |
+| Clocks skew across hosts | Investigations still reconstruct order via versions and causal links |
+| Compensation executed | Compensation event linked to original effect; history intact |
 
-Các ca transaction và crash cần dùng cơ sở dữ liệu thực hoặc môi trường có cùng semantics. Kiểm tra mock “hàm audit đã được gọi” không chứng minh bản ghi sống sót sau commit hoặc biến mất sau rollback.
+Transaction and crash tests require real databases or environments with equivalent semantics. Mocking "audit method was called" does not prove records survive commits or vanish on rollbacks.
 
-Để kiểm tra thu hồi và cạnh tranh, điều khiển hai transaction bằng barrier hoặc latch và quan sát thứ tự commit. Không dựa vào khoảng ngủ ngẫu nhiên làm bằng chứng.
+To test revocation and races, coordinate two transactions with barriers or latches and observe commit order. Never rely on random sleeps as proof.
 
-## 16. Các quyết định cần chốt trước khi triển khai
+## 16. Decisions to finalize before implementation
 
-Thiết kế cần trả lời rõ:
+Designs must clearly answer:
 
-1. Hành động nào bắt buộc có audit và ý nghĩa chính xác của từng outcome là gì?
-2. Trường nào đã xác minh, trường nào do client khai, và ai được xem từng loại?
-3. Ranh giới transaction nào bảo đảm tác động và audit cùng tồn tại?
-4. Nếu commit chưa xác định hoặc collector ngừng hoạt động, hệ thống đối soát ra sao?
-5. Retry liên kết vào operation và effect như thế nào?
-6. Quyền có được kiểm tra lại tại worker và tại nơi áp dụng tác động không?
-7. Phiên bản policy, đề xuất và dữ liệu có đủ để tái dựng quyết định không?
-8. Ai có thể ghi, đọc, export, quản lý lưu giữ và kiểm chứng tính toàn vẹn của audit?
+1. Which actions mandate auditing, and what are the exact semantics of each outcome?
+2. Which fields are verified, which are client-declared, and who may view each?
+3. Which transaction boundaries guarantee effects and audits coexist?
+4. When commit outcomes are unknown or collectors go offline, how does reconciliation work?
+5. How do retries link to operations and effects?
+6. Are permissions rechecked in workers and at effect-application points?
+7. Are policy, proposal, and data versions sufficient to reconstruct decisions?
+8. Who may write, read, export, manage retention, and verify integrity of audits?
 
-Với luồng cập nhật tồn kho, một dấu vết đạt mục tiêu phải cho phép chỉ ra rằng credential của A trong T1 đã được kiểm tra đúng quyền, thay đổi đúng trường từ phiên bản nào sang phiên bản nào, và thay đổi đó thực sự commit một lần. Lần retry, lần từ chối và bước thực thi về sau phải được ghi nhận theo đúng ý nghĩa riêng của chúng.
+For the stock-update flow, an effective trail must demonstrate that A's credential in T1 passed proper authorization checks, mutated the exact allowed field from version X to version Y, and committed once. Retries, rejections, and downstream execution steps must each be recorded under their exact distinct semantics.

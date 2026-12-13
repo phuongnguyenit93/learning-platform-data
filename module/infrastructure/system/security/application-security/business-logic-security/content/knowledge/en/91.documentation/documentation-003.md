@@ -1,25 +1,25 @@
-# Authorization matrix documentation — Tài liệu ma trận phân quyền
+# Authorization matrix documentation
 
-## 1. Mục tiêu và phạm vi
+## 1. Purpose and scope
 
-Một bảng ghi “nhân viên được sửa, quản lý được duyệt, admin được làm tất cả” chưa đủ để bảo vệ quy tắc nghiệp vụ. Người sửa đối tượng nào? Trong tenant nào? Được sửa trường nào và ở trạng thái nào? Người tạo yêu cầu có được tự duyệt nếu đồng thời giữ vai trò quản lý không?
+A table stating "staff can edit, managers can approve, admin can do everything" is not enough to protect business rules. Which object can a person edit? In which tenant? Which fields may be edited, and in which state? May a request creator self-approve if they also hold a manager role?
 
-**Authorization matrix documentation** là việc mô tả có cấu trúc ai được thực hiện hành động nào trên tài nguyên nào, trong điều kiện gì, và những giới hạn nào vẫn phải giữ. Ma trận giúp nối yêu cầu nghiệp vụ với kiểm soát tại API, worker, công cụ quản trị và bộ kiểm thử.
+**Authorization matrix documentation** is the structured description of who may perform which action on which resource, under what conditions, and which constraints must still hold. The matrix bridges business requirements with controls at APIs, workers, admin tools, and test suites.
 
-Bài học thuộc chương Documentation của module SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY. Trọng tâm là bảo vệ bất biến nghiệp vụ khỏi thao tác sai quyền, sửa giá, bỏ phê duyệt, chuyển trạng thái sai và xử lý yêu cầu trùng. Một bảng vai trò chỉ là điểm vào; tài liệu cần đi tới quyền theo đối tượng, trường dữ liệu, transaction và idempotency.
+This lesson belongs to the Documentation chapter of module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`. The focus is protecting business invariants against unauthorized actions, price tampering, approval bypass, invalid state transitions, and duplicate request processing. A role table is only an entry point; documentation must reach object-level permissions, field-level permissions, transactions, and idempotency.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn đúng đơn vị hành động, tài nguyên và điều kiện cho ma trận.
-- Phân biệt vai trò có khả năng thực hiện với quyết định cho phép trên một đối tượng cụ thể.
-- Ghi rõ quyền theo trường, trạng thái, hạn mức và quan hệ giữa các chủ thể.
-- Mô tả cách áp dụng quyền trên luồng bất đồng bộ và lúc điều kiện thay đổi.
-- Chuyển từng dòng thành ca kiểm thử hợp lệ, vượt quyền và cạnh tranh.
-- Quản lý phiên bản, bằng chứng triển khai và thay đổi chính sách.
+- Select the right units of action, resource, and condition for the matrix.
+- Distinguish a role capable of performing an action from an allow decision on a specific object.
+- Explicitly document permissions by field, state, limit, and relationships between subjects.
+- Describe how permissions apply across asynchronous flows and when conditions change.
+- Turn each row into valid, privilege-escalation, and concurrency test cases.
+- Manage versions, implementation evidence, and policy changes.
 
-## 2. Ma trận phân quyền cần trả lời những câu hỏi nào?
+## 2. What questions must an authorization matrix answer?
 
-Một quyết định phân quyền thường phụ thuộc vào nhiều chiều:
+An authorization decision typically depends on multiple dimensions:
 
 ```text
 decision = authorize(
@@ -32,79 +32,79 @@ decision = authorize(
 )
 ```
 
-Đây là mô hình khái niệm, không phải API của một thư viện cụ thể.
+This is a conceptual model, not the API of a specific library.
 
-| Chiều | Câu hỏi cần trả lời | Ví dụ |
+| Dimension | Question to answer | Example |
 | --- | --- | --- |
-| Chủ thể | Ai hoặc dịch vụ nào đang thao tác? | Nhân viên, người duyệt, worker |
-| Hành động | Hiệu lực nghiệp vụ nào được yêu cầu? | Sửa bản nháp, duyệt hoàn tiền, thực hiện hoàn |
-| Tài nguyên | Đối tượng và đối tượng liên quan nào bị tác động? | Yêu cầu hoàn, khoản thanh toán, đơn hàng |
-| Phạm vi | Quan hệ nào cho phép tác động? | Tenant, chủ sở hữu, hồ sơ được giao, ủy quyền |
-| Trường | Được xem hoặc thay đổi thuộc tính nào? | Được sửa lý do nhưng không sửa người tạo |
-| Trạng thái | Đối tượng đang ở giai đoạn nào? | Chỉ sửa khi DRAFT |
-| Ngữ cảnh | Điều kiện bổ sung có hiệu lực không? | Phân công còn hiệu lực, hạn mức duyệt, ngoại lệ |
-| Thời điểm | Quyền được xét tại bước nào? | Lúc nhận lệnh, worker chạy, công bố hoặc tải file |
+| Subject | Who or which service is acting? | Staff member, approver, worker |
+| Action | Which business effect is requested? | Edit draft, approve refund, execute refund |
+| Resource | Which object and related objects are affected? | Refund request, payment, order |
+| Scope | Which relationship permits the effect? | Tenant, owner, assigned case, delegation |
+| Field | Which attributes may be viewed or modified? | May edit reason, but not creator |
+| State | What stage is the object currently in? | Edit only when `DRAFT` |
+| Context | Are additional conditions satisfied? | Assignment still active, approval limit, exception |
+| Timing | At which step is permission evaluated? | At command receipt, worker execution, publication, or file download |
 
-Quyền gọi endpoint không đồng nghĩa quyền trên mọi object ID mà endpoint nhận. Cùng vai trò và cùng tenant cũng chưa đủ nếu chính sách yêu cầu quan hệ chủ sở hữu hoặc được phân công.
+Permission to call an endpoint does not imply permission on every object ID the endpoint accepts. Having the same role and same tenant is also insufficient if policy requires an ownership or assignment relationship.
 
-Hành động nên là hành động nghiệp vụ. PUT một đối tượng có thể vừa đổi số tiền, đổi người thụ hưởng và kích hoạt trạng thái đã duyệt. Nếu tài liệu chỉ có quyền “update”, các hiệu lực khác nhau dễ bị gộp vào một quyền quá rộng.
+Actions should be business actions. A `PUT` on an object might simultaneously change the amount, change the beneficiary, and trigger an approved state. If documentation only has an "update" permission, distinct effects easily get lumped into one overly broad permission.
 
-## 3. Chuẩn hóa đầu vào và nguồn tin cậy
+## 3. Normalizing inputs and trusted sources
 
-Trước khi lập bảng, xác định nguồn của các thuộc tính dùng để ra quyết định.
+Before building the table, identify the source of attributes used to make decisions.
 
-| Thuộc tính | Nguồn có thể dùng theo thiết kế | Điều không được mặc định tin |
+| Attribute | Source usable per design | What must not be trusted by default |
 | --- | --- | --- |
-| Subject ID | Danh tính đã xác thực qua ranh giới tin cậy | actorId tự khai trong body |
-| Vai trò hoặc quyền được cấp | Kho quyền hoặc thông tin xác thực được xác minh, còn hiệu lực theo hợp đồng | Chuỗi role do client gửi |
-| Tenant của tài nguyên | Bản ghi tài nguyên hoặc ánh xạ đáng tin cậy | Chỉ tenantId trong URL hoặc header |
-| Người tạo | Thuộc tính được server gán và bảo vệ | createdBy trong payload cập nhật |
-| Người được giao | Dữ liệu phân công có phiên bản và thời hạn phù hợp | Người gọi tự đặt assignedTo |
-| Trạng thái, revision | Dữ liệu đã commit hoặc phiên bản được kiểm soát | status do client đề nghị |
-| Số tiền và tiền tệ | Dữ liệu nghiệp vụ đã xác minh | Giá trị yêu cầu chưa đối chiếu với đối tượng |
-| Phê duyệt | Bản ghi phê duyệt gắn đúng nội dung và phạm vi | approved=true do người gọi gửi |
-| Idempotency key | Định danh yêu cầu cần ràng buộc với chủ thể, phạm vi và nội dung | Bằng chứng đã được cấp quyền |
+| Subject ID | Identity authenticated across a trust boundary | Self-declared `actorId` in body |
+| Role or granted permissions | Permission store or verified credentials, still valid per contract | Role strings sent by client |
+| Resource tenant | Resource record or trusted mapping | Only `tenantId` in URL or header |
+| Creator | Attribute assigned and protected by server | `createdBy` in update payload |
+| Assignee | Appropriately versioned and time-bounded assignment data | Caller self-setting `assignedTo` |
+| State, revision | Committed data or controlled version | Client-proposed `status` |
+| Amount and currency | Verified business data | Unreconciled requested value compared against object |
+| Approval | Approval record bound to exact content and scope | `approved=true` sent by caller |
+| Idempotency key | Request identifier needing binding to subject, scope, and content | Proof of granted authorization |
 
-Tài liệu cần mô tả ranh giới xác minh, không chỉ tên trường. Token đã được xác thực vẫn có thể chứa quyền cũ; cần quy định thời hạn hiệu lực, cách thay đổi quyền được áp dụng và cách xử lý cache.
+Documentation must describe verification boundaries, not just field names. An authenticated token may still contain stale permissions; validity windows, how permission changes take effect, and cache handling must be specified.
 
-Với dịch vụ thay mặt người dùng, phân biệt danh tính dịch vụ với danh tính người ủy quyền. Quyền kết nối của service không tự hợp thức hóa mọi tác động tới dữ liệu người dùng.
+For services acting on behalf of users, distinguish service identity from delegating user identity. A service's connection permission does not automatically legitimize all effects on user data.
 
-Với webhook hoặc message, danh tính nguồn phải được ràng buộc với cơ chế tích hợp đáng tin. Trường source có tên đúng không tự chứng minh người gửi có quyền tác động tới khoản thanh toán hoặc tenant được khai.
+For webhooks or messages, source identity must be bound to a trusted integration mechanism. A `source` field with the right name does not by itself prove the sender has permission to affect the declared payment or tenant.
 
-## 4. Quy ước đọc ma trận và kết hợp quyền
+## 4. Matrix reading conventions and permission combination
 
-### 4.1. Ô cho phép phải dẫn tới điều kiện
+### 4.1. An allow cell must point to conditions
 
-Trong bài này:
+In this lesson:
 
-- Ô chứa mã R-xx nghĩa là vai trò có thể được xem xét theo quy tắc đó.
-- Dấu “—” nghĩa là vai trò không cấp khả năng cho hành động trong chính sách minh họa.
-- Có vai trò phù hợp không có nghĩa bỏ qua điều kiện theo đối tượng, trường hoặc trạng thái.
-- Thiếu hành động hoặc thiếu quy tắc phù hợp dẫn tới từ chối theo mặc định của chính sách này.
+- A cell containing code `R-xx` means the role may be considered under that rule.
+- A dash "—" means the role does not grant capability for the action in the illustrative policy.
+- Holding an eligible role does not mean bypassing object, field, or state conditions.
+- Missing action or missing matching rule results in deny by default under this policy.
 
-Không dùng ô trống để đồng thời mang nghĩa “chưa quyết định”, “không áp dụng” và “cho phép”. Nếu chính sách chưa rõ, ghi rõ khoảng trống và người chịu trách nhiệm giải quyết; không tự suy ra quyền từ bảng chưa hoàn thiện.
+Do not use blank cells to simultaneously mean "undecided," "not applicable," and "allowed." If policy is unclear, explicitly record the gap and the person responsible for resolving it; do not infer permissions from an incomplete table.
 
-### 4.2. Nhiều vai trò không được xóa điều kiện cấm
+### 4.2. Multiple roles must not erase prohibitions
 
-Trong chính sách minh họa, các điều kiện cấm bắt buộc được xét trước. Sau đó mới tìm quyền phù hợp và kiểm tra điều kiện của quyền đó.
+In the illustrative policy, mandatory prohibitions are evaluated first. Only afterward is a matching permission sought and its conditions checked.
 
-Ví dụ, cùng giữ REQUESTER và APPROVER không cho phép tự duyệt yêu cầu mình tạo. Điều kiện tách nhiệm vụ áp dụng cho danh tính chủ thể, không phụ thuộc người dùng chọn vai trò nào trong giao diện.
+For example, holding both `REQUESTER` and `APPROVER` does not permit self-approving a request one created. Separation-of-duties conditions apply to the subject's identity regardless of which role the user selects in the UI.
 
-Đây là quy tắc kết hợp của ví dụ. Hệ thống sử dụng cơ chế kết hợp khác phải ghi rõ thứ tự, xung đột và kết quả; không mặc định mọi policy engine đều có cùng hành vi.
+This is the combining rule of the example. Systems using different combining mechanisms must specify ordering, conflicts, and outcomes; do not assume all policy engines behave identically.
 
-### 4.3. Tách từ chối quyền khỏi xung đột nghiệp vụ
+### 4.3. Separating authorization denials from business conflicts
 
-Người được phép duyệt có thể nhận xung đột vì revision đã thay đổi hoặc trạng thái không còn chờ duyệt. Kết quả đó khác với một người không có quyền duyệt.
+Someone authorized to approve may receive a conflict because the revision changed or the state is no longer pending approval. That outcome differs from someone lacking approval permission.
 
-Tài liệu nên phân biệt kết quả nội bộ như DENY_AUTHORIZATION, REJECT_BUSINESS_PRECONDITION, CONFLICT_VERSION và INDETERMINATE. Hợp đồng trả lỗi bên ngoài phải tránh lộ thông tin đối tượng ngoài quyền; không nhất thiết công khai toàn bộ lý do nội bộ.
+Documentation should distinguish internal outcomes such as `DENY_AUTHORIZATION`, `REJECT_BUSINESS_PRECONDITION`, `CONFLICT_VERSION`, and `INDETERMINATE`. External error contracts must avoid leaking details of out-of-scope objects; not every internal reason needs to be disclosed publicly.
 
-## 5. Xác định phạm vi ví dụ hoàn tiền
+## 5. Scoping the refund example
 
-### 5.1. Đối tượng và trạng thái
+### 5.1. Objects and states
 
-Ví dụ dùng yêu cầu hoàn tiền F gắn với khoản thanh toán P và một hồ sơ xử lý trong cùng tenant. Các giá trị tiền dùng số nguyên theo đơn vị tiền được quy định; không trộn tiền tệ khi xét hạn mức.
+The example uses a refund request `F` tied to a payment `P` and a handling case within the same tenant. Monetary values use integers in a specified currency unit; do not mix currencies when evaluating limits.
 
-State machine rút gọn:
+Condensed state machine:
 
 ```text
 DRAFT -> PENDING_APPROVAL -> APPROVED -> EXECUTING -> SUCCEEDED
@@ -113,103 +113,103 @@ DRAFT -> PENDING_APPROVAL -> APPROVED -> EXECUTING -> SUCCEEDED
 CANCELLED     REJECTED                 FAILED or OUTCOME_UNKNOWN
 ```
 
-Trong ví dụ, người tạo có thể hủy ở DRAFT hoặc PENDING_APPROVAL; sơ đồ chỉ thể hiện một số nhánh để dễ đọc. Trạng thái kết quả chưa rõ của dịch vụ ngoài không được coi như chưa từng tạo hiệu lực.
+In the example, the creator may cancel in `DRAFT` or `PENDING_APPROVAL`; the diagram shows only selected branches for readability. An external service's unknown outcome state must not be treated as never having created an effect.
 
-Bản nháp được sửa trước khi gửi duyệt. Sau khi gửi, thay đổi nội dung quyết định nghiệp vụ phải đi qua quy trình sửa đổi được định nghĩa riêng; mẫu này không cho phép sửa trực tiếp số tiền trên yêu cầu đã duyệt.
+Drafts are edited before submission for review. After submission, changes to business-decisive content must go through a separately defined amendment workflow; this model does not allow directly editing the amount on an already approved request.
 
-Phê duyệt không tự tạo khoản hoàn bên ngoài. Bước thực thi còn phải kiểm tra hạn mức khả dụng, giữ nghĩa vụ nguyên tử và điều phối kết quả theo thiết kế.
+Approval does not automatically create an external refund. The execution step must still check available limits, reserve the obligation atomically, and orchestrate the outcome per design.
 
-### 5.2. Các vai trò
+### 5.2. Roles
 
-| Vai trò | Trách nhiệm trong ví dụ | Giới hạn quan trọng |
+| Role | Responsibility in the example | Key limitations |
 | --- | --- | --- |
-| REQUESTER | Tạo và quản lý bản nháp trong hồ sơ được giao | Không tự duyệt hoặc thực thi |
-| APPROVER | Duyệt hoặc từ chối trong phạm vi được giao | Không duyệt yêu cầu mình tạo, không vượt hạn mức |
-| EXECUTOR_SERVICE | Thực thi yêu cầu đã được duyệt | Chỉ dùng danh tính dịch vụ và phạm vi công việc được cấp |
-| TENANT_ADMIN | Quản lý thành viên cơ bản theo phạm vi riêng | Không mặc nhiên có quyền hoàn tiền |
-| AUDITOR | Đọc dữ liệu kiểm toán được giới hạn | Không sửa, duyệt hoặc thực thi |
+| `REQUESTER` | Create and manage drafts within assigned cases | Cannot self-approve or execute |
+| `APPROVER` | Approve or reject within assigned scope | Cannot approve requests they created, cannot exceed limits |
+| `EXECUTOR_SERVICE` | Execute approved requests | Uses only granted service identity and job scope |
+| `TENANT_ADMIN` | Manage basic memberships within dedicated scope | Does not implicitly have refund permissions |
+| `AUDITOR` | Read limited audit data | Cannot edit, approve, or execute |
 
-Một tài khoản có thể giữ nhiều vai trò, nhưng điều kiện cấm vẫn áp dụng. TENANT_ADMIN trong mẫu không được tự cấp vai trò tài chính hoặc tăng hạn mức duyệt. Các quyền nhạy cảm đó cần quy trình và ma trận riêng.
+An account may hold multiple roles, yet prohibitions still apply. `TENANT_ADMIN` in the model may not self-grant financial roles or raise approval limits. Those sensitive permissions require separate workflows and matrices.
 
-### 5.3. Quan hệ theo đối tượng
+### 5.3. Object-level relationships
 
-REQUESTER chỉ tạo trên khoản thanh toán thuộc hồ sơ được giao còn hiệu lực. Với yêu cầu đã tạo, quyền sửa và hủy còn yêu cầu người thao tác là người tạo và quan hệ phân công vẫn phù hợp.
+`REQUESTER` creates only on payments belonging to an actively assigned case. For existing requests, edit and cancel permissions further require the actor to be the creator and the assignment relationship to still be appropriate.
 
-APPROVER phải có phạm vi duyệt và phân công phù hợp với hồ sơ. AUDITOR cần phạm vi kiểm toán được cấp. Cùng tenant là điều kiện cần trong mẫu, không phải điều kiện đủ.
+`APPROVER` must have approval scope and assignment matching the case. `AUDITOR` requires granted audit scope. Sharing the same tenant is a necessary condition in the model, not a sufficient condition.
 
-## 6. Ma trận vai trò và quy tắc theo đối tượng
+## 6. Role matrix and object-level rules
 
-### 6.1. Bảng khả năng
+### 6.1. Capability table
 
-| Hành động nghiệp vụ | REQUESTER | APPROVER | EXECUTOR_SERVICE | TENANT_ADMIN | AUDITOR |
+| Business action | `REQUESTER` | `APPROVER` | `EXECUTOR_SERVICE` | `TENANT_ADMIN` | `AUDITOR` |
 | --- | --- | --- | --- | --- | --- |
-| Tạo bản nháp hoàn tiền | R-01 | — | — | — | — |
-| Đọc yêu cầu hoàn tiền | R-02 | R-03 | R-04 | — | R-05 |
-| Sửa bản nháp | R-06 | — | — | — | — |
-| Gửi yêu cầu duyệt | R-07 | — | — | — | — |
-| Duyệt yêu cầu | — | R-08 | — | — | — |
-| Từ chối yêu cầu | — | R-09 | — | — | — |
-| Thực thi yêu cầu | — | — | R-10 | — | — |
-| Hủy yêu cầu | R-11 | — | — | — | — |
-| Quản lý thành viên cơ bản | — | — | — | R-12 | — |
+| Create refund draft | R-01 | — | — | — | — |
+| Read refund request | R-02 | R-03 | R-04 | — | R-05 |
+| Edit draft | R-06 | — | — | — | — |
+| Submit request for approval | R-07 | — | — | — | — |
+| Approve request | — | R-08 | — | — | — |
+| Reject request | — | R-09 | — | — | — |
+| Execute request | — | — | R-10 | — | — |
+| Cancel request | R-11 | — | — | — | — |
+| Manage basic memberships | — | — | — | R-12 | — |
 
-Tên hành động là hợp đồng nghiệp vụ, chưa phải danh sách endpoint. Một hành động có thể được tiếp cận từ nhiều kênh; mọi kênh phải được ánh xạ tới đúng quy tắc.
+Action names are business contracts, not a list of endpoints. One action may be reachable from multiple channels; every channel must map to the exact same rule.
 
-### 6.2. Điều kiện bắt buộc
+### 6.2. Mandatory conditions
 
-| Quy tắc | Điều kiện theo đối tượng và ngữ cảnh | Hiệu lực được phép |
+| Rule | Object and context conditions | Permitted effect |
 | --- | --- | --- |
-| R-01 | Tenant đã xác minh khớp P; có phân công hợp lệ; P thuộc hồ sơ; trường đầu vào hợp lệ | Tạo DRAFT với người tạo do server gán |
-| R-02 | Có quyền REQUESTER và là người tạo hoặc có phân công đọc phù hợp | Đọc bộ trường REQUESTER_VIEW |
-| R-03 | Có phạm vi và phân công duyệt với hồ sơ của F | Đọc bộ trường APPROVAL_VIEW |
-| R-04 | Service đã xác thực, công việc được cấp gắn đúng tenant và F | Đọc bộ trường EXECUTION_MINIMUM |
-| R-05 | Có phạm vi kiểm toán phù hợp với F | Đọc bộ trường AUDIT_MASKED |
-| R-06 | Là người tạo; còn phân công; F ở DRAFT; revision khớp | Sửa các trường bản nháp được liệt kê |
-| R-07 | Là người tạo; còn phân công; DRAFT hợp lệ; revision khớp | Chuyển sang PENDING_APPROVAL |
-| R-08 | Có phân công duyệt; khác người tạo; PENDING_APPROVAL; revision khớp; trong hạn mức theo tiền tệ | Ghi phê duyệt cho đúng nội dung và chuyển APPROVED |
-| R-09 | Có phân công duyệt; khác người tạo; PENDING_APPROVAL; revision khớp | Ghi lý do từ chối và chuyển REJECTED |
-| R-10 | Service hợp lệ; quyền công việc đúng F; phê duyệt còn hợp lệ và khớp revision; đủ điều kiện thực thi | Giữ nghĩa vụ và bắt đầu thực thi theo hợp đồng |
-| R-11 | Là người tạo; còn phân công; DRAFT hoặc PENDING_APPROVAL; revision khớp | Chuyển CANCELLED, không tạo khoản hoàn |
-| R-12 | Tenant admin đúng phạm vi; chỉ loại thành viên cơ bản được liệt kê | Quản lý tư cách thành viên cơ bản, không cấp quyền tài chính |
+| R-01 | Verified tenant matches `P`; valid assignment; `P` belongs to case; valid input fields | Create `DRAFT` with server-assigned creator |
+| R-02 | Has `REQUESTER` permission and is creator or has appropriate read assignment | Read `REQUESTER_VIEW` field set |
+| R-03 | Has approval scope and assignment for `F`'s case | Read `APPROVAL_VIEW` field set |
+| R-04 | Authenticated service, granted job bound to exact tenant and `F` | Read `EXECUTION_MINIMUM` field set |
+| R-05 | Has audit scope matching `F` | Read `AUDIT_MASKED` field set |
+| R-06 | Is creator; still assigned; `F` in `DRAFT`; matching revision | Edit listed draft fields |
+| R-07 | Is creator; still assigned; valid `DRAFT`; matching revision | Transition to `PENDING_APPROVAL` |
+| R-08 | Has approval assignment; distinct from creator; `PENDING_APPROVAL`; matching revision; within currency limit | Record approval for exact content and transition to `APPROVED` |
+| R-09 | Has approval assignment; distinct from creator; `PENDING_APPROVAL`; matching revision | Record rejection reason and transition to `REJECTED` |
+| R-10 | Valid service; job permission matches `F`; approval still valid and matches revision; execution-eligible | Reserve obligation and initiate execution per contract |
+| R-11 | Is creator; still assigned; `DRAFT` or `PENDING_APPROVAL`; matching revision | Transition to `CANCELLED`, create no refund |
+| R-12 | Scoped tenant admin; only listed basic member types | Manage basic memberships, grant no financial permissions |
 
-Mọi dòng tác động tới F phải ràng buộc F, P và hồ sơ với tenant đã xác minh theo chính sách này. Không chỉ so sánh tenant của người gọi với một tham số URL.
+Every row affecting `F` must bind `F`, `P`, and the case to the verified tenant under this policy. Do not merely compare the caller's tenant against a URL parameter.
 
-Hạn mức duyệt áp dụng cho R-08. R-09 trong mẫu không dùng hạn mức số tiền để ngăn người được phân công từ chối yêu cầu; đây là khác biệt có chủ đích cần được ghi rõ.
+Approval limits apply to R-08. R-09 in the model does not use an amount limit to stop an assigned person from rejecting a request; this is an intentional difference that must be documented.
 
-“Đủ điều kiện thực thi” của R-10 phải được triển khai thành các tiền điều kiện cụ thể: số tiền và tiền tệ đúng, khoản thanh toán phù hợp, khả năng hoàn còn đủ, chưa có hiệu lực cùng thao tác và kết quả bên ngoài không đang bị xử lý sai như thất bại chắc chắn. Ma trận dẫn tới đặc tả các điều kiện này, không thay thế chúng bằng một nhãn chung.
+"Execution-eligible" in R-10 must be expanded into concrete preconditions: right amount and currency, eligible payment, sufficient remaining refundable balance, no existing effect for the same operation, and external outcomes not being wrongly treated as definite failure. The matrix points to specifications of these conditions rather than replacing them with a generic label.
 
-## 7. Ma trận quyền theo trường và hiệu lực
+## 7. Field-level and effect-level permission matrix
 
-Quyền sửa đối tượng không đồng nghĩa quyền sửa mọi thuộc tính. Tài liệu cần liệt kê rõ tập trường được nhận, tập trường được trả và các trường chỉ server được gán.
+Permission to edit an object does not mean permission to edit every attribute. Documentation must explicitly list accepted input fields, returned output fields, and server-managed-only fields.
 
-| Thuộc tính | Khi tạo bản nháp | Khi sửa bản nháp | Khi duyệt hoặc thực thi |
+| Attribute | On draft creation | On draft edit | On approval or execution |
 | --- | --- | --- | --- |
-| Tenant | Suy ra và xác minh từ phạm vi đã cấp | Không đổi qua lệnh sửa | Giữ nguyên, đối chiếu lại với đối tượng |
-| Người tạo | Server gán từ danh tính đã xác thực | Không cho client đổi | Dùng cho điều kiện tách nhiệm vụ |
-| Khoản thanh toán | Nhận tham chiếu rồi xác minh quan hệ | Mẫu này không cho đổi trực tiếp | Phải khớp nội dung được duyệt |
-| Số tiền và tiền tệ | Nhận theo hợp đồng, kiểm tra tính hợp lệ | Chỉ REQUESTER ở DRAFT theo R-06 | Không sửa kèm lệnh duyệt hoặc thực thi |
-| Lý do yêu cầu | Nhận theo giới hạn và chính sách dữ liệu | Được sửa ở DRAFT | Không dùng để chèn trường điều khiển |
-| Trạng thái | Server đặt DRAFT | Không nhận như trường tùy ý | Chỉ chuyển qua lệnh nghiệp vụ hợp lệ |
-| Người duyệt, thời điểm duyệt | Chưa có | Client không được gán | Server ghi khi R-08 thành công |
-| Nội dung đã duyệt | Chưa có | Không tự khai | Gắn với content revision được duyệt |
-| Kết quả nhà cung cấp | Chưa có | Client không được gán | Ghi từ nguồn được xác minh |
+| Tenant | Derived and verified from granted scope | Immutable via edit command | Preserved, re-verified against object |
+| Creator | Server-assigned from authenticated identity | Client cannot change | Used for separation-of-duties condition |
+| Payment | Accept reference then verify relationship | Model forbids direct change | Must match approved content |
+| Amount and currency | Accepted per contract, validated | Only `REQUESTER` in `DRAFT` per R-06 | Not editable alongside approval or execution command |
+| Request reason | Accepted per data limits and policy | Editable in `DRAFT` | Not used to inject control fields |
+| State | Server sets `DRAFT` | Not accepted as arbitrary field | Transitions only via valid business commands |
+| Approver, approval time | Not yet present | Client cannot assign | Server records when R-08 succeeds |
+| Approved content | Not yet present | Cannot self-declare | Bound to approved content revision |
+| Provider outcome | Not yet present | Client cannot assign | Recorded from verified source |
 
-Nếu API dùng object binding hoặc patch tổng quát, phải ghi rõ cách xử lý trường ngoài tập cho phép: từ chối hay bỏ qua theo hợp đồng. Trong mẫu, yêu cầu cố sửa trường điều khiển như trạng thái, tenant hoặc người duyệt bị từ chối; không chỉ âm thầm nhận rồi hy vọng serializer không áp dụng.
+If the API uses object binding or generic patches, it must specify how out-of-allowlist fields are handled: rejected or ignored per contract. In the model, requests attempting to modify control fields like state, tenant, or approver are rejected; do not silently accept them and hope the serializer ignores them.
 
-Các bộ trường đọc cũng cần định nghĩa, chẳng hạn:
+Read field sets also need definition, for example:
 
-- REQUESTER_VIEW: tham chiếu yêu cầu, số tiền, tiền tệ, trạng thái và thông tin cần theo dõi yêu cầu.
-- APPROVAL_VIEW: thông tin cần đánh giá phê duyệt, bằng chứng liên quan và revision nội dung.
-- EXECUTION_MINIMUM: tham chiếu thao tác, khoản thanh toán, số tiền, tiền tệ và dữ liệu kỹ thuật tối thiểu để thực thi.
-- AUDIT_MASKED: tham chiếu kiểm toán, trạng thái, số tiền và lịch sử quyết định đã giảm dữ liệu theo chính sách.
+- `REQUESTER_VIEW`: request reference, amount, currency, state, and information needed to track the request.
+- `APPROVAL_VIEW`: information needed to evaluate approval, relevant evidence, and content revision.
+- `EXECUTION_MINIMUM`: operation reference, payment, amount, currency, and minimal technical data to execute.
+- `AUDIT_MASKED`: audit reference, state, amount, and decision history reduced per policy.
 
-Không mặc định bộ trường này chứa số tài khoản đầy đủ, token hoặc nội dung tự do có dữ liệu cá nhân. Nếu quy trình cần dữ liệu bổ sung, nêu căn cứ, đối tượng nhận và cách kiểm soát riêng.
+Do not assume these field sets include full account numbers, tokens, or free-form text containing personal data. If a workflow needs additional data, state the basis, recipient, and separate controls.
 
-Một vai trò có quyền đọc bản ghi vẫn có thể không có quyền đọc một trường nhạy cảm, download file đính kèm hoặc xuất hàng loạt. Các hành động đó cần dòng và điều kiện riêng khi nằm trong phạm vi hệ thống.
+A role with permission to read a record may still lack permission to read a sensitive field, download attachments, or bulk export. Those actions require separate rows and conditions when within system scope.
 
-## 8. Viết đặc tả đầy đủ cho một ô cho phép
+## 8. Writing a complete specification for an allow cell
 
-Mỗi mã quy tắc nên dẫn tới một đặc tả có thể triển khai và kiểm thử. R-08 có thể được mô tả như sau:
+Each rule code should lead to an implementable and testable specification. R-08 can be described as follows:
 
 ```text
 Rule: R-08
@@ -240,159 +240,159 @@ Decision evidence:
     content revision, row version and outcome
 ```
 
-Các tên là mô tả hợp đồng, không phải cú pháp cấu hình của một policy engine.
+These names are contract descriptions, not configuration syntax for a specific policy engine.
 
-### 8.1. Phân biệt content revision và row version
+### 8.1. Distinguishing content revision and row version
 
-Hai loại phiên bản thường phục vụ mục tiêu khác nhau:
+The two version types usually serve different purposes:
 
-- **Content revision** thay đổi khi nội dung quyết định nghiệp vụ thay đổi, chẳng hạn số tiền hoặc người thụ hưởng.
-- **Row version** thay đổi khi cập nhật bản ghi để phát hiện cạnh tranh, có thể bao gồm cả chuyển trạng thái.
+- **Content revision** changes when business-decisive content changes, such as amount or beneficiary.
+- **Row version** changes when updating a record to detect concurrency, which may include state transitions.
 
-Phê duyệt cần gắn với content revision. Lệnh duyệt cần so sánh row version để tránh ghi đè cập nhật cạnh tranh. Khi chuyển từ PENDING_APPROVAL sang APPROVED làm row version tăng, điều đó không tự làm phê duyệt vừa ghi mất hiệu lực.
+Approval must bind to the content revision. The approve command must compare row version to avoid overwriting concurrent updates. When transitioning from `PENDING_APPROVAL` to `APPROVED` increments row version, that does not automatically invalidate the just-recorded approval.
 
-Do đó, từ “revision khớp” trong bảng phải được cụ thể hóa theo từng bước. Không dùng một giá trị không có định nghĩa cho mọi loại so sánh.
+Therefore, "matching revision" in tables must be concretized at each step. Do not use one undefined value for every type of comparison.
 
-### 8.2. Định nghĩa biên và dữ liệu thiếu
+### 8.2. Defining boundaries and missing data
 
-Hạn mức cần đơn vị, tiền tệ, nguồn và quy tắc biên. Trong mẫu, số tiền bằng hạn mức được phép xét duyệt; vượt hạn mức thì không được duyệt theo R-08.
+Limits require units, currency, source, and boundary rules. In the model, an amount equal to the limit is eligible for approval review; exceeding the limit cannot be approved under R-08.
 
-Nếu chưa có hạn mức cho tiền tệ tương ứng, không tự quy đổi bằng tỷ giá bất kỳ hoặc coi như không giới hạn. Kết quả phải theo hợp đồng về thiếu cấu hình và được ghi nhận phù hợp.
+If no limit is configured for the corresponding currency, do not auto-convert using an arbitrary exchange rate or treat it as unlimited. Outcomes must follow the missing-configuration contract and be recorded appropriately.
 
-Danh tính dùng cho tách nhiệm vụ cũng cần rõ. Nếu tổ chức yêu cầu tách theo con người, hai tài khoản thuộc cùng một người không được coi như hai chủ thể độc lập chỉ vì account ID khác nhau. Cần nguồn liên kết danh tính đáng tin cậy theo mô hình đó.
+Identities used for separation of duties also need clarity. If an organization requires human-level separation, two accounts belonging to the same person must not be treated as two independent subjects merely because their account IDs differ. A trusted identity-linking source is required per that model.
 
-### 8.3. Ghi ví dụ được phép và bị từ chối
+### 8.3. Documenting allowed and denied examples
 
-| Tình huống | Kết quả theo mẫu |
+| Situation | Outcome per model |
 | --- | --- |
-| Đúng vai trò, phân công, tenant, khác người tạo, số tiền bằng hạn mức | Có thể duyệt nếu các tiền điều kiện khác đạt |
-| Có APPROVER nhưng chưa được phân công hồ sơ | Từ chối theo phạm vi |
-| Cùng giữ REQUESTER và APPROVER, duyệt yêu cầu của chính mình | Từ chối do tách nhiệm vụ |
-| Đúng quyền nhưng row version cũ | Xung đột phiên bản, không ghi phê duyệt mới |
-| Số tiền đã đổi sau lần đọc | Đánh giá lại nội dung hiện tại theo hợp đồng, không duyệt mù |
-| Dữ liệu quyền hoặc phân công không xác định được | Chưa xác định quyết định; không mặc định cho phép |
+| Right role, assignment, tenant, distinct from creator, amount equals limit | May approve if other preconditions pass |
+| Has `APPROVER` but not assigned to case | Denied by scope |
+| Holds both `REQUESTER` and `APPROVER`, approving own request | Denied due to separation of duties |
+| Right permission but stale row version | Version conflict, no new approval recorded |
+| Amount changed after read | Re-evaluate current content per contract, do not approve blindly |
+| Permission or assignment data cannot be determined | Decision indeterminate; do not allow by default |
 
-Ví dụ giúp loại bỏ các cách diễn giải khác nhau của cùng một ô. Chúng bổ trợ đặc tả, không thay thế danh sách điều kiện đầy đủ.
+Examples help eliminate differing interpretations of the same cell. They supplement the specification without replacing the full list of conditions.
 
-## 9. Nối ma trận với state machine và phê duyệt
+## 9. Connecting the matrix to the state machine and approvals
 
-Ma trận trả lời ai có khả năng yêu cầu chuyển đổi; state machine và điều kiện nghiệp vụ quyết định chuyển đổi nào hợp lệ trên trạng thái hiện tại.
+The matrix answers who is capable of requesting a transition; the state machine and business conditions determine which transitions are valid on the current state.
 
-| Chuyển đổi | Quy tắc | Điều không được bỏ qua |
+| Transition | Rule | What must not be skipped |
 | --- | --- | --- |
-| Chưa có yêu cầu -> DRAFT | R-01 | Quan hệ với khoản thanh toán và hồ sơ |
-| DRAFT -> DRAFT với nội dung mới | R-06 | Tập trường cho phép, content revision và row version |
-| DRAFT -> PENDING_APPROVAL | R-07 | Nội dung hợp lệ, không chèn trạng thái được duyệt |
-| PENDING_APPROVAL -> APPROVED | R-08 | Tách nhiệm vụ, hạn mức, phiên bản và phạm vi |
-| PENDING_APPROVAL -> REJECTED | R-09 | Quyền từ chối và trạng thái hiện tại |
-| APPROVED -> EXECUTING | R-10 | Phê duyệt đúng nội dung, quyền service và khả năng hoàn |
-| DRAFT hoặc PENDING_APPROVAL -> CANCELLED | R-11 | Người tạo, phân công và điều kiện cạnh tranh |
+| No request -> `DRAFT` | R-01 | Relationship to payment and case |
+| `DRAFT` -> `DRAFT` with new content | R-06 | Allowed field set, content revision, and row version |
+| `DRAFT` -> `PENDING_APPROVAL` | R-07 | Valid content, do not inject approved state |
+| `PENDING_APPROVAL` -> `APPROVED` | R-08 | Separation of duties, limit, version, and scope |
+| `PENDING_APPROVAL` -> `REJECTED` | R-09 | Rejection permission and current state |
+| `APPROVED` -> `EXECUTING` | R-10 | Approval matching exact content, service permission, and refundable balance |
+| `DRAFT` or `PENDING_APPROVAL` -> `CANCELLED` | R-11 | Creator, assignment, and concurrency conditions |
 
-Không cho endpoint cập nhật trạng thái tổng quát trở thành đường đi vòng quanh các lệnh này. Công cụ quản trị, import và job sửa dữ liệu cũng cần hành động được cấp quyền cụ thể.
+Do not let generic status-update endpoints become detours around these commands. Admin tools, imports, and data-repair jobs also require specifically authorized actions.
 
-Cần ghi rõ tuổi thọ của phê duyệt: điều gì làm hết hiệu lực, ai được thu hồi, có hết hạn không và nội dung nào làm phê duyệt cũ không còn áp dụng.
+Approval lifespan must be specified: what invalidates it, who may revoke it, whether it expires, and which content changes render old approvals inapplicable.
 
-Thu hồi vai trò của người duyệt không mặc nhiên có cùng nghĩa với thu hồi mọi quyết định họ đã tạo. Chính sách phải quy định quyết định đã cấp có tiếp tục hợp lệ hay không. Trong mẫu, worker dùng bản ghi phê duyệt còn hiệu lực theo điều kiện đã công bố; không tự suy luận lại bằng vai trò hiện tại của người duyệt rồi thay đổi ý nghĩa lịch sử.
+Revoking an approver's role does not implicitly mean revoking all decisions they previously created. Policy must specify whether granted decisions remain valid. In the model, the worker uses a still-valid approval record per published conditions; it does not retroactively re-evaluate the approver's current role and alter historical meaning.
 
-Nếu cho phép sửa yêu cầu sau duyệt, cần quy trình riêng để tăng content revision, làm mất hiệu lực hoặc thay thế phê duyệt cũ và kiểm soát công việc đã chạy. Không chỉ mở thêm quyền sửa trong ma trận rồi bỏ qua các hiệu lực đang diễn ra.
+If editing an already approved request is allowed, a separate workflow is needed to increment content revision, invalidate or replace old approvals, and control in-flight work. Do not simply open edit permission in the matrix while ignoring ongoing effects.
 
-## 10. Ánh xạ quyền tới mọi kênh xử lý
+## 10. Mapping permissions to every processing channel
 
-### 10.1. API chi tiết, danh sách và tìm kiếm
+### 10.1. Detail, list, and search APIs
 
-Tài liệu cần chỉ ra nơi thực thi quyền theo đối tượng. Với danh sách, truy vấn và tìm kiếm, chỉ kiểm tra vai trò trước khi trả mọi bản ghi là không đủ.
+Documentation must indicate where object-level authorization is enforced. For lists, queries, and searches, checking the role before returning all records is insufficient.
 
-Cần mô tả phạm vi của tập kết quả, trường dữ liệu, tổng số, bộ lọc, gợi ý tìm kiếm và thông tin phân trang. Một endpoint không trả nội dung bản ghi nhưng làm lộ sự tồn tại hoặc số lượng đối tượng ngoài quyền vẫn có thể vi phạm hợp đồng.
+The scope of result sets, data fields, total counts, filters, search suggestions, and pagination information must be described. An endpoint that returns no record body yet leaks the existence or count of out-of-scope objects can still violate the contract.
 
-Cursor hoặc token phân trang không tự cấp quyền. Nếu dùng lại sau thay đổi quyền, hệ thống phải thực thi chính sách đã công bố thay vì tin rằng “đã được cấp cursor” nghĩa là tiếp tục được đọc.
+Cursors or pagination tokens do not grant permissions by themselves. If reused after a permission change, the system must enforce the published policy rather than trusting that "having been issued a cursor" means continued read access.
 
-### 10.2. Batch, import và export
+### 10.2. Batch, import, and export
 
-Hành động hàng loạt cần quyết định ở cấp tập và cấp từng đối tượng theo mô hình. Tài liệu phải chọn rõ toàn bộ cùng thành công hoặc có kết quả riêng từng phần; không để người đọc tự suy đoán.
+Bulk actions require decisions at both the batch level and per-object level per the model. Documentation must explicitly choose all-or-nothing or per-item partial outcomes; do not leave readers guessing.
 
-Lỗi cho một phần tử không được vô tình làm lộ chi tiết phần tử ngoài quyền. Cần giới hạn số lượng, trường và loại tài nguyên phù hợp, đồng thời giữ khả năng truy nguyên hiệu lực đã tạo.
+Errors for one item must not inadvertently leak details of out-of-scope items. Item counts, fields, and resource types need appropriate limits while preserving traceability of created effects.
 
-Export và download là hành động riêng nếu chúng có phạm vi hoặc tác động khác đọc một bản ghi. Việc file được tạo đúng quyền không tự chứng minh người tải có quyền tại thời điểm tải.
+Export and download are separate actions if they carry different scopes or impacts than reading one record. A file having been validly generated does not by itself prove the downloader still has permission at download time.
 
-### 10.3. Worker, message và công cụ vận hành
+### 10.3. Workers, messages, and operational tools
 
-Ghi rõ worker dùng quyền nào: quyền service độc lập, quyền được ủy quyền có giới hạn, hay quyết định đã cấp còn hiệu lực theo hợp đồng. Không để câu “worker nội bộ” thay thế mô hình quyền.
+State explicitly which permission a worker uses: independent service permission, bounded delegated permission, or an already granted decision still valid per contract. Do not let the phrase "internal worker" replace an authorization model.
 
-Message phải ràng buộc đúng thao tác, đối tượng và tenant. Worker không được tin một tenant hoặc số tiền bị sửa trong payload để mở rộng phạm vi công việc.
+Messages must bind the right operation, object, and tenant. A worker must not trust a tampered tenant or amount in a payload to expand job scope.
 
-Các đường retry, dead-letter queue và phát lại phải giữ cùng giới hạn. Chuyển thông điệp sang hàng đợi khác không cấp thêm quyền thực thi.
+Retry, dead-letter queue, and replay paths must preserve the same limits. Moving a message to another queue does not grant additional execution permissions.
 
-Công cụ quản trị và thao tác khẩn cấp cần hành động, phạm vi, căn cứ và bằng chứng riêng. Không ghi “admin bypass” như một quyền không có giới hạn hoặc thời hạn.
+Admin tools and emergency operations require their own actions, scopes, grounds, and evidence. Do not write "admin bypass" as an unbounded or timeless permission.
 
-### 10.4. Thời điểm áp dụng thay đổi quyền
+### 10.4. Timing of permission change enforcement
 
-Ma trận cần quy định quyền được đánh giá lúc nhận lệnh, lúc thực thi, lúc công bố kết quả hay lúc tải. Với luồng nhiều bước, có thể cần nhiều điểm đánh giá có mục tiêu khác nhau.
+The matrix must specify whether permissions are evaluated at command receipt, execution, result publication, or download. Multi-step flows may require multiple evaluation points with distinct goals.
 
-Nếu dùng cache hoặc token có thời hạn, nêu cửa sổ cập nhật quyền và cách xử lý thu hồi. Không tuyên bố thu hồi tức thời nếu các đường thực thi vẫn có thể dùng quyền cũ trong thời gian đã thiết kế.
+If caches or time-bounded tokens are used, state the permission update window and revocation handling. Do not claim immediate revocation if execution paths can still use stale permissions within the designed window.
 
-Điểm quan trọng là hợp đồng phải rõ và được kiểm thử. Không áp một quy tắc thời điểm duy nhất cho mọi loại quyết định nghiệp vụ khi ý nghĩa của chúng khác nhau.
+The essential point is that the contract is clear and tested. Do not apply a single timing rule to every kind of business decision when their meanings differ.
 
-## 11. Transaction, cạnh tranh và idempotency
+## 11. Transactions, concurrency, and idempotency
 
-### 11.1. Kiểm tra rồi sử dụng là một ranh giới cần đặc tả
+### 11.1. Check-then-use is a boundary that must be specified
 
-Sau khi kiểm tra quyền, tài nguyên có thể đổi chủ sở hữu, trạng thái hoặc nội dung trước khi hiệu lực được ghi. Đây là vấn đề thời điểm kiểm tra và thời điểm sử dụng.
+After a permission check, a resource may change ownership, state, or content before the effect is recorded. This is the time-of-check to time-of-use problem.
 
-Với dữ liệu trong cùng database, tài liệu có thể yêu cầu kiểm tra phiên bản, cập nhật có điều kiện hoặc cơ chế khóa phù hợp trong ranh giới transaction. Phải nói rõ điều kiện nào được bảo vệ và điều gì xảy ra khi cạnh tranh.
+For data in the same database, documentation may require version checks, conditional updates, or appropriate locking within a transaction boundary. It must state clearly which conditions are protected and what happens under contention.
 
-Transaction không tự làm dữ liệu quyền ở hệ thống ngoài trở nên đồng bộ nguyên tử. Nếu phân quyền lấy từ cache hoặc dịch vụ độc lập, nêu phiên bản, thời hạn hiệu lực và ranh giới bảo đảm; không vẽ một transaction bao phủ mọi hệ thống khi thực tế không có.
+Transactions do not automatically make permission data in external systems atomically consistent. If authorization comes from a cache or independent service, state versioning, validity periods, and guarantee boundaries; do not draw a transaction spanning all systems when none exists in reality.
 
-### 11.2. Quyền hợp lệ chưa chứng minh bất biến tổng hợp được giữ
+### 11.2. Valid permission does not prove aggregate invariants hold
 
-Hai yêu cầu có thể đều được phép theo vai trò và đối tượng nhưng cùng tiêu thụ vượt hạn mức hoàn. R-10 cần nối tới cơ chế giữ nghĩa vụ nguyên tử, không chỉ một lần đọc “còn đủ tiền”.
+Two requests may both be permitted by role and object yet together consume beyond the refund limit. R-10 must link to an atomic obligation-reservation mechanism, not a bare read of "enough funds remain."
 
-Tương tự, phê duyệt hợp lệ không cho phép thực hiện cùng thao tác hai lần. Tài liệu phải tách kiểm tra quyền, kiểm tra trạng thái, bảo vệ tổng hợp và chống hiệu lực trùng, đồng thời chỉ ra chúng phối hợp ở đâu.
+Similarly, valid approval does not authorize executing the same operation twice. Documentation must separate permission checks, state checks, aggregate protection, and duplicate-effect prevention, while indicating where they coordinate.
 
-### 11.3. Idempotency không cấp quyền
+### 11.3. Idempotency does not grant authorization
 
-Khóa chống trùng nên được ràng buộc theo phạm vi thao tác, danh tính hoặc căn cứ ủy quyền phù hợp, và nội dung có ý nghĩa nghiệp vụ.
+Deduplication keys should be bound by operation scope, appropriate identity or delegation grounds, and business-meaningful content.
 
-Các trường hợp cần ghi rõ:
+Cases needing explicit specification:
 
-- Cùng khóa và cùng nội dung sau khi thao tác đã hoàn tất.
-- Cùng khóa nhưng khác số tiền, tài nguyên hoặc tenant.
-- Người không có quyền dùng khóa của người khác để lấy kết quả cũ.
-- Quyền thay đổi trước khi người gọi đọc lại kết quả.
-- Retry khi kết quả bên ngoài chưa rõ.
+- Same key and same content after the operation completes.
+- Same key but different amount, resource, or tenant.
+- Unauthorized person using another's key to retrieve a past result.
+- Permissions changing before the caller re-reads the outcome.
+- Retrying when external outcome is unknown.
 
-Tìm thấy idempotency key không được làm bỏ qua quyền đọc kết quả hoặc trả artifact ngoài phạm vi. Ngược lại, việc từ chối một lượt truy cập mới không chứng minh hiệu lực bên ngoài trước đó đã bị hủy.
+Finding an idempotency key must not skip result-read authorization or return out-of-scope artifacts. Conversely, denying a new access attempt does not prove an earlier external effect was cancelled.
 
-Không cho request chưa được xác thực hoặc ngoài quyền tùy tiện chiếm khóa làm thao tác hợp lệ sau đó bị bỏ qua. Ranh giới xác minh và ghi trạng thái tiếp nhận cần được nêu rõ theo thiết kế.
+Do not let unauthenticated or unauthorized requests arbitrarily claim keys and cause subsequent legitimate operations to be skipped. Verification boundaries and acceptance-state recording must be stated per design.
 
-### 11.4. Lỗi nguồn quyền
+### 11.4. Authorization source failures
 
-Nếu không xác định được quyền, kết quả là chưa xác định theo hợp đồng. Không biến lỗi kho quyền thành quyền cho phép hoặc âm thầm dùng vai trò do người gọi khai.
+If authorization cannot be determined, the outcome is indeterminate per contract. Do not turn a permission-store failure into allow or silently fall back to caller-declared roles.
 
-Hành vi từ chối, yêu cầu thử lại hay giữ công việc chờ phải được quy định cho từng đường. Chỉ cho phép cơ chế dự phòng có phạm vi, thời hạn và căn cứ rõ ràng nếu chính sách cho phép nó.
+Behavior for denial, retry prompts, or holding pending work must be specified per path. Fallbacks with explicit scope, duration, and grounds are permitted only if policy authorizes them.
 
-## 12. Suy ra kiểm thử từ ma trận
+## 12. Deriving tests from the matrix
 
-Mỗi dòng cần ít nhất một ca hợp lệ và các ca chỉ thay một điều kiện quan trọng. Chỉ thử “không có vai trò” sẽ bỏ qua phần lớn lỗi quyền theo đối tượng.
+Each row needs at least one valid case and cases changing a single critical condition. Testing only "no role" misses most object-level authorization bugs.
 
-| Mã | Biến thể | Kết quả cần kiểm tra |
+| Code | Variant | Outcome to verify |
 | --- | --- | --- |
-| AM-01 | Đúng vai trò, đối tượng, phạm vi và trạng thái | Đúng hiệu lực và tập trường |
-| AM-02 | Có vai trò nhưng tài nguyên thuộc tenant khác | Không đọc, sửa hoặc tạo hiệu lực ngoài quyền |
-| AM-03 | Cùng tenant nhưng không có quan hệ được yêu cầu | Từ chối theo phạm vi đối tượng |
-| AM-04 | REQUESTER đồng thời là APPROVER, tự duyệt | Điều kiện tách nhiệm vụ vẫn có hiệu lực |
-| AM-05 | Số tiền bằng và vượt hạn mức | Biên được thực thi đúng theo tiền tệ |
-| AM-06 | Payload chèn tenant, trạng thái hoặc người duyệt | Không thay đổi trường do server quản lý |
-| AM-07 | Row version cũ hoặc nội dung đổi đồng thời | Không ghi phê duyệt sai nội dung |
-| AM-08 | Đúng vai trò nhưng trạng thái không hợp lệ | Không bỏ qua state machine |
-| AM-09 | Chuyển đổi vai trò hoặc đổi tài khoản liên kết | Không né điều kiện danh tính theo chính sách |
-| AM-10 | API chính từ chối nhưng dùng batch, worker hoặc đường quản trị | Cùng giới hạn nghiệp vụ vẫn được giữ |
-| AM-11 | Replay cùng thao tác hoặc khác nội dung | Không thêm hiệu lực, không lộ kết quả cũ ngoài quyền |
-| AM-12 | Thu hồi quyền giữa các bước | Kết quả khớp chính sách thời điểm đã công bố |
-| AM-13 | Lỗi nguồn quyền hoặc cache quá tuổi | Không mặc định cho phép |
-| AM-14 | Nhiều yêu cầu hợp lệ cạnh tranh | Bất biến tổng hợp và transaction vẫn đúng |
-| AM-15 | Đọc qua danh sách, tìm kiếm, export hoặc download | Đúng phạm vi hàng và trường, không chỉ endpoint chi tiết |
+| AM-01 | Right role, object, scope, and state | Right effect and field set |
+| AM-02 | Has role but resource belongs to another tenant | No unauthorized read, edit, or effect |
+| AM-03 | Same tenant but lacks required relationship | Denied by object scope |
+| AM-04 | `REQUESTER` is also `APPROVER`, self-approving | Separation-of-duties condition still holds |
+| AM-05 | Amount at and above limit | Boundary enforced accurately per currency |
+| AM-06 | Payload injects tenant, state, or approver | Server-managed fields unchanged |
+| AM-07 | Stale row version or concurrent content edit | No approval recorded for wrong content |
+| AM-08 | Right role but invalid state | State machine not bypassed |
+| AM-09 | Switching roles or changing linked account | Identity condition per policy not evaded |
+| AM-10 | Primary API denies, using batch, worker, or admin path | Same business limits still upheld |
+| AM-11 | Replaying same operation or different content | No added effect, no out-of-scope result leaked |
+| AM-12 | Permission revoked between steps | Outcome matches published timing policy |
+| AM-13 | Permission source error or stale cache | Not allowed by default |
+| AM-14 | Multiple valid concurrent requests | Aggregate invariants and transactions stay valid |
+| AM-15 | Reading via list, search, export, or download | Correct row and field scope, not just detail endpoint |
 
-Một đặc tả cho AM-04:
+A specification for AM-04:
 
 ```text
 fixture:
@@ -417,51 +417,51 @@ positive control:
     exactly the allowed approval effect is committed
 ```
 
-Đây là giả mã cho môi trường kiểm thử, không phải báo cáo đã chạy test. Dữ liệu kỳ vọng đến từ fixture độc lập; không gọi lại chính hàm production có thể sai để quyết định đáp án.
+This is pseudocode for a test environment, not a report of executed tests. Expected values come from an independent fixture; do not call the potentially buggy production function itself to compute the answer.
 
-Đọc hiệu lực đã commit bằng ngữ cảnh phù hợp. Kiểm tra mã lỗi là chưa đủ nếu đối tượng đã bị sửa trước khi lỗi được trả. Với worker hoặc dịch vụ ngoài, phải chờ điều kiện kết thúc có thời hạn và kiểm tra cả hiệu lực downstream liên quan.
+Read committed effects in a fresh context. Checking status codes is insufficient if the object was already modified before an error was returned. For workers or external services, wait under a bounded timeout for terminal conditions and verify related downstream effects.
 
-## 13. Quyền cấp quyền, thay đổi quan hệ và ngoại lệ
+## 13. Permission-granting rights, relationship changes, and exceptions
 
-Ma trận dễ bị vô hiệu nếu người dùng không có quyền duyệt nhưng có thể tự cấp APPROVER, tăng hạn mức hoặc sửa người tạo của yêu cầu.
+A matrix is easily defeated if a user lacking approval permission can self-grant `APPROVER`, raise limits, or edit a request's creator.
 
-Cần đưa các hành động làm thay đổi điều kiện quyền vào phạm vi tài liệu:
+Actions that alter authorization conditions must be brought into documentation scope:
 
-| Hành động nhạy cảm | Rủi ro nếu không mô tả | Điều cần ghi |
+| Sensitive action | Risk if undocumented | What to document |
 | --- | --- | --- |
-| Cấp hoặc thu hồi vai trò | Tự nâng quyền qua giao diện quản trị | Ai cấp, cho ai, loại vai trò và thời điểm hiệu lực |
-| Thay đổi hạn mức | Né giới hạn duyệt mà không đổi vai trò | Người có quyền thay đổi, đơn vị, tiền tệ và lịch sử |
-| Phân công hồ sơ | Tự tạo quan hệ đủ để đọc hoặc duyệt | Quyền phân công, phạm vi và điều kiện tách nhiệm vụ |
-| Chuyển chủ sở hữu | Dùng chuyển quyền để né kiểm soát trên đối tượng | Điều kiện trước và sau, ảnh hưởng tới quyền cũ |
-| Di chuyển tenant | Đưa tài nguyên sang phạm vi có quyền rộng hơn | Quy trình riêng, ràng buộc dữ liệu và quyết định liên quan |
-| Đại diện hoặc ủy quyền | Service hoặc người khác hành động vượt ý chí được cấp | Chủ thể gốc, phạm vi, thời hạn và khả năng thu hồi |
-| Tạo ngoại lệ | Biến đường khẩn cấp thành quyền thường trực | Người cấp, lý do, phạm vi, thời hạn và bằng chứng |
+| Grant or revoke role | Self-escalation via admin UI | Who grants, to whom, role types, and effective timing |
+| Change limits | Evading approval thresholds without changing roles | Authorized changers, units, currency, and history |
+| Case assignment | Self-creating sufficient relationship to read or approve | Assignment permissions, scope, and separation-of-duties conditions |
+| Ownership transfer | Using ownership transfer to evade object controls | Pre- and post-conditions, impact on prior permissions |
+| Tenant migration | Moving resources to broader-permission scopes | Separate workflow, data constraints, and related decisions |
+| Impersonation or delegation | Service or another person acting beyond granted intent | Original principal, scope, duration, and revocability |
+| Creating exceptions | Turning emergency paths into permanent permissions | Granter, reason, scope, expiration, and evidence |
 
-Trong mẫu, R-12 chỉ quản lý thành viên cơ bản. Nó không bao gồm cấp vai trò tài chính, đổi hạn mức, sửa quan hệ của yêu cầu để tự duyệt hoặc di chuyển tài nguyên giữa tenant.
+In the model, R-12 manages only basic memberships. It does not include granting financial roles, changing limits, editing a request's relationship to self-approve, or moving resources across tenants.
 
-Ngoại lệ cần hành động được định danh, không phải bỏ qua toàn bộ authorization. Nếu cho phép thao tác khẩn cấp, ghi rõ giới hạn đối tượng, hiệu lực, thời gian và yêu cầu rà soát. Một cờ emergency do client tự đặt không phải căn cứ cho phép.
+Exceptions require named actions, not bypassing all authorization. If emergency actions are allowed, document object, effect, time limits, and review requirements. A client-set `emergency` flag is not grounds for permission.
 
-Nếu người vận hành dùng công cụ sửa dữ liệu, cần phân biệt sửa chữa có cấp quyền với hành động nghiệp vụ thông thường. Sửa trạng thái trong database có thể tạo hoặc che hiệu lực; tài liệu phải nói đường sửa chữa được kiểm soát thế nào và bất biến nào vẫn phải giữ.
+If operators use data-repair tools, distinguish authorized repairs from normal business actions. Editing states in the database can create or mask effects; documentation must explain how repair paths are controlled and which invariants must still hold.
 
-## 14. Ghi quyết định và duy trì khả năng truy nguyên
+## 14. Recording decisions and maintaining traceability
 
-### 14.1. Từ rule ID tới bằng chứng
+### 14.1. From rule ID to evidence
 
-Mỗi quy tắc nên nối được tới yêu cầu nghiệp vụ, điểm thực thi, tập kiểm thử và phiên bản triển khai.
+Each rule should trace to business requirements, enforcement points, test suites, and deployed versions.
 
-| Liên kết | Ví dụ minh họa |
+| Link | Illustrative example |
 | --- | --- |
-| Yêu cầu | Người tạo không được tự duyệt yêu cầu hoàn |
-| Rule ID | R-08, policy refund-authz-P3 |
-| Điểm thực thi | Lệnh duyệt tại API và đường quản trị tương ứng |
-| Dữ liệu tin cậy | Chủ thể chuẩn hóa, người tạo, phân công, trạng thái và phiên bản |
-| Kiểm thử | AM-01, AM-04, AM-07 và các ca liên quan |
-| Bằng chứng quyết định | Cho phép hoặc từ chối, rule version và đối tượng |
-| Bằng chứng hiệu lực | Phê duyệt đã commit hoặc xác nhận không tạo hiệu lực trái phép |
+| Requirement | Creator must not self-approve a refund request |
+| Rule ID | R-08, policy `refund-authz-P3` |
+| Enforcement point | Approve command at API and corresponding admin paths |
+| Trusted data | Normalized subject, creator, assignment, state, and version |
+| Tests | AM-01, AM-04, AM-07, and related cases |
+| Decision evidence | Allow or deny, rule version, and object |
+| Effect evidence | Committed approval or confirmation no unauthorized effect occurred |
 
-Các mã là ví dụ, không phải tham chiếu tới code hoặc test đã tồn tại trong một repository cụ thể. Khi dùng thật, liên kết phải mở được và đại diện đúng phiên bản.
+Codes are examples, not references to code or tests existing in a specific repository. In real use, links must resolve and represent the exact version.
 
-### 14.2. Một bản ghi quyết định minh họa
+### 14.2. An illustrative decision record
 
 ```json
 {
@@ -481,46 +481,46 @@ Các mã là ví dụ, không phải tham chiếu tới code hoặc test đã t�
 }
 ```
 
-Đây là dữ liệu tổng hợp. Bản ghi cho biết hệ thống đã ghi một quyết định; nó không tự chứng minh quyết định đó đúng hoặc không có hiệu lực khác xảy ra sau đó. Khi kiểm tra, cần nối tới dữ liệu có thẩm quyền và hiệu lực thực tế.
+This is synthetic data. The record shows the system recorded a decision; it does not by itself prove that the decision was correct or that no other effect occurred afterward. When verifying, link to authoritative data and actual effects.
 
-Lý do nội bộ có thể chi tiết hơn lỗi trả cho người gọi. Không công khai quyền, người tạo hoặc trạng thái của tài nguyên mà người gọi không được biết.
+Internal reasons can be more detailed than errors returned to the caller. Do not expose permissions, creators, or states of resources the caller is not permitted to know.
 
-### 14.3. Bảo vệ tài liệu và dấu vết
+### 14.3. Protecting documentation and audit trails
 
-Không đưa token, khóa ký, dữ liệu thanh toán đầy đủ hoặc payload riêng tư vào ma trận và log. Dùng ID thay thế hoặc tham chiếu có kiểm soát truy cập khi thích hợp; ID thay thế vẫn có thể liên kết được với một người và cần bảo vệ theo mô hình dữ liệu.
+Do not put tokens, signing keys, full payment data, or private payloads into matrices and logs. Use surrogate IDs or access-controlled references where appropriate; surrogate IDs can still link to a person and require protection per the data model.
 
-Ghi nhận cả quyết định và kết quả ở các mốc phù hợp. “Đã cho phép” không có nghĩa transaction đã commit; “đã gọi nhà cung cấp” không có nghĩa hiệu lực ngoài đã thành công.
+Record both decisions and outcomes at appropriate milestones. "Allowed" does not mean the transaction committed; "called provider" does not mean the external effect succeeded.
 
-Một lần từ chối có thể cần dấu vết điều tra dù transaction nghiệp vụ không tạo thay đổi. Cơ chế ghi dấu vết đó phải được thiết kế riêng, không suy ra từ một dòng log đặt trong transaction đã rollback.
+A denial may need an investigation trail even if the business transaction made no changes. That trail-recording mechanism must be designed separately, not inferred from a log line inside a rolled-back transaction.
 
-Thông tin ma trận có thể cần hai mức trình bày: hợp đồng cho bên tích hợp và chi tiết nội bộ cho triển khai, kiểm thử, vận hành. Tập nội dung được công bố phải đủ để dùng đúng API nhưng không làm lộ dữ liệu hoặc căn cứ ngoài quyền.
+Matrix information may need two presentation levels: a contract for integrators and internal details for implementation, testing, and operations. Published content must suffice to use the API correctly without leaking data or out-of-scope grounds.
 
-## 15. Phiên bản, thay đổi và triển khai chính sách
+## 15. Versioning, changes, and policy deployment
 
-Tài liệu cần có chủ sở hữu, phiên bản, trạng thái quyết định và phạm vi môi trường. Phân biệt bản nháp đang thảo luận với chính sách đã được phê duyệt và phiên bản thực sự có hiệu lực.
+Documentation needs an owner, version, decision status, and environment scope. Distinguish drafts under discussion from approved policies and actually effective versions.
 
-Các thay đổi cần xem lại ma trận gồm:
+Changes requiring matrix review include:
 
-- Thêm vai trò, loại tài nguyên, hành động hoặc trường nhạy cảm.
-- Đổi state machine, hạn mức hoặc điều kiện phê duyệt.
-- Thêm batch, export, download, worker hoặc tích hợp.
-- Đổi nguồn danh tính, phân công, cache quyền hoặc cơ chế ủy quyền.
-- Thêm quyền quản trị, đường sửa chữa hoặc ngoại lệ.
-- Đổi định danh thao tác và cơ chế trả kết quả idempotent.
+- Adding roles, resource types, actions, or sensitive fields.
+- Changing state machines, limits, or approval conditions.
+- Adding batches, exports, downloads, workers, or integrations.
+- Changing identity sources, assignments, permission caches, or delegation mechanisms.
+- Adding admin permissions, repair paths, or exceptions.
+- Changing operation identifiers and idempotent result-return mechanisms.
 
-Một thay đổi quyền không chỉ là sửa một ô. Cần xác định tác động tới dữ liệu cũ, phê duyệt đã cấp, job đang chờ, token còn hiệu lực, kết quả đã tạo và công cụ vận hành.
+A permission change is not just editing one cell. Impacts on legacy data, granted approvals, pending jobs, still-valid tokens, generated results, and operational tools must be identified.
 
-Ví dụ, khi siết quy tắc tự duyệt, cần quyết định cách xử lý yêu cầu đã duyệt nhưng chưa thực thi theo quy trình thay đổi. Không để worker cũ và worker mới tự diễn giải khác nhau mà không có hợp đồng chuyển tiếp.
+For instance, when tightening self-approval rules, decide how to handle already-approved yet unexecuted requests under a change workflow. Do not let old and new workers interpret differently without a transition contract.
 
-Khi dùng nhiều phiên bản song song, nêu nơi chọn phiên bản và điều kiện tương thích. Người gọi không được tùy chọn một policy version cũ để lấy quyền rộng hơn chỉ bằng cách gửi trường trong request.
+When running multiple versions concurrently, state where versions are selected and compatibility conditions. Callers must not arbitrarily pick an old policy version to gain broader permissions merely by sending a request field.
 
-Kế hoạch rollback cũng cần xét quyền. Quay về code cũ có thể mở lại đường vượt quyền hoặc diễn giải sai trạng thái do phiên bản mới tạo. Tài liệu và kiểm thử chuyển đổi phải phản ánh rủi ro thực tế đó.
+Rollback plans must consider authorization as well. Reverting to old code can reopen privilege-escalation paths or misinterpret states created by the new version. Transition docs and tests must reflect that real risk.
 
-Sau triển khai, đối chiếu phiên bản tài liệu với policy và cấu hình đang chạy. Test của bản code mới không chứng minh mọi instance đã dùng cùng cấu hình hoặc đường quản trị đã được cập nhật.
+After deployment, reconcile documentation version against running policies and configurations. Tests on the new code do not prove all instances use the same config or that admin paths were updated.
 
-## 16. Mẫu tài liệu có thể dùng lại
+## 16. Reusable documentation template
 
-Một mẫu tối thiểu cho từng hành động:
+A minimal template per action:
 
 ```text
 Action ID and business meaning:
@@ -544,53 +544,53 @@ Positive, negative, boundary and concurrent test references:
 Policy owner, version, deployment scope and change conditions:
 ```
 
-Mẫu là khung hỏi để tạo một hợp đồng đầy đủ. Không cần điền dài ở mọi mục nếu hành động đơn giản, nhưng mục không áp dụng phải được xác nhận có lý do. Không dùng “theo mặc định của hệ thống” khi chưa có nguồn quy tắc được định danh.
+The template is a checklist of questions to build a complete contract. Not every item needs long text if the action is simple, yet non-applicable items must be confirmed with a reason. Do not write "per system default" without an identified rule source.
 
-Với module lớn, có thể tách ma trận khả năng, bảng quy tắc, danh mục trường, state machine và bản đồ kênh. Các phần cần dùng cùng action ID và rule ID để tránh một hành động có nhiều nghĩa khác nhau.
+For large modules, capability matrices, rule tables, field catalogs, state machines, and channel maps can be separated. Sections must share the same action IDs and rule IDs to avoid one action having multiple conflicting meanings.
 
-Tài liệu ngắn vẫn có thể tốt nếu các điều kiện được dẫn tới nguồn rõ ràng và còn đúng phiên bản. Một ma trận rất lớn nhưng đầy ô “có” không giúp người triển khai biết phải kiểm tra object ID hay revision nào.
+Short documentation can still be strong if conditions link to clear, version-accurate sources. A massive matrix full of "yes" cells does not tell implementers which object ID or revision to check.
 
-## 17. Rà soát ma trận bằng tình huống và sai lầm thường gặp
+## 17. Reviewing matrices with scenarios and common mistakes
 
-Một buổi rà soát có thể chọn một thao tác cụ thể rồi lần lượt thay đổi chủ thể, tài nguyên, trường, trạng thái và lịch thực thi. Với mỗi thay đổi, yêu cầu người tham gia chỉ ra quy tắc và bằng chứng cho kết quả.
+A review session can pick a concrete operation and sequentially vary subject, resource, field, state, and execution schedule. For each change, ask participants to point to the rule and evidence for the outcome.
 
-Ví dụ, bắt đầu từ R-08 hợp lệ, sau đó đổi lần lượt sang yêu cầu của chính người duyệt, hồ sơ khác, tenant khác, số tiền vượt hạn mức và nội dung vừa thay đổi. Nếu không thể xác định kết quả từ tài liệu, đó là khoảng trống cần giải quyết trước khi tự triển khai giả định.
+For example, start from a valid R-08, then change sequentially to the approver's own request, another case, another tenant, an amount over limit, and recently edited content. If the outcome cannot be determined from documentation, that is a gap to resolve before implementing assumptions.
 
-Tiếp tục kiểm tra cùng thao tác qua API khác, batch, worker và công cụ vận hành. Rà soát quyền cấp quyền để biết người không đủ quyền có thể tự tạo điều kiện cho mình hay không.
+Continue checking the same operation across other APIs, batches, workers, and operational tools. Review permission-granting rights to see if under-privileged users can create qualifying conditions for themselves.
 
-| Sai lầm | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Correction |
 | --- | --- | --- |
-| Chỉ ghi vai trò nhân với endpoint | Bỏ sót quyền theo đối tượng và hiệu lực thật | Dùng hành động nghiệp vụ, tài nguyên và điều kiện |
-| Ô “admin: tất cả” | Tạo quyền không có giới hạn hoặc căn cứ | Liệt kê hành động quản trị và ngoại lệ cụ thể |
-| Cùng tenant thì cho phép | Bỏ qua chủ sở hữu, phân công hoặc ủy quyền | Ghi quan hệ bắt buộc theo đối tượng |
-| Quyền update bao gồm mọi trường | Có thể sửa trạng thái, người tạo hoặc phê duyệt | Tách tập trường và lệnh nghiệp vụ |
-| Nhiều vai trò tự cộng thành quyền tối cao | Né tách nhiệm vụ | Ghi điều kiện cấm và cách kết hợp quyền |
-| Chỉ kiểm tra lúc mở giao diện | API và worker có thể tạo hiệu lực khác | Ánh xạ mọi kênh tới quy tắc |
-| Phê duyệt không gắn nội dung | Sửa số tiền hoặc người thụ hưởng sau duyệt | Ràng buộc content revision và trường có ý nghĩa |
-| Dùng một revision không rõ nghĩa | Hoặc bỏ lọt cạnh tranh, hoặc làm phê duyệt luôn sai | Phân biệt content revision và row version |
-| Dùng idempotency key như bằng chứng quyền | Lộ kết quả cũ hoặc bỏ kiểm tra truy cập | Ràng buộc phạm vi và quyền đọc kết quả |
-| Không mô tả lỗi nguồn quyền | Dễ cho phép ngoài ý muốn khi phụ thuộc lỗi | Quy định kết quả chưa xác định và phục hồi |
-| Ma trận không có chủ sở hữu hoặc phiên bản | Tài liệu khác hành vi thực tế | Quản lý thay đổi cùng code, policy và cấu hình |
+| Listing only roles crossed with endpoints | Misses object-level permissions and real effects | Use business actions, resources, and conditions |
+| Cell "admin: all" | Creates unbounded or ungrounded permissions | List specific admin actions and exceptions |
+| Allowing whenever tenant matches | Ignores ownership, assignment, or delegation | Specify mandatory object-level relationships |
+| Update permission covers all fields | Can edit state, creator, or approval | Separate field sets and business commands |
+| Multiple roles automatically add up to supreme access | Evades separation of duties | Document prohibitions and permission-combining rules |
+| Checking only when opening UI | APIs and workers can produce different effects | Map every channel to rules |
+| Approval not bound to content | Editing amount or beneficiary post-approval | Bind content revision and meaningful fields |
+| Using one undefined revision | Either misses races or breaks approvals constantly | Distinguish content revision and row version |
+| Using idempotency key as proof of permission | Leaks old outcomes or skips access checks | Bind scope and result-read permissions |
+| Not describing permission-source failures | Risks unintended allow when dependency fails | Define unknown outcomes and recovery |
+| Matrix lacks owner or version | Docs diverge from actual behavior | Manage changes alongside code, policy, and config |
 
-Không sửa tài liệu để hợp thức hóa mọi hành vi production hiện tại. Nếu hành vi trái bất biến đã thống nhất, cần ghi nhận khoảng cách và sửa kiểm soát theo quy trình thích hợp. Nếu nghiệp vụ thật sự thay đổi, cập nhật có chủ đích cùng các tác động liên quan.
+Do not edit documentation just to legitimize all current production behaviors. If behavior violates agreed invariants, record the gap and fix controls through the proper workflow. If the business genuinely changed, update deliberately along with related impacts.
 
-## 18. Danh sách kiểm tra hoàn thiện
+## 18. Completion checklist
 
-- Hành động được định nghĩa theo hiệu lực nghiệp vụ, không chỉ tên HTTP hoặc màn hình.
-- Mỗi hành động xác định tài nguyên, đối tượng liên quan và nguồn dữ liệu tin cậy.
-- Vai trò chỉ mở khả năng xét quyền; phạm vi tenant và quan hệ vẫn được kiểm tra.
-- Có tập trường đọc, tập trường ghi và thuộc tính do server quản lý.
-- Có trạng thái nguồn, chuyển đổi, tiền điều kiện và bất biến tổng hợp.
-- Điều kiện tách nhiệm vụ, hạn mức và cách kết hợp nhiều vai trò được ghi rõ.
-- Phê duyệt gắn với nội dung cụ thể và có điều kiện hiệu lực được định nghĩa.
-- Content revision và row version có ý nghĩa riêng trong từng bước.
-- API, danh sách, batch, worker, export, download và đường quản trị có ánh xạ phù hợp.
-- Thời điểm đánh giá, cache và cửa sổ thu hồi quyền được công bố đúng khả năng thực tế.
-- Cạnh tranh, transaction và ranh giới dịch vụ ngoài không bị mô tả quá mức bảo đảm.
-- Retry và idempotency không tạo đường bỏ qua quyền hoặc thêm hiệu lực.
-- Quyền cấp quyền, thay đổi quan hệ và ngoại lệ không bị để ngoài mô hình.
-- Có ca hợp lệ, vượt quyền, biên, lỗi phụ thuộc và cạnh tranh từ từng quy tắc.
-- Quyết định và hiệu lực truy được tới đúng phiên bản, môi trường và bằng chứng.
-- Có người sở hữu, điều kiện cập nhật và cách xử lý công việc trong giai đoạn chuyển đổi.
+- Actions are defined by business effects, not just HTTP verbs or screen names.
+- Each action identifies resources, related objects, and trusted data sources.
+- Roles only unlock permission evaluation; tenant scopes and relationships are still checked.
+- Read field sets, write field sets, and server-managed attributes exist.
+- Source states, transitions, preconditions, and aggregate invariants are specified.
+- Separation of duties, limits, and multi-role combination rules are explicitly written.
+- Approvals bind to specific content and have defined validity conditions.
+- Content revision and row version have distinct meanings at each step.
+- APIs, lists, batches, workers, exports, downloads, and admin paths have proper mappings.
+- Evaluation timing, caching, and revocation windows are stated per actual capability.
+- Concurrency, transactions, and external-service boundaries are not over-promised.
+- Retries and idempotency create no permission-bypass paths or extra effects.
+- Permission-granting rights, relationship changes, and exceptions are not left outside the model.
+- Valid, privilege-escalation, boundary, dependency-failure, and concurrency cases derive from each rule.
+- Decisions and effects trace to exact versions, environments, and evidence.
+- Owners, update triggers, and handling of in-flight work during transitions exist.
 
-Ma trận phân quyền hữu ích khi người phát triển, người kiểm thử và người vận hành có thể đi từ một thao tác cụ thể tới cùng một kết luận có căn cứ. Nó cần làm rõ giới hạn quyền và các bất biến phải giữ, đủ chi tiết để phát hiện đường đi vòng quanh kiểm soát thay vì chỉ liệt kê ai có vai trò nào.
+An authorization matrix is useful when developers, testers, and operators can go from a concrete operation to the same grounded conclusion. It must clarify permission boundaries and invariants to uphold, detailed enough to catch control-bypass paths rather than merely listing who holds which role.

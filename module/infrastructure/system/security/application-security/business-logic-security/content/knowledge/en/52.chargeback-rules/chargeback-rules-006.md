@@ -1,126 +1,126 @@
-# Chargeback notification: tiếp nhận đúng nguồn, cập nhật đúng hồ sơ và cảnh báo đúng người
+# Chargeback Notification: Receiving from the Right Source, Updating the Right Case, and Alerting the Right People
 
-## 1. Thông báo chargeback là đầu vào cần được kiểm tra
+## 1. Chargeback Notifications Are Inputs That Must Be Verified
 
-Trong chương Chargeback Rules, **chargeback notification** là thông tin về một vụ việc tranh chấp hoặc chargeback do nguồn thanh toán gửi tới, và các cảnh báo mà hệ thống tạo ra để người có trách nhiệm xử lý. Hai chiều này cần được thiết kế riêng: nhận một webhook không đồng nghĩa đã áp dụng nghiệp vụ, còn gửi email không đồng nghĩa đã phản hồi vụ việc cho nhà cung cấp.
+In the Chargeback Rules chapter, a **chargeback notification** refers both to information about a dispute or chargeback event sent by a payment source, and to the alerts the system generates for responsible people to handle. These two directions must be designed separately: receiving a webhook does not mean business state has been applied, and sending an email does not mean the case has been responded to at the provider.
 
-Một chargeback liên quan đến quy trình tranh chấp qua hệ thống thanh toán, khác với refund chủ động do người bán thực hiện. Nhà cung cấp có thể có nhiều loại thông báo, giai đoạn và tác động số dư khác nhau. Không coi mọi cảnh báo gian lận, yêu cầu thông tin hoặc dispute mới đều là một khoản mất tiền cuối cùng.
+A chargeback involves a dispute process through the payment network, distinct from a proactive refund issued by the merchant. Providers may have many notification types, stages, and balance impacts. Do not treat every fraud warning, information request, or new dispute as a final monetary loss.
 
-Ví dụ, một webhook báo hồ sơ đang cần phản hồi cho giao dịch 1.000.000 VND. Nếu hệ thống lập tức vừa ghi mất toàn bộ tiền, vừa hoàn thêm cho khách, vừa hủy đơn đã giao thì một thông báo đã kích hoạt nhiều hiệu ứng không có đủ căn cứ. Ngược lại, nếu chỉ ghi log mà không tạo công việc và theo dõi thời hạn, hồ sơ có thể không được xử lý kịp.
+For example, suppose a webhook reports a case needing a response for a 1,000,000 VND transaction. If the system immediately records a full loss of funds, issues an extra refund to the customer, and cancels an already delivered order, a single notification has triggered multiple unsubstantiated effects. Conversely, if it merely writes a log without creating tasks and tracking deadlines, the case may miss its response window.
 
-Mục tiêu bài học là bảo vệ luồng thông báo bằng business invariants, state machine, quyền theo đối tượng, transaction, idempotency và kiểm thử tình huống tấn công logic. Bài không giả định một bộ trạng thái, thời hạn hoặc cách tính phí chung cho mọi nhà cung cấp; adapter phải diễn giải theo hợp đồng tích hợp thực tế.
+The goal of this lesson is to protect the notification flow using business invariants, state machines, object-level authorization, transactions, idempotency, and logic abuse testing. This lesson does not assume a single universal set of states, deadlines, or fee models across all providers; adapters must interpret events according to the actual integration contract.
 
-## 2. Những bất biến cần giữ
+## 2. Invariants to Preserve
 
-### 2.1. Đúng nguồn và đúng đối tượng
+### 2.1. Right Source and Right Object
 
-- Nguồn gửi được xác thực theo cơ chế của tài khoản tích hợp tương ứng.
-- Provider account, môi trường, dispute và giao dịch nguồn được ánh xạ tới đúng tenant và phạm vi nghiệp vụ.
-- Không dùng tenantId, orderId, người nhận email hoặc URL trong payload làm thẩm quyền truy cập tùy ý.
-- Một người chỉ được xem hoặc xử lý hồ sơ, bằng chứng và cảnh báo trong phạm vi được phép.
+- The sender is authenticated according to the mechanism of the corresponding integration account.
+- Provider account, environment, dispute, and source transaction are mapped to the correct tenant and business scope.
+- Do not use `tenantId`, `orderId`, email recipients, or URLs in the payload as arbitrary access authority.
+- A user may only view or handle cases, evidence, and alerts within their permitted scope.
 
-### 2.2. Đúng ngữ nghĩa của quyết định
+### 2.2. Accurate Decision Semantics
 
-- Sự kiện nguồn được phân biệt với trạng thái case mà hệ thống chấp nhận.
-- Trạng thái case được phân biệt với hiệu ứng tiền và với trạng thái giao hàng/order.
-- Thông báo đến lặp không tạo thêm case, khoản ghi tiền hoặc công việc trùng cho cùng ý nghĩa nghiệp vụ.
-- Sự kiện cũ không được ghi đè dữ kiện mới chỉ vì nó được giao đến sau.
-- Đã gửi cảnh báo không đồng nghĩa đã nộp bằng chứng, đã được nguồn tiếp nhận hoặc đã giải quyết tranh chấp.
+- Source events are distinguished from the case state accepted by the system.
+- Case state is distinguished from monetary effects and from delivery/order state.
+- Duplicate notifications do not create additional cases, ledger entries, or duplicate tasks for the same business meaning.
+- Stale events must not overwrite newer facts simply because they arrive later.
+- Having sent an alert does not mean evidence was submitted, accepted by the source, or the dispute was resolved.
 
-### 2.3. Đúng thời hạn và đúng hiệu ứng
+### 2.3. Accurate Deadlines and Effects
 
-- Hạn phản hồi lấy từ dữ kiện nguồn có thẩm quyền và được lưu cùng nguồn/revision; không tự đặt một số ngày cố định cho mọi case.
-- Cảnh báo và công việc được tạo bền cùng quyết định local qua transaction/outbox phù hợp.
-- Chỉ ghi hiệu ứng tiền khi có căn cứ tài chính đã được xác minh, không suy ra chỉ từ tên notification.
-- Refund, giải phóng khoản giữ, khóa chức năng hoặc xử lý đơn hàng phải đi qua chính sách riêng, không được bỏ qua bước phê duyệt chỉ vì đã có webhook chargeback.
+- Response deadlines come from authoritative source facts and are stored alongside source/revision metadata; do not hardcode a fixed number of days for every case.
+- Alerts and tasks are created durably alongside the local decision via appropriate transaction/outbox mechanisms.
+- Record monetary effects only when verified financial grounds exist, not inferred solely from notification names.
+- Refunds, hold releases, feature locks, or order handling must pass through separate policies rather than bypassing approval steps simply because a chargeback webhook arrived.
 
-## 3. Tách ba vòng đời thường bị gộp nhầm
+## 3. Separating Three Lifecycles Commonly Conflated
 
-| Vòng đời | Trạng thái minh họa | Câu hỏi được trả lời |
+| Lifecycle | Illustrative States | Questions Answered |
 |---|---|---|
-| Tiếp nhận sự kiện | Received, verified, applied, quarantined, retryable | Thông báo đã được lưu và xử lý đến đâu? |
-| Chargeback/dispute case | Open, action required, under review, outcome recorded | Hồ sơ cần hành động gì và nguồn đã kết luận gì? |
-| Cảnh báo/công việc nội bộ | Planned, queued, accepted by channel, delivery unknown, acknowledged | Ai đã được cảnh báo, kênh đã nhận hay người phụ trách đã nhận việc? |
+| Event ingestion | Received, verified, applied, quarantined, retryable | How far has the notification been persisted and processed? |
+| Chargeback/dispute case | Open, action required, under review, outcome recorded | What action does the case need and what has the source concluded? |
+| Internal alerts/tasks | Planned, queued, accepted by channel, delivery unknown, acknowledged | Who was alerted, did the channel accept it, or did an owner acknowledge the task? |
 
-Các tên trạng thái chỉ mang tính minh họa. Chúng không phải ánh xạ bắt buộc cho mọi API thanh toán.
+State names are illustrative only. They are not mandatory mappings for every payment API.
 
 ```mermaid
 flowchart TD
-    A[Thông báo từ nhà cung cấp] --> B[Xác thực và lưu receipt]
-    B --> C[Đối chiếu account, dispute và payment]
-    C --> D{Đủ căn cứ áp dụng?}
-    D -->|Có| E[Cập nhật case theo trạng thái và version nguồn]
-    D -->|Không| F[Giữ dữ kiện và tạo công việc đối soát]
-    E --> G[Áp dụng hiệu ứng tiền đã xác minh nếu có]
-    G --> H[Ghi audit và outbox trong transaction local]
-    H --> I[Tạo cảnh báo hoặc công việc cho người có quyền]
+    A[Notification from provider] --> B[Verify and persist receipt]
+    B --> C[Reconcile account, dispute, and payment]
+    C --> D{Sufficient grounds to apply?}
+    D -->|Yes| E[Update case per source state and version]
+    D -->|No| F[Retain facts and create reconciliation task]
+    E --> G[Apply verified monetary effects if any]
+    G --> H[Write audit and outbox in local transaction]
+    H --> I[Create alert or task for authorized recipients]
 ```
 
-Một case có thể được mở mà chưa có hiệu ứng tiền được xác minh. Một hiệu ứng ghi nợ hoặc ghi có có thể đến qua dữ kiện khác với sự kiện thay đổi case. Một email có thể thất bại dù case đã được cập nhật đúng. Mô hình dữ liệu cần giữ được từng sự thật đó.
+A case may open without a verified monetary effect yet. A debit or credit effect may arrive via a different event than the case state transition event. An email may fail even though the case was updated properly. The data model must preserve each of those facts independently.
 
-## 4. Xác thực thông báo ở ranh giới tích hợp
+## 4. Authenticating Notifications at the Integration Boundary
 
-### 4.1. Kiểm tra theo hợp đồng nguồn, không tự nghĩ ra giao thức chữ ký
+### 4.1. Verify Per Source Contract, Do Not Invent a Signature Protocol
 
-Webhook cần được kiểm tra bằng cơ chế được nhà cung cấp hỗ trợ: chữ ký trên đúng dữ liệu, danh tính kết nối hoặc cơ chế xác thực phù hợp. Nếu chữ ký dựa trên raw request body, việc parse rồi serialize JSON lại có thể thay đổi dãy byte và làm sai phép xác minh.
+Webhooks must be verified using mechanisms supported by the provider: signatures over exact payloads, connection identity, or appropriate authentication mechanisms. If signatures are computed over the raw request body, parsing and re-serializing JSON can alter byte sequences and break verification.
 
-Khóa hoặc cấu hình xác minh phải thuộc đúng endpoint/account/môi trường. Không lấy một key identifier tùy ý từ payload rồi tải khóa từ một URL không được tin cậy. Việc chuyển khóa cần có quy trình và lưu tham chiếu xác minh cần thiết, không ghi secret vào audit.
+Verification keys or configs must belong to the exact endpoint/account/environment. Do not take an arbitrary key identifier from the payload and fetch keys from an untrusted URL. Key rotation needs a defined process and must record necessary verification references without writing secrets to audit logs.
 
-Các giới hạn như kích thước body, kiểu nội dung và schema giúp kiểm soát đầu vào nhưng không thay thế xác thực nguồn. IP hoặc tên sự kiện trong payload cũng không tự là bằng chứng thẩm quyền.
+Limits such as body size, content type, and schema help control inputs but do not replace source authentication. IP addresses or event names inside payloads are likewise not proof of authority on their own.
 
-### 4.2. Chống phát lại không thay thế deduplication nghiệp vụ
+### 4.2. Replay Protection Does Not Replace Business Deduplication
 
-Nếu giao thức có timestamp được ký, kiểm tra độ mới theo chính timestamp và quy tắc của giao thức đó. Không dùng `sourceOccurredAt` của case như một giới hạn tùy ý để bỏ mọi thông báo cũ: một sự kiện nghiệp vụ có thể được gửi lại hợp lệ sau thời gian trễ.
+If the protocol includes a signed timestamp, check freshness using that exact timestamp and the protocol's rules. Do not use the case's `sourceOccurredAt` as an arbitrary cutoff to drop all older notifications: a valid business event may be legitimately redelivered after a delay.
 
-Ngay cả một lần giao webhook hợp lệ cũng có thể lặp. Cần định danh sự kiện ở đúng phạm vi provider account/môi trường và cơ chế chống hiệu ứng trùng tại tầng nghiệp vụ.
+Even a single valid webhook delivery can be duplicated. Events must be identified within the proper provider account/environment scope, combined with business-layer mechanisms preventing duplicate effects.
 
-Nếu cùng event ID nhưng nội dung hoặc fingerprint khác, không âm thầm ghi đè receipt cũ. Đây có thể là thay đổi nguồn theo hợp đồng cần đánh giá hoặc một xung đột bảo mật cần đối soát; không mặc định là duplicate vô hại.
+If the same event ID arrives with different content or fingerprint, do not silently overwrite the old receipt. This could be a contract-defined source update needing evaluation or a security conflict needing reconciliation; do not assume it is a harmless duplicate.
 
-### 4.3. Không tin metadata để mở rộng quyền
+### 4.3. Do Not Trust Metadata to Expand Privileges
 
-Metadata hoặc tham chiếu merchant có thể hỗ trợ liên kết, nhưng quan hệ account–payment–tenant phải được kiểm tra với dữ liệu đã tạo khi tích hợp. Một webhook được ký bởi account A không được sửa giao dịch của account B chỉ vì payload chứa ID của B.
+Metadata or merchant references may assist linking, but the account–payment–tenant relationship must be verified against data created during integration. A webhook signed by account A must not modify account B's transactions merely because the payload contains B's ID.
 
-Nếu cần truy vấn thêm dữ kiện, gọi API đã cấu hình cho account nguồn và ID được kiểm tra. Không truy cập một `callbackUrl`, `evidenceUrl` hoặc endpoint tùy ý từ payload để lấy “chi tiết hồ sơ”. Việc đó có thể tạo một đường truy cập mạng ngoài phạm vi dự kiến.
+If additional facts must be queried, call the configured API for the source account and verified IDs. Do not fetch an arbitrary `callbackUrl`, `evidenceUrl`, or endpoint from the payload to retrieve "case details." Doing so can open an unintended outbound network path.
 
-## 5. Lưu receipt bền trước khi xác nhận đã tiếp nhận
+## 5. Persist a Durable Receipt Before Acknowledging Acceptance
 
-Endpoint webhook nên tách việc tiếp nhận khỏi công việc xử lý dài. Một hợp đồng tiếp nhận có thể là:
+The webhook endpoint should separate ingestion from long-running processing. An ingestion contract might be:
 
 ```text
-Nhận body và metadata giao nhận
-  → kiểm tra giới hạn đầu vào và xác thực nguồn
-  → kiểm tra cấu trúc tối thiểu theo schema được hỗ trợ
-  → insert hoặc nhận diện receipt đã có bằng unique phù hợp
-  → commit dữ liệu tiếp nhận cần thiết
-  → phản hồi đã tiếp nhận theo hợp đồng nhà cung cấp
-  → worker xử lý receipt trong nền
+Receive body and delivery metadata
+  -> check input limits and authenticate source
+  -> check minimum structure per supported schema
+  -> insert or identify existing receipt via appropriate unique constraint
+  -> commit required ingestion data
+  -> respond accepted per provider contract
+  -> worker processes receipt in background
 ```
 
-Phản hồi thành công ở bước này có nghĩa hệ thống đã nhận trách nhiệm xử lý bền, không có nghĩa đã chấp nhận kết luận nghiệp vụ. Nếu không lưu được receipt hoặc ý định xử lý bền, không trả thành công như thể mọi thứ đã an toàn chỉ để giảm số lần provider gửi lại.
+A successful response at this step means the system has taken durable responsibility for processing, not that it has accepted the business conclusion. If the receipt or durable processing intent cannot be saved, do not return success as if everything were safe just to reduce provider retries.
 
-Thông báo đã xác thực nhưng chưa ánh xạ được payment cần trạng thái chờ/đối soát, tham chiếu điều tra và cảnh báo phù hợp. Không xóa nó như dữ liệu không quan trọng. Cũng không trả lỗi vô hạn cho một sự kiện đã giữ bền nhưng không thể tự sửa, nếu hợp đồng tích hợp cho phép tiếp nhận rồi xử lý ngoại lệ.
+Verified notifications that cannot yet map to a payment need a pending/reconciliation state, investigation reference, and appropriate alert. Do not discard them as unimportant data. Also do not fail indefinitely on a durably stored event that cannot self-heal, if the integration contract allows accepting and handling exceptions out-of-band.
 
-Raw payload có thể chứa dữ liệu nhạy cảm. Nếu cần lưu để đối chiếu, phải giới hạn quyền, thời hạn và phạm vi nội dung theo thiết kế. Audit thường chỉ cần receipt ID, thông tin xác minh và các trường nghiệp vụ đã chuẩn hóa; không sao chép toàn bộ webhook vào mọi log và message.
+Raw payloads may contain sensitive data. If stored for reconciliation, restrict access, retention, and scope by design. Audit logs typically only need the receipt ID, verification details, and normalized business fields; avoid copying entire webhooks into every log and message.
 
-## 6. Chuẩn hóa và ánh xạ vào case nội bộ
+## 6. Normalizing and Mapping to Internal Cases
 
-### 6.1. Định danh theo đúng phạm vi
+### 6.1. Identifiers Within Proper Scope
 
-| Định danh | Phạm vi cần xét | Không được nhầm với |
+| Identifier | Scope to Consider | Must Not Be Confused With |
 |---|---|---|
-| Provider event ID | Nhà cung cấp, account, môi trường theo hợp đồng | ID chargeback case hoặc hiệu ứng tiền |
-| Provider dispute ID | Account/môi trường và đối tượng dispute | Order ID hoặc một case mới sau mỗi webhook |
-| Provider payment/capture ID | Giao dịch nguồn thuộc account đã xác thực | ID do client tự khai để được truy cập |
-| Financial effect ID | Dòng ghi nợ, ghi có hoặc phí được nguồn xác nhận | Amount của một notification trạng thái |
-| Internal case ID | Case nội bộ gắn với mapping được kiểm tra | Quyền đọc case cho mọi người biết ID |
+| Provider event ID | Provider, account, environment per contract | Chargeback case ID or monetary effect |
+| Provider dispute ID | Account/environment and dispute object | Order ID or a brand-new case on every webhook |
+| Provider payment/capture ID | Source transaction belonging to verified account | Client-declared ID granting access |
+| Financial effect ID | Debit, credit, or fee line confirmed by source | Amount on a status notification |
+| Internal case ID | Internal case bound to verified mapping | Read permission for anyone knowing the ID |
 
-Một payment có thể liên quan nhiều sự kiện và có thể có nhiều vụ việc/phạm vi theo hợp đồng nguồn. Không đặt unique chỉ theo payment ID rồi mặc định mọi thông báo sau đều là bản sao của case đầu tiên.
+A payment may involve multiple events and may have multiple cases/scopes per source contract. Do not place a unique constraint solely on payment ID and assume every subsequent notification duplicates the first case.
 
-Trong mô hình nền tảng hoặc marketplace, giao dịch nguồn còn có thể cần phân bổ tới đúng phần trách nhiệm của từng bên. Không thông báo toàn bộ dữ liệu của một payment cho mọi tenant có liên quan gián tiếp.
+In platform or marketplace models, a source transaction may also require attributing responsibility to specific parties. Do not broadcast all data of a payment to every indirectly related tenant.
 
-### 6.2. Envelope nội bộ sau xác thực
+### 6.2. Internal Envelope After Verification
 
-Ví dụ sau là dữ kiện đã chuẩn hóa bởi adapter, không phải schema webhook chung của một nhà cung cấp cụ thể. Những trường trong `verifiedSource` phải do lớp tích hợp đáng tin xây dựng, không phải cờ client tự khai.
+The following example shows facts normalized by an adapter, not a universal webhook schema for a specific provider. Fields inside `verifiedSource` must be populated by a trusted integration layer, never client-supplied flags.
 
 ```json
 {
@@ -146,13 +146,13 @@ Ví dụ sau là dữ kiện đã chuẩn hóa bởi adapter, không phải sche
 }
 ```
 
-Amount, revision và thời gian chỉ là dữ liệu minh họa. Có `disputedPrincipal` 400.000 VND và chưa có financial effect reference không có nghĩa hệ thống được tự ghi một khoản ghi nợ 400.000 VND. Nó cho biết phạm vi được nguồn báo về case, còn hiệu ứng tiền cần căn cứ tương ứng.
+Amounts, revisions, and timestamps are illustrative data only. Having a `disputedPrincipal` of 400,000 VND and no financial effect reference does not mean the system may automatically record a 400,000 VND debit. It indicates the case scope reported by the source, whereas monetary effects require corresponding grounds.
 
-Không phải nguồn nào cũng có revision có thứ tự hoặc cùng cách biểu diễn deadline. Khi không có, adapter phải dùng khả năng truy vấn/đối soát và quy tắc chuyển trạng thái phù hợp; không tự so chuỗi revision hoặc timestamp để giả định đó là thứ tự chuẩn.
+Not every source provides ordered revisions or identical deadline representations. When absent, adapters must use appropriate query/reconciliation capabilities and state transition rules; do not naively compare revision strings or timestamps assuming canonical ordering.
 
-## 7. Áp dụng case, audit và outbox trong ranh giới nhất quán
+## 7. Applying Case, Audit, and Outbox Within a Consistency Boundary
 
-Đoạn Java sau là mã mô tả các cổng nghiệp vụ, không phải một lớp có thể biên dịch độc lập. Ví dụ giả định receipt, case, các bản ghi hiệu ứng tiền local, restriction, audit và outbox cùng database. Các truy vấn mạng cần bổ sung dữ kiện nguồn phải nằm trong giao thức chuẩn bị riêng, không giữ transaction mở để chờ provider.
+The following Java snippet illustrates business ports, not a standalone compilable class. The example assumes receipts, cases, local monetary effect records, restrictions, audits, and outbox share the same database. Network queries needed to enrich source facts must live in a separate preparation protocol rather than holding a transaction open waiting on the provider.
 
 ```java
 ProcessResult processChargebackNotification(ReceiptId receiptId) {
@@ -207,174 +207,174 @@ ProcessResult processChargebackNotification(ReceiptId receiptId) {
 }
 ```
 
-Những điều kiện cần bảo đảm:
+Conditions that must be ensured:
 
-- `lockVerifiedReceipt` chỉ chọn dữ kiện đã đi qua xác thực; tên kiểu dữ liệu hoặc cờ `verified` không tự tạo ranh giới bảo mật.
-- `lockOrCreateBySourceIdentity` có ràng buộc unique và xử lý cạnh tranh thật, không chỉ SELECT rồi INSERT mà không bảo vệ.
-- Case được tạo/đọc trong phạm vi mapping đã kiểm tra; payload không tự chọn tenant.
-- `applyWithExpectedVersion` kiểm tra cập nhật thành công và rollback khi xung đột. Mọi đường cập nhật case phải tuân theo cùng giao thức.
-- Dữ kiện tài chính và trạng thái case được đánh giá riêng: một sự kiện cũ về case vẫn có thể mang tham chiếu tới một hiệu ứng tiền chưa được ghi nhận.
-- `applyVerifiedEffectsOnce` dùng định danh hiệu ứng nguồn đúng phạm vi và không ghi tiền chỉ từ tên sự kiện hoặc amount của case.
-- Nhánh quarantine giữ receipt và tạo công việc bền. Khi có thêm căn cứ, quy trình review có thể đưa receipt trở lại xử lý có kiểm soát; không sửa nguồn để giả vờ mapping ban đầu đã đúng.
-- Lỗi ghi case, audit, restriction hoặc outbox trong phạm vi local đã chọn phải rollback lần áp dụng đó. Receipt đã lưu bền vẫn có thể được xử lý lại.
+- `lockVerifiedReceipt` selects only records that passed verification; type names or `verified` flags do not create security boundaries on their own.
+- `lockOrCreateBySourceIdentity` enforces unique constraints and handles real concurrency rather than unprotected SELECT-then-INSERT.
+- The case is created/read within the verified mapping scope; payloads do not self-select tenants.
+- `applyWithExpectedVersion` verifies the update succeeded and rolls back on conflict. Every case update path must follow the same protocol.
+- Financial facts and case states are evaluated separately: a stale case event may still carry a reference to an unrecorded monetary effect.
+- `applyVerifiedEffectsOnce` uses properly scoped source effect identifiers and does not book money solely from event names or case amounts.
+- The quarantine branch retains the receipt and creates a durable task. Once additional grounds arrive, a review workflow can reintroduce the receipt into controlled processing; do not alter source records to pretend the initial mapping was right.
+- Failures writing case, audit, restriction, or outbox within the chosen local scope must roll back that application attempt. The durably saved receipt remains eligible for reprocessing.
 
-Nếu ledger hoặc risk service thuộc hệ thống khác, dùng sự kiện/giao thức phối hợp rõ ràng. Transaction local không bao trùm được các hiệu ứng ở dịch vụ độc lập.
+If the ledger or risk service resides in another system, use explicit events/coordination protocols. Local transactions cannot span effects in independent services.
 
-## 8. Trạng thái chargeback không phải phép tính tiền
+## 8. Chargeback State Is Not Monetary Arithmetic
 
-Giả sử capture gốc đã thu 1.000.000 VND và case có disputed principal 400.000 VND:
+Suppose the original capture collected 1,000,000 VND and the case has a disputed principal of 400,000 VND:
 
 ```text
-Thông báo case cần phản hồi:
-    cập nhật công việc và deadline theo nguồn
-    chưa tự suy ra có dòng ghi nợ
+Notification that case requires response:
+    update task and deadline per source
+    do not infer a debit entry yet
 
-Nguồn xác nhận balance effect ghi nợ 400.000 VND:
-    ghi đúng hiệu ứng nguồn đó một lần
+Source confirms 400,000 VND debit balance effect:
+    record that exact source effect once
 
-Thông báo case được kết luận bất lợi:
-    cập nhật outcome của case
-    không tự ghi nợ thêm 400.000 VND nếu đó vẫn là cùng hiệu ứng đã ghi
+Notification that case concluded unfavorably:
+    update case outcome
+    do not debit an additional 400,000 VND if it remains the same already-recorded effect
 ```
 
-Nếu sau đó có ghi có, đảo khoản giữ hoặc phí liên quan, ghi từng hiệu ứng được nguồn xác nhận với định danh và tiền tệ riêng. Không mặc định kết luận thuận lợi luôn hoàn lại mọi khoản phí hoặc luôn tạo cùng một dòng tiền theo mọi hợp đồng.
+If credits, hold reversals, or related fees follow later, record each source-confirmed effect with its own identifier and currency. Do not assume a favorable outcome always refunds all fees or always produces identical cash flows across all contracts.
 
-Tương tự, không cộng trực tiếp amount tranh chấp theo tiền tệ giao dịch với phí hoặc dòng quyết toán theo tiền tệ khác. Cần lưu đơn vị, tiền tệ, loại hiệu ứng và quy tắc chuyển đổi nếu thực sự có chuyển đổi.
+Similarly, do not directly add a disputed amount in transaction currency with fees or settlement entries in another currency. Store units, currencies, effect types, and conversion rules if conversion actually occurs.
 
-### Phối hợp với refund và các khoản giữ
+### Coordinating with Refunds and Holds
 
-Case mới có thể dẫn tới một restriction hoặc khoản giữ theo chính sách để ngăn xử lý tiền chồng lặp. Khoản giữ chính sách không phải dòng tiền đã mất. Khi có dữ kiện ghi nợ thực tế, phải chuyển hoặc tính lại phần giữ theo quy tắc không đếm trùng cùng một rủi ro hai lần.
+A new case may trigger a policy-based restriction or hold to prevent overlapping monetary actions. A policy hold is not lost funds. When actual debit facts arrive, transition or recalculate holds under rules that avoid double-counting the same risk twice.
 
-Một refund đang xử lý cũng có thể đã hoặc sẽ hoàn tiền. Không tự hoàn thêm vì nhận chargeback notification, cũng không giải phóng refund reservation đang chưa rõ chỉ để số dư có vẻ hợp lý. Cần đối soát giao dịch gốc, các refund và hiệu ứng chargeback theo phạm vi liên quan.
+An in-flight refund may also have refunded or be about to refund funds. Do not automatically issue another refund upon receiving a chargeback notification, nor release an unresolved refund reservation solely to make balances look tidy. Reconcile the original transaction, refunds, and chargeback effects within the relevant scope.
 
-Nếu hiệu ứng tiền thực tế đến mà mâu thuẫn với dự kiến local, giữ sự thật nguồn và tạo hồ sơ xử lý. Không bỏ giao dịch hoặc sửa capture gốc chỉ để ép một công thức số dư luôn đúng.
+If an actual monetary effect arrives contradicting local expectations, preserve the source truth and create a handling record. Do not drop transactions or mutate original captures just to force a balance formula to hold.
 
-Lịch sử đã capture, đã giao hàng hoặc đã refund vẫn cần được giữ. Case mới không phải lý do đổi toàn bộ lịch sử order thành “chưa từng thanh toán” hoặc tự hủy một đơn đã hoàn tất.
+Capture, delivery, and refund history must remain intact. A new case is not a reason to rewrite an order's entire history as "never paid" or automatically cancel a completed order.
 
-## 9. Sự kiện lặp, đảo thứ tự và phiên xử lý tiếp theo
+## 9. Duplicate Events, Out-of-Order Delivery, and Subsequent Rounds
 
-### 9.1. Nhiều lớp định danh, nhiều loại duplicate
+### 9.1. Multiple Identifier Layers, Multiple Duplicate Types
 
-| Hiện tượng | Cách xử lý |
+| Phenomenon | Handling Approach |
 |---|---|
-| Cùng event ID và cùng nội dung trong phạm vi nguồn | Trả kết quả tiếp nhận/xử lý đã lưu, không tạo lại hiệu ứng |
-| Hai event ID khác nhau nói về cùng case state | Lưu các quan sát cần thiết; chỉ thực hiện thay đổi hoặc cảnh báo mới khi có ý nghĩa |
-| Hai thông báo cùng một financial effect | Ledger deduplicate theo định danh hiệu ứng, không chỉ theo event ID |
-| Cùng ID nhưng nội dung xung đột | Giữ căn cứ và đưa vào đánh giá theo hợp đồng, không ghi đè yên lặng |
-| Case cũ có vòng xử lý mới theo nguồn | Nhận diện đúng phase/revision/round nếu có, không mặc định mọi cập nhật sau đóng đều vô hiệu |
+| Same event ID and same content within source scope | Return saved ingestion/processing result, do not recreate effects |
+| Two different event IDs describing the same case state | Record necessary observations; execute new changes or alerts only when meaningful |
+| Two notifications referencing the same financial effect | Ledger deduplicates by effect identifier, not solely by event ID |
+| Same ID with conflicting content | Preserve evidence and route to contract-based evaluation, do not silently overwrite |
+| Old case enters a new round per source | Recognize phase/revision/round if present; do not assume all post-closure updates are invalid |
 
-Unique theo event ID không ngăn hai message khác ID cùng tạo hai ticket hoặc hai dòng tiền cho một hiệu ứng. Ngược lại, unique theo payment ID có thể làm mất một case hợp lệ khác.
+Uniqueness by event ID does not prevent two differently-ID'd messages from creating two tickets or two ledger entries for one effect. Conversely, uniqueness by payment ID can drop another legitimate case.
 
-### 9.2. Không dùng thời điểm đến làm quyền ghi đè
+### 9.2. Do Not Use Arrival Time as Overwrite Authority
 
-Nếu provider hỗ trợ sequence/revision có thứ tự, kiểm tra trong đúng phạm vi đối tượng theo hợp đồng. Nếu không, có thể cần truy vấn trạng thái chuẩn, đối chiếu dữ kiện hiện có và áp dụng các chuyển trạng thái được phép.
+If the provider supports ordered sequences/revisions, verify them within the contract-defined object scope. Otherwise, query canonical state, reconcile existing facts, and apply permitted transitions.
 
-Một notification cũ được giao lại sau kết luận mới có thể được lưu như quan sát nhưng không làm case quay về trạng thái cũ. Tuy nhiên, không được bỏ luôn mọi financial reference kèm theo chỉ vì nhánh cập nhật trạng thái bị coi là cũ.
+A stale notification delivered after a newer conclusion may be stored as an observation without reverting the case to an old state. However, do not discard accompanying financial references simply because the state-update branch was deemed stale.
 
-Một case đóng rồi mở lại hoặc bước xử lý tiếp theo phải theo khả năng thật của nguồn. Không tự đặt “CLOSED là không bao giờ thay đổi nữa” cho mọi hệ thống, cũng không cho bất kỳ payload mới nào mở lại case mà không kiểm tra.
+Reopening a closed case or entering subsequent steps must follow actual source capabilities. Do not hardcode "CLOSED never changes again" across all systems, nor allow arbitrary new payloads to reopen cases unchecked.
 
-### 9.3. Nhiều worker cùng áp dụng
+### 9.3. Concurrent Workers Applying Updates
 
-Khóa case hoặc optimistic locking bảo vệ quyết định local; unique bảo vệ receipt, source identity và financial effect. Worker thua xung đột phải đọc lại/đánh giá theo giao thức, không bỏ điều kiện version để cập nhật cho bằng được.
+Case locks or optimistic locking protect local decisions; unique constraints protect receipts, source identities, and financial effects. Workers losing a conflict must re-read/re-evaluate per protocol rather than stripping version conditions to force an update.
 
-Tác động bên ngoài như tạo ticket hoặc gửi thông báo dùng outbox và định danh thông báo ổn định. Việc cùng một receipt được xử lý lại không được sinh thêm command hoàn tiền hoặc một công việc xử lý mới độc lập.
+External side effects such as creating tickets or sending notifications use an outbox and stable notification identifiers. Reprocessing the same receipt must not spawn an extra refund command or an independent handling task.
 
-## 10. Deadline và nhắc việc là dữ liệu nghiệp vụ có version
+## 10. Deadlines and Reminders Are Versioned Business Data
 
-Thông báo cần hành động phải lưu được hạn phản hồi từ nguồn, múi giờ/offset hoặc dạng thời gian gốc cần thiết, thời điểm chuẩn hóa, nguồn dữ liệu và revision. Không tính một hạn chung bằng `receivedAt + N ngày` nếu hợp đồng nguồn đã cung cấp một deadline có ý nghĩa khác.
+Actionable notifications must store the source response deadline, timezone/offset or required original time representation, normalized timestamp, data source, and revision. Do not compute a generic deadline using `receivedAt + N days` when the source contract provides a meaningful deadline.
 
-Hệ thống có thể đặt mốc nội bộ sớm hơn để chuẩn bị:
-
-```text
-providerDueAt = hạn có thẩm quyền từ nguồn
-internalReviewBy = providerDueAt − khoảng chuẩn bị theo chính sách
-```
-
-Mốc nội bộ không được ghi đè deadline nguồn hoặc làm người đọc hiểu rằng nhà cung cấp đã thay đổi hạn. Khi nguồn điều chỉnh deadline, lưu sự thay đổi, tính lại công việc và xem xét hủy/đổi các nhắc việc chưa gửi.
-
-Một khóa chống lặp cho thông báo có thể gắn với:
+The system may set an earlier internal milestone for preparation:
 
 ```text
-caseId + loại thông báo + deadlineRevision + reminderSlot + nhóm người nhận
+providerDueAt = authoritative deadline from source
+internalReviewBy = providerDueAt - policy preparation buffer
 ```
 
-`reminderSlot` phân biệt những lần nhắc được chính sách cho phép. Nếu chỉ dùng caseId, hệ thống có thể chặn mất mọi lần nhắc hợp lệ sau lần đầu. Nếu mỗi retry lại tạo ID mới, nó có thể gửi dồn vô hạn.
+Internal milestones must not overwrite the source deadline or mislead readers into thinking the provider changed the due date. When the source adjusts the deadline, record the change, recalculate tasks, and evaluate canceling/updating unsent reminders.
 
-Trước khi phát một nhắc việc đã lên lịch, đọc lại case và deadline hiện hành. Case có thể đã được xử lý hoặc thời hạn đã đổi. Thông báo cũ đã gửi không thể được coi là tự thu hồi chỉ vì database local đổi state; cần lưu lịch sử và phát đính chính nếu chính sách yêu cầu.
+A deduplication key for notifications can bind to:
 
-Nếu sự kiện đến khi hạn đã gần hoặc đã qua, không âm thầm sửa recordedAt hoặc deadline để trông như còn thời gian. Tạo mức ưu tiên/ngoại lệ phù hợp và giữ rõ thời điểm nguồn báo, hệ thống nhận và bắt đầu xử lý.
+```text
+caseId + notificationType + deadlineRevision + reminderSlot + recipientGroup
+```
 
-## 11. Người nhận, nội dung và quyền truy cập cảnh báo
+`reminderSlot` distinguishes reminders permitted by policy. Using only `caseId` can suppress all valid reminders after the first. Generating a fresh ID on every retry can flood recipients indefinitely.
 
-### 11.1. Chọn người nhận từ cấu hình có thẩm quyền
+Before dispatching a scheduled reminder, re-read the current case and deadline. The case may already have been handled or the deadline changed. Previously sent notifications cannot be treated as automatically retracted merely because local database state changed; retain history and send corrections if policy requires.
 
-Người nhận nội bộ thường được xác định từ tenant, nhóm phụ trách, phân công case và chính sách escalation. Không lấy email hoặc danh sách webhook trong payload nguồn rồi tự gửi dữ liệu case tới đó.
+If an event arrives near or past the deadline, do not silently alter `recordedAt` or the deadline to make time appear remaining. Assign appropriate priority/exception handling while preserving accurate timestamps for source reporting, receipt, and processing start.
 
-Thông báo cho khách hàng, đối tác hoặc bên bán là một luồng khác với cảnh báo nội bộ. Loại thông tin được công bố, thời điểm và người có quyền nhận phải được chính sách xác định. Một notification cần phản hồi không tự cho phép tiết lộ toàn bộ lý do rủi ro hoặc bằng chứng của bên khác.
+## 11. Alert Recipients, Content, and Access Control
 
-Nếu người phụ trách đổi quyền hoặc rời nhóm, việc phát lại thông báo hoặc mở liên kết vẫn cần kiểm tra quyền hiện tại. Một địa chỉ từng nằm trong danh sách nhận không mặc nhiên có quyền đọc dữ liệu mãi mãi.
+### 11.1. Select Recipients from Authoritative Configuration
 
-### 11.2. Nội dung đủ hành động nhưng không chứa bí mật
+Internal recipients are typically determined from tenant, owning team, case assignment, and escalation policy. Do not take email addresses or webhook lists from the source payload and automatically send case data there.
 
-Một cảnh báo nội bộ có thể gồm case reference, order/payment reference đã được giới hạn, trạng thái cần xử lý, deadline đã chuẩn hóa, mức ưu tiên và liên kết tới màn hình có xác thực.
+Notifications to customers, partners, or merchants belong to a separate flow from internal alerts. What information is disclosed, when, and to whom must be governed by policy. An actionable notification does not authorize exposing full risk reasons or third-party evidence.
 
-Không cần đưa dữ liệu thẻ, token, raw webhook, toàn bộ bằng chứng hoặc URL công khai chứa thông tin nhạy cảm vào email/push. Liên kết mở case phải kiểm tra quyền tại ứng dụng; biết URL không thay thế authorization.
+If an assignee's permissions change or they leave the team, replaying notifications or opening links must still verify current permissions. An address once on a recipient list does not implicitly retain permanent read access.
 
-Reason code cần được ánh xạ thành nội dung phù hợp. Một ghi chú tự do từ khách hoặc nguồn không được chèn thành HTML hoặc mệnh lệnh cho người vận hành. Template nên tách dữ kiện nguồn, giải thích của hệ thống và hành động được phép.
+### 11.2. Actionable Content Without Secrets
 
-### 11.3. Được cảnh báo không có nghĩa đã hoàn thành nghĩa vụ phản hồi
+An internal alert may include a case reference, scoped order/payment reference, required action state, normalized deadline, priority, and a link to an authenticated screen.
 
-Các trạng thái cần phân biệt gồm đã lập thông báo, đã đưa vào queue, kênh đã nhận, chưa rõ kết quả gửi, người phụ trách đã nhận việc và nguồn đã xác nhận nhận phản hồi/bằng chứng.
+Avoid putting card data, tokens, raw webhooks, full evidence packages, or public URLs containing sensitive info into emails/push notifications. Links opening cases must verify permissions in the application; knowing a URL does not replace authorization.
 
-Email provider chấp nhận message không chứng minh người nhận đã đọc. Người phụ trách nhấn “đã xem” cũng không chứng minh bằng chứng đã được nộp thành công. State machine của case phải dựa vào căn cứ thực sự của từng bước.
+Reason codes should map to appropriate descriptions. Free-form notes from customers or sources must not be injected as raw HTML or instructions to operators. Templates should separate source facts, system explanations, and permitted actions.
 
-## 12. Retry và lỗi khi phát cảnh báo
+### 11.3. Being Alerted Does Not Mean Response Duties Are Complete
 
-Outbox giữ ý định cảnh báo cùng quyết định case local. Publisher có thể gửi thành công rồi dừng trước khi đánh dấu, nên bên nhận có thể thấy message lặp.
+States to distinguish include notification planned, queued, accepted by channel, unknown delivery outcome, owner acknowledged task, and source confirmed receipt of response/evidence.
 
-Với kênh hỗ trợ idempotency hoặc tạo ticket theo external reference duy nhất, dùng một notification/command ID bền cho cùng ý định. Với kênh không có bảo đảm tương đương, cần theo dõi kết quả gửi, mức độ chưa rõ và chính sách resend phù hợp; không khẳng định sẽ luôn giao đúng một lần chỉ vì local có khóa.
+An email provider accepting a message does not prove the recipient read it. An owner clicking "viewed" also does not prove evidence was successfully submitted. The case state machine must rely on actual evidence of each step.
 
-Backoff, ngân sách và giới hạn kênh giúp tránh bão cảnh báo. Retry cùng một ý định không đổi case, deadline hoặc recipient scope tùy tiện. Nếu nội dung nghiệp vụ thay đổi, tạo revision/notification mới theo quy tắc thay vì sửa lịch sử message đã gửi.
+## 12. Retries and Failures When Dispatching Alerts
 
-Nếu kênh ngừng lâu, công việc xử lý case vẫn phải tồn tại trong nguồn chuẩn. Có thể chuyển kênh hoặc escalation theo chính sách, giữ audit về quyết định đó. Không đánh dấu case đã được xử lý chỉ để đóng một lỗi gửi thông báo.
+The outbox holds alert intents alongside the local case decision. A publisher may deliver successfully and crash before marking complete, so recipients may see duplicate messages.
 
-Việc publisher hoặc consumer lỗi không được dẫn tới tạo một refund mới, ghi lại khoản chargeback hoặc thay đổi kết quả case. Truyền cảnh báo và áp dụng hiệu ứng tài chính là các thao tác khác nhau.
+For channels supporting idempotency or ticket creation by unique external reference, use a durable notification/command ID for the same intent. For channels lacking equivalent guarantees, track delivery results, unknown states, and appropriate resend policies; do not claim guaranteed exactly-once delivery merely because a local lock exists.
 
-## 13. Kiểm thử thông báo chargeback theo bất biến
+Backoff, budgets, and channel rate limits prevent alert storms. Retrying the same intent must not arbitrarily alter the case, deadline, or recipient scope. If business content changes, create a new revision/notification per rules rather than rewriting history of sent messages.
 
-| Tình huống | Thiết lập và hành động | Kết quả cần chứng minh |
+If a channel suffers a prolonged outage, the case-handling task must still exist in the canonical source. Channels may fail over or escalate per policy, keeping an audit trail of that decision. Do not mark a case handled just to close a notification delivery error.
+
+Publisher or consumer failures must never trigger a new refund, re-book a chargeback amount, or alter case outcomes. Delivering alerts and applying financial effects are distinct operations.
+
+## 13. Testing Chargeback Notifications Against Invariants
+
+| Scenario | Setup and Action | Outcome to Prove |
 |---|---|---|
-| Luồng chuẩn | Sự kiện đã xác thực, mapping và dữ kiện hợp lệ | Case, audit và ý định cảnh báo được ghi nhất quán |
-| Chữ ký sai | Sửa raw body, account hoặc dữ liệu xác thực | Không áp dụng case/tiền; có xử lý từ chối phù hợp |
-| Giả tenant | Payload hợp lệ về cấu trúc nhưng tự khai tenant khác | Mapping từ nguồn/giao dịch chuẩn quyết định phạm vi |
-| Sai môi trường/account | Reference giống nhau ở các scope khác nhau | Không trộn case, payment hoặc hiệu ứng tiền |
-| Event lặp | Gửi lại cùng event nhiều lần | Không tạo thêm case, ledger effect hoặc ticket độc lập |
-| Hai ID cùng hiệu ứng | Hai event khác nhau cùng nói về một financial effect | Hiệu ứng tiền chỉ ghi một lần theo định danh nguồn |
-| Cùng ID khác body | Thay đổi payload nhưng giữ event ID | Không ghi đè receipt cũ, giữ căn cứ và báo xung đột |
-| Mapping chưa có | Payment chưa được ánh xạ hoặc reference không hợp lệ | Receipt được giữ/chờ review; không áp sai order để cho qua |
-| Sự kiện đảo thứ tự | Cần phản hồi cũ đến sau outcome mới | Không hạ trạng thái chỉ theo thứ tự đến; vẫn xét dữ kiện độc lập |
-| Case có bước tiếp theo | Nguồn báo một round/revision mới hợp lệ | Xử lý đúng hợp đồng, không chặn chỉ vì local từng đóng case |
-| Cảnh báo chưa có tiền | Notification chỉ thông báo action required | Không tự ghi nợ hoặc tạo refund từ amount case |
-| Phí và tiền tệ | Dòng principal, phí hoặc settlement dùng ngữ nghĩa/tiền tệ khác | Không cộng trực tiếp hoặc trừ hai lần cùng hiệu ứng |
-| Refund đang pending | Case đến khi refund chưa rõ kết quả | Không hoàn thêm hay giải phóng reservation thiếu căn cứ |
-| Lỗi local giữa bước | Gây lỗi khi ghi audit/outbox sau cập nhật case | Transaction rollback nhất quán; receipt còn xử lý lại |
-| Worker cạnh tranh | Hai worker xử lý cùng case/event đồng thời | Unique/lock/version giữ quyết định đúng, không phát sinh tác động trùng |
-| Deadline đổi | Nguồn cập nhật hạn sau khi đã lên lịch nhắc | Mốc nguồn và revision rõ; nhắc chưa gửi được đánh giá lại |
-| Sự kiện đến muộn | Nhận notification khi sát/quá hạn | Giữ đúng thời gian, có escalation/ngoại lệ, không sửa lịch sử |
-| Người nhận độc hại | Payload chứa email hoặc URL của bên ngoài | Không dùng làm đích gửi hoặc endpoint truy vấn tùy ý |
-| Thay quyền người nhận | Người từng phụ trách không còn quyền | Không truy cập được case/proof; recipient được xét theo chính sách hiện hành |
-| Lỗi kênh thông báo | Gửi xong nhưng mất response hoặc publisher crash | Retry theo cùng ý định, không thay case/tiền để xử lý lỗi gửi |
-| Ghi chú độc hại | Nội dung nguồn chứa HTML hoặc thông tin gây hiểu nhầm | Hiển thị an toàn, không biến thành chỉ thị hoặc bằng chứng đã xác minh |
-| Export/tìm kiếm chéo | Dùng vai trò hỗ trợ tìm case tenant khác | Mọi đường đọc/export áp dụng quyền theo đối tượng |
+| Standard flow | Verified event, valid mapping and facts | Case, audit, and alert intent persisted consistently |
+| Invalid signature | Alter raw body, account, or auth data | Case/money not applied; appropriate rejection handling |
+| Spoofed tenant | Structurally valid payload declaring another tenant | Mapping from source/canonical transaction determines scope |
+| Wrong environment/account | Same reference across different scopes | Cases, payments, or monetary effects not mixed |
+| Duplicate event | Resend same event multiple times | No duplicate cases, ledger effects, or independent tickets |
+| Two IDs same effect | Two distinct events referencing one financial effect | Monetary effect booked only once by source identifier |
+| Same ID different body | Modify payload keeping same event ID | Old receipt not overwritten, facts kept and conflict flagged |
+| Missing mapping | Unmapped payment or invalid reference | Receipt quarantined/pending review; not misapplied to pass |
+| Out-of-order events | Older action-required arrives after newer outcome | State not downgraded by arrival order; facts still evaluated independently |
+| Subsequent case round | Source reports valid new round/revision | Handled per contract, not blocked solely because local closed case |
+| Alert without money yet | Notification only signals action required | No debit or refund auto-created from case amount |
+| Fees and currencies | Principal, fees, or settlement use different semantics/currencies | Not directly summed or double-deducted for same effect |
+| Pending refund | Case arrives while refund outcome unknown | No extra refund or unsubstantiated reservation release |
+| Mid-step local failure | Induce failure writing audit/outbox after case update | Transaction rolls back cleanly; receipt remains reprocessable |
+| Competing workers | Two workers process same case/event concurrently | Unique/lock/version keeps decision accurate, no duplicate side effects |
+| Deadline changed | Source updates due date after reminders scheduled | Source timestamp and revision clear; unsent reminders re-evaluated |
+| Late-arriving event | Notification received near/past deadline | Accurate timestamps preserved, escalated/flagged, history unaltered |
+| Malicious recipient | Payload contains external email or URL | Not used as delivery target or arbitrary fetch endpoint |
+| Recipient permission change | Former assignee loses access | Cannot access case/evidence; recipients evaluated per current policy |
+| Notification channel failure | Delivered then lost response or publisher crash | Retried under same intent; case/money untouched to fix delivery error |
+| Malicious notes | Source content contains HTML or misleading instructions | Rendered safely, not turned into directives or verified facts |
+| Cross-tenant export/search | Support role searches another tenant's case | All read/export paths enforce object-level authorization |
 
-Kiểm thử cần quan sát receipt, case, monetary records, restriction, audit, outbox và công việc/thông báo ở kênh giả lập; chỉ kiểm tra response webhook là chưa đủ.
+Tests must inspect receipts, cases, monetary records, restrictions, audits, outbox entries, and tasks/notifications at mock channels; checking the webhook response alone is insufficient.
 
-Với race condition, dùng điểm đồng bộ để hai worker thật sự gặp nhau trong vùng cập nhật. Với mất response gửi cảnh báo, kênh giả lập cần thực sự nhận message trước khi gây timeout. Với deadline, dùng clock điều khiển được và kiểm tra cả dữ kiện nguồn lẫn mốc nội bộ.
+For race conditions, use synchronization points so two workers genuinely meet inside the update region. For lost alert delivery responses, the mock channel must actually receive the message before inducing a timeout. For deadlines, use a controllable clock and verify both source facts and internal milestones.
 
-## 14. Audit và cách lần theo một notification đáng ngờ
+## 14. Audit and Tracing a Suspicious Notification
 
-Audit nên liên kết provider account/môi trường, event/receipt, dispute, payment/capture, tenant, case version, financial effect nếu có, quyết định restriction và notification ID. Lưu nguồn xác minh, các mốc thời gian, deadline revision và lý do quarantine hoặc áp dụng.
+Audit records should link provider account/environment, event/receipt, dispute, payment/capture, tenant, case version, financial effect if any, restriction decision, and notification ID. Record the verification source, timestamps, deadline revision, and reason for quarantine or application.
 
-Theo dõi receipt chưa xử lý, mapping lỗi, sự kiện xung đột, case sắp hết hạn chưa có người phụ trách, backlog outbox, kênh gửi lỗi và notification được gửi nhưng chưa có công việc xử lý tương ứng. Các chỉ số tiếp nhận HTTP thành công không cho biết hồ sơ đã được hành động đúng lúc hay chưa.
+Monitor unprocessed receipts, mapping errors, conflicting events, cases nearing deadline without an owner, outbox backlogs, failing delivery channels, and notifications sent without corresponding handling tasks. HTTP webhook acceptance metrics do not indicate whether cases were acted on in time.
 
-Khi điều tra, lần từ nguồn đã xác thực tới mapping giao dịch, quyết định case, hiệu ứng tiền độc lập và người nhận cảnh báo. Xác định bước nào đã commit, bước nào còn chờ, thông tin nào chỉ do nguồn báo và căn cứ nào đã được hệ thống chấp nhận. Một chargeback notification được xử lý đúng phải tạo ra chuỗi giải thích đó mà không trở thành lối tắt hoàn tiền, thay trạng thái hoặc tiết lộ dữ liệu ngoài quyền.
+During investigation, trace from the verified source to transaction mapping, case decision, independent monetary effects, and alert recipients. Identify which steps committed, which remain pending, which details were only source-reported, and which grounds were accepted by the system. A properly handled chargeback notification produces that explanatory chain without becoming a shortcut for refunds, state overrides, or unauthorized data disclosure.

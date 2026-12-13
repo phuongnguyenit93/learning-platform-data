@@ -1,63 +1,63 @@
-# State machine pattern
+# State Machine Pattern
 
-## 1. Vì sao quy trình cần một mô hình trạng thái rõ ràng?
+## 1. Why Does a Workflow Need an Explicit State Model?
 
-State machine pattern biểu diễn quy trình bằng các trạng thái hữu hạn và những chuyển đổi được phép khi có một lệnh hoặc sự kiện cụ thể. Trong chương **Implementation Patterns** của nội dung bảo vệ logic nghiệp vụ, pattern này giúp máy chủ trả lời: **đối tượng đang ở bước nào, ai được thực hiện bước tiếp theo và điều kiện gì phải còn đúng khi cập nhật?**
+The state machine pattern models a workflow using finite states and allowed transitions triggered by specific commands or events. Within the **Implementation Patterns** chapter of business logic security, this pattern helps the server answer: **what step is the object currently in, who may execute the next step, and what conditions must still hold when updating?**
 
-Ví dụ, API hoàn tiền có ba endpoint tạo yêu cầu, phê duyệt và thực hiện hoàn tiền. Nếu endpoint thực hiện chỉ kiểm tra người gọi đã đăng nhập, kẻ lạm dụng có thể gọi thẳng endpoint đó mà chưa được phê duyệt. Ẩn nút trên giao diện hoặc kiểm tra thứ tự trong JavaScript không bảo vệ được đường gọi API trực tiếp.
+For instance, a refund API exposes three endpoints to create, approve, and execute a refund. If the execution endpoint only checks that the caller is logged in, an abuser can invoke that endpoint directly without approval. Hiding UI buttons or checking step order in JavaScript cannot protect direct API calls.
 
-Một cột `status` cũng chưa đủ. Nếu máy chủ nhận `{"status":"APPROVED"}` rồi cập nhật nguyên giá trị client gửi, ứng dụng đang lưu nhãn trạng thái nhưng chưa thực thi quy trình. [OWASP Transaction Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html) yêu cầu kiểm soát chuyển trạng thái ở máy chủ, ngăn bỏ bước và kiểm tra việc ủy quyền gắn với thực thi giao dịch.
+A `status` column alone is also not enough. If the server accepts `{"status":"APPROVED"}` and writes the client's value directly, the application is storing status labels rather than enforcing a workflow. [OWASP Transaction Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html) requires server-side state-transition control, preventing step skipping and checking authorization bound to transaction execution.
 
-Có thể mô tả một chuyển đổi bằng:
+A transition can be described as:
 
 ```text
 transition(currentState, command, trustedContext)
-    -> nextState hoặc một kết quả từ chối rõ ràng
+    -> nextState or an explicit denial result
 
-Chỉ chấp nhận khi:
-    có cạnh (currentState, command)
-    AND tác nhân có quyền trên đúng đối tượng
-    AND các guard nghiệp vụ thỏa mãn
-    AND điều kiện cạnh tranh cập nhật vẫn còn đúng khi ghi
+Accepted only when:
+    edge (currentState, command) exists
+    AND actor holds permission on the exact object
+    AND business guards are satisfied
+    AND update concurrency conditions still hold at write time
 ```
 
-Pattern này bảo vệ thứ tự và điều kiện của quy trình. Để bảo vệ tiền, hạn mức và thao tác gửi lại, cần kết hợp quyền theo đối tượng, transaction, ràng buộc dữ liệu, idempotency và giao thức xử lý tác động bên ngoài.
+This pattern protects workflow order and preconditions. To protect funds, limits, and retries, it must be combined with object-level authorization, transactions, data constraints, idempotency, and protocols for external side effects.
 
-**Phạm vi ví dụ:** Java 17 và SQL minh họa theo PostgreSQL 18. Các trạng thái, tên bảng và policy hoàn tiền trong bài là thiết kế của ví dụ, không phải quy tắc bắt buộc cho mọi hệ thống. Các đoạn mã không tạo thành một ứng dụng hoàn chỉnh; phần ghi rõ mã giả dùng các hợp đồng do ứng dụng tự định nghĩa.
+**Example scope:** Java 17 and illustrative SQL targeting PostgreSQL 18. States, table names, and refund policies in this lesson are example designs, not mandatory rules for every system. The snippets do not form a complete application; sections marked pseudocode rely on application-defined contracts.
 
-## 2. Các thành phần của state machine
+## 2. Components of a State Machine
 
-| Thành phần | Ý nghĩa | Ví dụ trong quy trình hoàn tiền |
+| Component | Meaning | Example in the Refund Workflow |
 |---|---|---|
-| State | Tình trạng nghiệp vụ đang được máy chủ công nhận | `SUBMITTED`: yêu cầu đã gửi và đang chờ quyết định |
-| Command | Ý định yêu cầu một thay đổi, vẫn có thể bị từ chối | `APPROVE`: đề nghị phê duyệt |
-| Event | Một sự việc đã được xác nhận hoặc thông báo cần xác minh | Nhà cung cấp thông báo hoàn tiền thành công |
-| Transition | Cạnh hợp lệ giữa trạng thái nguồn và đích | `SUBMITTED + APPROVE -> APPROVED` |
-| Guard | Điều kiện phải đúng để đi qua cạnh | Người duyệt khác người tạo; còn hạn mức hoàn |
-| Action | Công việc gắn với chuyển đổi | Giữ chỗ số tiền và ghi lịch sử |
-| Context | Dữ liệu dùng để đánh giá, có nguồn và độ tin cậy rõ ràng | Danh tính, tenant, phiên bản, giao dịch gốc |
+| State | Business condition currently recognized by the server | `SUBMITTED`: request submitted and awaiting decision |
+| Command | Intent requesting a change, which may still be rejected | `APPROVE`: request for approval |
+| Event | A confirmed occurrence or notification needing verification | Provider reports refund succeeded |
+| Transition | Valid edge between source and target state | `SUBMITTED + APPROVE -> APPROVED` |
+| Guard | Condition that must hold to traverse the edge | Approver differs from creator; sufficient refund budget |
+| Action | Work attached to the transition | Reserve amount and record history |
+| Context | Data used for evaluation, with clear sources and trust | Identity, tenant, version, original payment |
 
-Guard nên tập trung đánh giá điều kiện, tránh gọi cổng thanh toán hoặc tạo tác động phụ khó thử lại. Action có thể thay đổi dữ liệu trong transaction hoặc ghi ý định xử lý tiếp theo. Khi đọc thuật ngữ từ một thư viện, cần kiểm tra ngữ nghĩa cụ thể của thư viện đó; một callback action không tự có bảo đảm nguyên tử với cơ sở dữ liệu.
+Guards should focus on evaluating conditions, avoiding payment-gateway calls or hard-to-retry side effects. Actions may mutate data within the transaction or record follow-up processing intent. When adopting library terminology, check the specific library's semantics; a callback action does not automatically share database atomicity.
 
-Lệnh `APPROVE` không đồng nghĩa với sự kiện “đã phê duyệt”. Chỉ phát sự kiện thành công từ một thay đổi đã được commit hoặc từ outbox được commit cùng thay đổi. Việc request được nhận hoặc guard trả về `true` chưa chứng minh transaction đã thành công.
+An `APPROVE` command does not equate to an “approved” event. Emit success events only from a committed change or from an outbox committed alongside that change. Receiving a request or having a guard return `true` does not prove the transaction succeeded.
 
-## 3. Thiết kế quy trình hoàn tiền mẫu
+## 3. Designing a Sample Refund Workflow
 
-### 3.1. Ý nghĩa từng trạng thái
+### 3.1. Meaning of Each State
 
-| Trạng thái | Ý nghĩa trong mô hình này |
+| State | Meaning in This Model |
 |---|---|
-| `DRAFT` | Bản nháp, chưa được gửi để phê duyệt |
-| `SUBMITTED` | Nội dung quan trọng đã được chốt để người duyệt xem xét |
-| `APPROVED` | Đã được duyệt và đã giữ chỗ hạn mức hoàn tiền |
-| `PROCESSING` | Đã lưu ý định thực hiện ra nhà cung cấp; kết quả cuối có thể chưa có |
-| `RECONCILING` | Chưa biết chắc kết quả bên ngoài; cần đối soát |
-| `SUCCEEDED` | Có bằng chứng phù hợp xác nhận hoàn tiền thành công |
-| `FAILED` | Có bằng chứng xác nhận lần hoàn này thất bại và không còn khả năng thành công muộn theo giao thức nhà cung cấp |
-| `REJECTED` | Người có quyền đã từ chối phê duyệt |
-| `CANCELLED` | Yêu cầu đã được hủy ở một bước còn cho phép hủy |
+| `DRAFT` | Draft, not yet submitted for approval |
+| `SUBMITTED` | Key content finalized for reviewer inspection |
+| `APPROVED` | Approved and refund budget reserved |
+| `PROCESSING` | Intent to execute at provider saved; final outcome may not yet exist |
+| `RECONCILING` | External outcome uncertain; reconciliation required |
+| `SUCCEEDED` | Appropriate evidence confirms refund succeeded |
+| `FAILED` | Evidence confirms this refund failed with no possibility of late success per provider protocol |
+| `REJECTED` | Authorized reviewer rejected approval |
+| `CANCELLED` | Request was cancelled at a step still permitting cancellation |
 
-`PROCESSING` ở đây có thể bắt đầu trước lúc gửi mạng thực tế: transaction đã commit một ý định thực hiện, còn worker sẽ chuyển tiếp. Định nghĩa này giúp mô hình vẫn đúng nếu tiến trình dừng ngay sau commit.
+Here `PROCESSING` can begin before the actual network call: the transaction commits an execution intent, and a worker dispatches it. This definition keeps the model sound even if the process crashes right after commit.
 
 ```mermaid
 stateDiagram-v2
@@ -79,53 +79,53 @@ stateDiagram-v2
     CANCELLED --> [*]
 ```
 
-Mũi tên tới `[*]` chỉ việc kết thúc vòng đời nghiệp vụ trong sơ đồ, không phải một endpoint để xóa dữ liệu. Các trạng thái kết thúc vẫn được giữ để kiểm tra lịch sử, phản hồi retry và phát hiện thông báo bất thường.
+Arrows pointing to `[*]` indicate the end of the business lifecycle in the diagram, not an endpoint to delete data. Terminal states remain persisted for history inspection, retry responses, and anomaly detection.
 
-### 3.2. Bảng chuyển đổi kèm quyền và điều kiện
+### 3.2. Transition Table With Actors and Conditions
 
-| Nguồn | Lệnh | Đích | Tác nhân và guard chính |
+| Source | Command | Target | Primary Actor and Guards |
 |---|---|---|---|
-| `DRAFT` | `SUBMIT` | `SUBMITTED` | Người được sửa/gửi đúng yêu cầu; tiền, loại tiền và giao dịch gốc hợp lệ |
-| `DRAFT` hoặc `SUBMITTED` | `CANCEL` | `CANCELLED` | Người có quyền hủy trên đối tượng; chưa bước sang phê duyệt |
-| `SUBMITTED` | `APPROVE` | `APPROVED` | Người có quyền duyệt, cùng tenant, khác người tạo; đủ hạn mức để giữ chỗ |
-| `SUBMITTED` | `REJECT` | `REJECTED` | Người có quyền quyết định trên yêu cầu; lý do từ chối được kiểm soát |
-| `APPROVED` | `START_PROCESSING` | `PROCESSING` | Worker được cấp quyền, có phê duyệt hợp lệ và khoản giữ chỗ tương ứng |
-| `PROCESSING` | `MARK_UNCERTAIN` | `RECONCILING` | Worker phát hiện chưa thể kết luận kết quả; không giải phóng hạn mức |
-| `PROCESSING` hoặc `RECONCILING` | `CONFIRM_SUCCESS` | `SUCCEEDED` | Thông báo hoặc đối soát đã xác minh; khớp giao dịch, tiền và tài khoản nhà cung cấp |
-| `PROCESSING` hoặc `RECONCILING` | `CONFIRM_FAILURE` | `FAILED` | Bằng chứng thất bại cuối cùng theo giao thức; xử lý giải phóng giữ chỗ nguyên tử |
+| `DRAFT` | `SUBMIT` | `SUBMITTED` | Actor permitted to edit/submit the exact request; valid amount, currency, and original payment |
+| `DRAFT` or `SUBMITTED` | `CANCEL` | `CANCELLED` | Actor permitted to cancel on the object; not yet moved to approval |
+| `SUBMITTED` | `APPROVE` | `APPROVED` | Approver with permission, same tenant, distinct from creator; sufficient budget to reserve |
+| `SUBMITTED` | `REJECT` | `REJECTED` | Authorized decision-maker for the request; controlled rejection reason |
+| `APPROVED` | `START_PROCESSING` | `PROCESSING` | Authorized worker with valid approval and matching reservation |
+| `PROCESSING` | `MARK_UNCERTAIN` | `RECONCILING` | Worker detects outcome cannot yet be concluded; does not release budget |
+| `PROCESSING` or `RECONCILING` | `CONFIRM_SUCCESS` | `SUCCEEDED` | Verified notification or reconciliation; matches payment, amount, and provider account |
+| `PROCESSING` or `RECONCILING` | `CONFIRM_FAILURE` | `FAILED` | Final failure evidence per protocol; atomically handles reservation release |
 
-Không có cạnh thì mặc định từ chối. Trong mô hình này, không thể `DRAFT -> PROCESSING`, `REJECTED -> APPROVED` hay `SUCCEEDED -> CANCELLED` bằng cách đổi tên lệnh. Nếu nghiệp vụ cần mở lại hoặc sửa sai, phải thiết kế lệnh, quyền, bằng chứng và tác động kế toán riêng.
+Missing edges are denied by default. In this model, you cannot transition `DRAFT -> PROCESSING`, `REJECTED -> APPROVED`, or `SUCCEEDED -> CANCELLED` by renaming commands. If business needs reopening or correction, design dedicated commands, permissions, evidence, and accounting impacts.
 
-Các lệnh `CONFIRM_*` không dành cho người dùng cuối chỉ vì họ biết ID yêu cầu. Xác thực một callback là bước đầu; máy chủ còn phải đối chiếu callback với giao dịch đúng, giá trị đúng và trạng thái hiện tại.
+`CONFIRM_*` commands are not open to end users merely because they know a request ID. Authenticating a callback is the first step; the server must also match the callback against the right payment, amount, and current state.
 
-## 4. Viết bất biến trước khi viết handler
+## 4. Write Invariants Before Writing Handlers
 
-Đối với mô hình trên, một bộ bất biến tối thiểu gồm:
+For the model above, a minimal set of invariants includes:
 
-1. Mỗi thao tác chỉ truy cập tài nguyên thuộc tenant đã được xác thực và được policy cho phép.
-2. Người tạo không được tự duyệt; người có vai trò quản trị cũng phải tuân theo policy này trừ khi có quy trình ngoại lệ được thiết kế rõ.
-3. Số tiền hoàn dương, dùng đúng loại tiền và được đối chiếu với giao dịch gốc do máy chủ quản lý.
-4. Nội dung mà người duyệt chấp thuận không bị thay đổi âm thầm sau khi gửi duyệt.
-5. Với mỗi giao dịch gốc: `refundedMinor + reservedMinor <= paidMinor`.
-6. Mỗi lần phê duyệt giữ chỗ đúng một lần; khi thành công, chuyển giữ chỗ thành tiền đã hoàn; khi thất bại chắc chắn, giải phóng đúng một lần.
-7. Chỉ chuyển trạng thái qua cạnh được định nghĩa, với phiên bản hiện hành.
-8. Retry, callback trùng và worker chạy lại không tạo thêm tác động tài chính cho cùng một lần hoàn.
+1. Every operation accesses only resources belonging to the authenticated tenant and allowed by policy.
+2. Creators cannot self-approve; administrative roles must also obey this policy unless an explicitly designed exception workflow exists.
+3. Refund amount is positive, uses the right currency, and matches the server-managed original payment.
+4. Content approved by the reviewer cannot be silently altered after submission.
+5. For every original payment: `refundedMinor + reservedMinor <= paidMinor`.
+6. Each approval reserves budget exactly once; on success, moves reserved to refunded; on confirmed failure, releases exactly once.
+7. State changes occur only via defined edges using the current version.
+8. Retries, duplicate callbacks, and worker re-runs create no additional financial impact for the same refund.
 
-Các số tiền trong bài dùng đơn vị nhỏ nhất theo loại tiền, chẳng hạn đồng với VND; không mặc định mọi loại tiền đều có hai chữ số thập phân. Khi dùng số nguyên, vẫn cần kiểm tra miền giá trị và tràn số. Khi dùng số thập phân, phải quy định scale và cách làm tròn theo nghiệp vụ.
+Amounts in this lesson use the smallest currency unit, such as dong for VND; do not assume all currencies use two decimal places. Even with integer types, validate value ranges and overflow. When using decimals, specify scale and business rounding rules.
 
-Một đồ thị đúng có thể vẫn chứa guard sai. Ví dụ, chỉ kiểm tra `state == SUBMITTED` không ngăn người khác tenant duyệt yêu cầu. Ngược lại, người có authority duyệt vẫn không được vượt state machine. Quyền, trạng thái và bất biến dữ liệu phải cùng thỏa mãn.
+A valid state graph can still have flawed guards. For example, checking only `state == SUBMITTED` does not stop a cross-tenant user from approving. Conversely, someone holding approval authority still must not bypass the state machine. Permissions, state, and data invariants must all hold simultaneously.
 
-### 4.1. Ràng buộc phê duyệt với nội dung được duyệt
+### 4.1. Binding Approvals to Approved Content
 
-Nếu cho phép chỉnh số tiền hoặc người thụ hưởng sau khi đã phê duyệt, trạng thái `APPROVED` sẽ không còn diễn đạt đúng điều được duyệt. Một thiết kế đơn giản là khóa các trường quan trọng từ `SUBMITTED`; muốn sửa thì tạo một bản sửa đổi và quay lại quy trình duyệt theo cạnh được định nghĩa riêng.
+If amounts or beneficiaries may be edited after approval, the `APPROVED` state no longer accurately represents what was approved. A simple design locks key fields upon entering `SUBMITTED`; to edit, create a revision and route back through the approval workflow along an explicitly defined edge.
 
-Có thể lưu `contentRevision` hoặc fingerprint chuẩn hóa của nội dung quan trọng và gắn phê duyệt với phiên bản đó. Trước khi thực hiện, xác nhận bản hiện tại vẫn khớp bản đã duyệt. Fingerprint không thay thế phân quyền hoặc tính toàn vẹn lưu trữ; nếu client tự chọn nội dung và dấu vết mà máy chủ không kiểm tra, kiểm soát vẫn bị vượt qua.
+You can store `contentRevision` or a canonical fingerprint of critical content and bind the approval to that version. Before execution, confirm the current version still matches the approved version. Fingerprints do not replace authorization or storage integrity; if clients supply both content and hash unchecked by the server, the control is still bypassed.
 
-Không đưa thời gian hiện tại vào một guard rồi chỉ kiểm tra ở giao diện. Nếu phê duyệt có hạn, kiểm tra hạn ở máy chủ tại điểm thực thi; định nghĩa cả cách xử lý lệnh hết hạn và khoản giữ chỗ. [OWASP Business Logic Security](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html) nhấn mạnh trạng thái phía máy chủ, kiểm tra giá trị liên quan bảo mật và thao tác kiểm tra-rồi-cập nhật nguyên tử.
+Never place current time into a guard that is checked only in the UI. If approvals expire, check expiration on the server at execution time; also define how expired commands and reservations are handled. [OWASP Business Logic Security](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html) emphasizes server-side state, validating security-relevant values, and atomic check-then-update operations.
 
-## 5. Thiết kế API theo lệnh nghiệp vụ
+## 5. Designing APIs Around Business Commands
 
-Thay vì endpoint nhận mọi giá trị trạng thái:
+Instead of an endpoint accepting arbitrary state values:
 
 ```http
 PATCH /refunds/{refundId}
@@ -134,7 +134,7 @@ Content-Type: application/json
 {"state":"APPROVED","approvedBy":"another-user","amountMinor":100}
 ```
 
-hãy dùng một hợp đồng lệnh có phạm vi hẹp, ví dụ:
+use a narrowly scoped command contract, for example:
 
 ```http
 POST /refunds/{refundId}/approve
@@ -144,15 +144,15 @@ Content-Type: application/json
 {"expectedVersion":7}
 ```
 
-Đường dẫn này là lựa chọn thiết kế API, không phải yêu cầu duy nhất của pattern. Máy chủ lấy actor và tenant từ ngữ cảnh xác thực đã kiểm tra; tra cứu số tiền từ dữ liệu nghiệp vụ; tính trạng thái đích từ lệnh và trạng thái nguồn. Không nhận `approvedBy`, quyền, số tiền sẽ hoàn hoặc trạng thái đích tùy ý để gán trực tiếp vào entity.
+This URL path is an API design choice, not the sole requirement of the pattern. The server derives actor and tenant from the verified authentication context; looks up the amount from business data; and computes the target state from the command and source state. Never accept `approvedBy`, permissions, refund amount, or arbitrary target states directly onto the entity.
 
-`expectedVersion` giúp phát hiện người gọi đang thao tác trên bản cũ; nó không chứng minh quyền và không thay thế điều kiện cập nhật trong cơ sở dữ liệu. Một attacker có thể biết phiên bản mới nhất mà vẫn không được phép duyệt.
+`expectedVersion` detects callers acting on stale copies; it neither proves authorization nor replaces database update conditions. An attacker may know the latest version and still lack approval permission.
 
-Cần kiểm soát cả các đường ghi ngoài HTTP: job nền, callback, công cụ quản trị và consumer message. Tất cả phải đi qua ranh giới chuyển đổi có policy tương ứng. Quyền chạy SQL của tài khoản vận hành và ứng dụng cũng cần được giới hạn để một đường ghi tổng quát không trở thành cách bỏ qua quy trình.
+Non-HTTP write paths must also be controlled: background jobs, callbacks, admin tools, and message consumers. All must pass through transition boundaries enforcing matching policies. SQL privileges of operational and application accounts should also be restricted so general write access does not become a workflow bypass.
 
-## 6. Hiện thực lõi chuyển đổi bằng Java
+## 6. Implementing the Transition Core in Java
 
-Với đồ thị nhỏ, có thể dùng enum và bảng cạnh thay vì thêm một thư viện. Ví dụ dưới đặt topology ở một chỗ và chỉ công khai thao tác phê duyệt có guard. Đây là phần đánh giá trên snapshot; thao tác lưu an toàn được trình bày ở mục tiếp theo.
+For small graphs, enums and an edge table work cleanly without adding a library. The example below centralizes topology and exposes only a guarded approval operation. This is snapshot evaluation; safe persistence is covered in the next section.
 
 ```java
 import java.util.Map;
@@ -240,21 +240,21 @@ public final class RefundStateMachine {
 }
 ```
 
-Có một số giới hạn cố ý trong đoạn mã:
+There are several intentional limitations in this snippet:
 
-- `Actor` phải được dựng từ danh tính đã xác thực và policy của máy chủ; record không tự làm dữ liệu trở nên đáng tin.
-- Ví dụ quyền chỉ gồm cùng tenant, permission và cấm tự duyệt. Hệ thống có thêm hạn mức người duyệt, nhóm phụ trách hoặc quan hệ sở hữu phải bổ sung policy tương ứng.
-- Chỉ có handler `approve` được minh họa đầy đủ ở mức snapshot; các lệnh khác cần handler và guard riêng. Không công khai helper topology để mọi controller tự chọn lệnh mà bỏ qua guard.
-- Chưa có kiểm tra hạn mức giao dịch gốc, giữ chỗ tiền, idempotency hay cập nhật bền vững. Chúng phải nằm trong luồng transaction, không thể suy ra từ việc phương thức trả về `APPROVED`.
-- Mã lỗi trong exception dành cho lớp ánh xạ lỗi của ví dụ. Không trả nguyên stack trace hoặc chi tiết tài nguyên cho client.
+- `Actor` must be constructed from authenticated identity and server policy; records do not make data trustworthy on their own.
+- Authorization checks here cover only matching tenant, permission, and no self-approval. Systems with approver limits, assigned teams, or ownership rules must add corresponding policies.
+- Only the `approve` handler is illustrated at the snapshot level; other commands need their own handlers and guards. Never expose the topology helper so arbitrary controllers can choose commands and skip guards.
+- It lacks original-payment limit checks, fund reservation, idempotency, and durable persistence. Those belong inside the transaction flow and cannot be inferred merely from the method returning `APPROVED`.
+- Exception error codes are intended for the example's error-mapping layer. Never return raw stack traces or internal resource details to clients.
 
-Tách phần đánh giá thuần khỏi I/O giúp kiểm thử rõ hơn, nhưng không được đánh giá trên dữ liệu cũ rồi ghi vô điều kiện. Kết quả chỉ có giá trị khi những điều kiện liên quan được bảo vệ đến thời điểm commit.
+Separating pure evaluation from I/O improves testability, yet you must never evaluate against stale data and then write unconditionally. A decision is valid only when relevant conditions remain protected through commit.
 
-## 7. Đưa chuyển đổi vào transaction và cơ sở dữ liệu
+## 7. Moving Transitions Into Transactions and the Database
 
-### 7.1. Lược đồ lưu được những điều kiện cơ bản
+### 7.1. A Schema That Enforces Core Constraints
 
-Lược đồ minh họa dưới dùng khóa ghép tenant và ID để hạn chế liên kết nhầm tenant. ID actor được giả định có kiểu UUID; hệ thống thực tế cần bổ sung quan hệ danh tính và các chỉ mục phù hợp.
+The illustrative schema below uses composite keys of tenant and ID to reduce cross-tenant linking mistakes. Actor IDs are assumed to be UUIDs; real systems need identity relationships and appropriate indexes.
 
 ```sql
 CREATE TABLE payment (
@@ -295,13 +295,13 @@ CREATE TABLE refund_request (
 );
 ```
 
-Ràng buộc `state IN (...)` chỉ kiểm tra giá trị đích thuộc danh mục, không biết trạng thái trước đó. Nó vẫn cho phép một câu SQL tùy ý đặt bản nháp thành trạng thái đang xử lý nếu các ràng buộc dòng khác thỏa mãn. Phải bảo vệ cạnh bằng lệnh cập nhật có điều kiện và ranh giới ghi được kiểm soát; khi có nhiều hệ thống ghi trực tiếp, có thể cần thủ tục hoặc trigger được thiết kế phù hợp.
+A `state IN (...)` constraint only verifies that the target value is in the allowed list; it has no knowledge of the prior state. It would still allow an arbitrary SQL statement to jump a draft directly into processing if other row constraints happen to hold. Edges must be protected by conditional updates and controlled write boundaries; when multiple systems write directly, properly designed procedures or triggers may be required.
 
-`CHECK` cũng không phải cách tổng quát để kiểm tra tổng tiền ở các dòng khác. PostgreSQL không hỗ trợ dùng `CHECK` để bảo đảm điều kiện phụ thuộc dữ liệu ở các dòng khác; xem [PostgreSQL Constraints](https://www.postgresql.org/docs/18/ddl-constraints.html). Trong mô hình này, bộ đếm trên `payment` cần được cập nhật đồng bộ với từng thay đổi liên quan của yêu cầu hoàn tiền.
+`CHECK` constraints are also not a general mechanism for summing amounts across other rows. PostgreSQL does not support using `CHECK` to enforce conditions depending on data in other rows; see [PostgreSQL Constraints](https://www.postgresql.org/docs/18/ddl-constraints.html). In this model, counters on `payment` must be updated synchronously alongside each relevant refund-request change.
 
-### 7.2. Một transaction phê duyệt cần làm gì?
+### 7.2. What Should an Approval Transaction Do?
 
-Một phương án dùng khóa bi quan có thể tổ chức theo **mã giả** sau:
+A pessimistic-locking approach can be structured using the following **pseudocode**:
 
 ```text
 authenticate command caller
@@ -326,11 +326,11 @@ commit
 return committed result
 ```
 
-Mọi đường xử lý liên quan phải lấy khóa theo cùng quy ước, chẳng hạn `payment` trước rồi `refund_request`. Muốn tìm payment có thể dùng truy vấn join theo tenant và refund ID rồi khóa `payment` bằng `FOR UPDATE OF p`, sau đó tải và khóa refund. Quan hệ tới giao dịch gốc trong mô hình này phải bất biến; không cho phép một lệnh khác đổi `payment_id` âm thầm giữa các bước.
+Every related processing path must acquire locks in the same convention, such as `payment` before `refund_request`. To locate the payment, you can join by tenant and refund ID and lock `payment` with `FOR UPDATE OF p`, then load and lock the refund. In this model, the relationship to the original payment must be immutable; never allow another command to silently change `payment_id` mid-flight.
 
-Khóa `FOR UPDATE` ngăn những thao tác ghi xung đột trên dòng đang khóa cho đến khi transaction kết thúc; vẫn cần thiết kế thứ tự khóa và xử lý deadlock. Xem [PostgreSQL Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html). Chỉ thêm từ khóa khóa ở một repository mà các đường ghi khác không tuân theo cùng giao thức chưa đủ để bảo vệ toàn bộ quy trình.
+`FOR UPDATE` blocks conflicting writes on locked rows until the transaction ends; lock ordering and deadlock handling are still required. See [PostgreSQL Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html). Adding a locking clause in one repository while other write paths ignore the protocol does not protect the workflow.
 
-Các câu SQL chính có thể là như dưới đây. Ký hiệu `:name` là tham số được driver bind, không phải cú pháp một script SQL độc lập. Số tiền và loại tiền phải lấy từ refund đã tải và kiểm tra, không lấy trực tiếp từ body của lệnh duyệt.
+The core SQL statements might look like below. `:name` denotes driver-bound parameters, not standalone SQL script syntax. Amount and currency must come from the loaded and validated refund, never directly from the approval request body.
 
 ```sql
 UPDATE payment
@@ -353,214 +353,214 @@ WHERE tenant_id = :tenant_id
   AND created_by <> :actor_id;
 ```
 
-Ứng dụng phải kiểm tra mỗi câu cập nhật tác động đúng một dòng. Nếu một câu không đạt, rollback toàn bộ transaction, bao gồm cả khoản giữ chỗ vừa cập nhật. Không tiếp tục commit vì câu trước đã thành công. Trạng thái mới, tiền giữ chỗ, lịch sử, outbox và kết quả idempotency phải cùng commit hoặc cùng không tồn tại.
+The application must verify each update affected exactly one row. If either fails, roll back the entire transaction, including the just-updated reservation. Never proceed to commit merely because the preceding statement succeeded. The new state, reserved funds, history, outbox, and idempotency result must either all commit or none exist.
 
-SQL trên không tự kiểm tra người gọi có permission duyệt; điều đó vẫn do policy trong dịch vụ và cơ chế bảo vệ đường ghi đảm nhiệm. Khi các thuộc tính quyền có thể thay đổi đồng thời, phải xác định yêu cầu hiệu lực của việc thu hồi quyền và bảo vệ hoặc xác nhận lại dữ liệu policy tại ranh giới phù hợp.
+The SQL above does not verify whether the caller holds approval permission; that remains the job of service policies and write-path controls. When authorization attributes can change concurrently, define revocation effective-time requirements and protect or re-validate policy data at the appropriate boundary.
 
-### 7.3. Optimistic locking bảo vệ điều gì?
+### 7.3. What Does Optimistic Locking Protect?
 
-Điều kiện `WHERE state = 'SUBMITTED' AND version = :expected_version` có thể dùng như compare-and-set: chỉ bản ghi còn đúng trạng thái và phiên bản được chuyển. Trong PostgreSQL ở `READ COMMITTED`, khi gặp cập nhật đồng thời vào dòng mục tiêu, điều kiện tìm kiếm của `UPDATE` được đánh giá lại trên phiên bản dòng đã cập nhật sau khi chờ phù hợp. Tham khảo [Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html).
+The condition `WHERE state = 'SUBMITTED' AND version = :expected_version` acts as compare-and-set: only records still in the right state and version transition. In PostgreSQL under `READ COMMITTED`, when facing a concurrent update on the target row, the `UPDATE` search condition is re-evaluated against the newly updated row version after waiting as appropriate. See [Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html).
 
-Ví dụ hai lệnh `APPROVE` và `CANCEL` cùng nhìn thấy phiên bản 7: lệnh commit trước chuyển trạng thái và tăng version; lệnh còn lại không được ghi đè kết quả đó bằng dữ liệu cũ. Đối với lệnh mới xung đột, trả kết quả yêu cầu tải lại hoặc từ chối theo hợp đồng; không tự chuyển sang trạng thái mới chỉ để request “thành công”.
+For instance, if `APPROVE` and `CANCEL` both observe version 7: the one committing first transitions state and increments version; the other must not overwrite that outcome with stale data. For the conflicting command, return a reload-required or conflict response per contract; never auto-advance state just to make the request “succeed”.
 
-Version của một refund không bảo vệ tổng tiền của nhiều refund khác nhau cùng payment. Nếu giao dịch gốc trả 1.000.000 đồng và hai refund khác nhau cùng xin hoàn 700.000 đồng, cả hai có thể có version hợp lệ nhưng tổng vẫn sai. Dòng hạn mức chung hoặc cơ chế tương đương phải được bảo vệ. Không chỉ đọc `SUM(...)` rồi cập nhật các dòng độc lập ở mức cô lập mặc định.
+The version on a single refund does not protect the combined total across multiple distinct refunds on the same payment. If the original payment was 1,000,000 VND and two separate refunds each request 700,000 VND, both can have valid versions while violating the aggregate limit. The shared limit row or an equivalent mechanism must be protected. Never simply read `SUM(...)` and update independent rows under default isolation.
 
-`@Transactional` không có nghĩa mọi cạnh tranh đều biến mất. Cần chứng minh đúng transaction, điều kiện cập nhật, tài nguyên bị khóa và đường retry. Nếu chọn mức cô lập serializable, ứng dụng vẫn phải xử lý lỗi serialization và thử lại toàn bộ transaction theo hợp đồng an toàn.
+`@Transactional` does not make concurrency disappear. You must prove proper transactions, update conditions, locked resources, and retry paths. If using serializable isolation, the application must still handle serialization failures and retry the entire transaction safely.
 
-## 8. Kết hợp state machine với idempotency
+## 8. Combining State Machines With Idempotency
 
-State machine có thể chặn lệnh duyệt lần hai vì đối tượng không còn `SUBMITTED`. Tuy nhiên, sau khi request đầu đã commit nhưng response bị mất, người gọi cần biết kết quả của chính lệnh đó, thay vì chỉ nhận lỗi “sai trạng thái”. Idempotency bổ sung hợp đồng nhận diện lệnh lặp và trả lại kết quả đã lưu mà không thực hiện lại tác động.
+A state machine blocks a second approval command because the object is no longer `SUBMITTED`. However, if the first request committed and its response was lost, the caller needs the outcome of that exact command rather than just an “invalid state” error. Idempotency adds a contract to recognize duplicate commands and return the stored result without repeating effects.
 
-Một phạm vi khóa có thể là:
+One possible key scope is:
 
 ```text
 (tenantId, actorId, resourceId, command, idempotencyKey)
 ```
 
-Đây là lựa chọn của ví dụ. Hệ thống có thể chọn phạm vi khác, nhưng phải tránh lấy cùng key của một người làm kết quả cho người khác hoặc cho tài nguyên khác. Cần ràng buộc duy nhất trong cơ sở dữ liệu; cách kiểm tra “chưa có key” rồi chèn ở hai bước không được bảo vệ vẫn có thể tranh chấp.
+This is an example choice. Systems may choose other scopes, provided one user's key never returns results for another user or another resource. A database unique constraint is required; an unprotected two-step “check if absent then insert” can still race.
 
-Bản ghi lệnh nên có fingerprint chuẩn hóa của payload có ý nghĩa, trạng thái xử lý theo hợp đồng và kết quả đã commit. Với lệnh phê duyệt, fingerprint có thể bao gồm operation, refund ID và expected version; actor/tenant lấy từ ngữ cảnh tin cậy. Cùng key nhưng fingerprint khác phải bị từ chối, không được coi là retry tương đương.
+The command record should include a canonical fingerprint of the meaningful payload, a contract-defined processing status, and the committed result. For an approval command, the fingerprint might cover operation, refund ID, and expected version; actor and tenant come from trusted context. The same key with a different fingerprint must be rejected, never treated as an equivalent retry.
 
-Thứ tự xử lý quan trọng:
+Processing order matters:
 
-1. Xác thực người gọi, xác định tenant và kiểm tra quyền truy cập đối tượng cũng như kết quả lệnh đã lưu.
-2. Tra cứu hoặc giành quyền xử lý key một cách nguyên tử theo phạm vi đã định.
-3. Nếu đúng lệnh đã commit, trả kết quả được phép đọc, không chạy lại transition hoặc giữ chỗ tiền.
-4. Nếu là lệnh mới, kiểm tra source state, version và toàn bộ guard rồi cập nhật trong transaction.
-5. Lưu kết quả idempotency cùng transaction với thay đổi nghiệp vụ.
+1. Authenticate the caller, resolve tenant, and check access permissions to the object as well as any stored command result.
+2. Atomically look up or claim key ownership within the defined scope.
+3. If the exact command already committed, return the permitted result without re-running the transition or reserving funds again.
+4. If it is a new command, verify source state, version, and all guards before updating inside the transaction.
+5. Persist the idempotency result in the same transaction as the business change.
 
-Không kiểm tra source state trước rồi từ chối mọi retry vì đối tượng đã sang `APPROVED`; cần phân biệt lệnh mới với việc hỏi lại kết quả của một lệnh đã thực hiện. Ngược lại, không trả kết quả nhạy cảm chỉ vì client biết key. Quyền có thể đã bị thu hồi sau lần gọi đầu.
+Do not check source state first and reject all retries just because the object already moved to `APPROVED`; distinguish a new command from querying the outcome of an already-executed command. Conversely, never return sensitive results merely because the client knows a key. Permissions may have been revoked since the first call.
 
-Một client đổi key vẫn không được duyệt cùng refund hai lần hoặc vượt hạn mức. State machine và bất biến dữ liệu tiếp tục bảo vệ điều đó. Thời hạn lưu key cũng không được là bảo đảm duy nhất chống hoàn tiền trùng; sau khi key hết hạn, trạng thái và định danh nghiệp vụ bền vững vẫn phải ngăn thực hiện lại.
+A client changing the key still cannot approve the same refund twice or exceed limits. The state machine and data invariants continue to enforce those rules. Key retention periods must also never be the sole safeguard against duplicate refunds; after a key expires, durable state and business identifiers must still prevent re-execution.
 
-Khi gọi API ngoài, hợp đồng idempotency tùy nhà cung cấp và phiên bản API. Chẳng hạn [Stripe Idempotent requests](https://docs.stripe.com/api/idempotent_requests) mô tả việc nhận diện retry bằng key và kiểm tra tham số theo hợp đồng tương ứng. Không suy ra một API bất kỳ có cùng thời hạn lưu, cách xử lý lỗi hoặc phạm vi key.
+When calling external APIs, idempotency contracts depend on the provider and API version. For instance, [Stripe Idempotent requests](https://docs.stripe.com/api/idempotent_requests) describes identifying retries via keys and validating parameters per its contract. Never assume an arbitrary API shares the same retention window, error semantics, or key scope.
 
-## 9. Chuyển trạng thái khi có tác động bên ngoài
+## 9. State Transitions Involving External Side Effects
 
-### 9.1. Tránh ghi cơ sở dữ liệu và gửi mạng như một thao tác nguyên tử giả định
+### 9.1. Avoid Treating Database Writes and Network Calls as Atomically Linked
 
-Một luồng dễ lỗi là:
+An error-prone flow looks like:
 
 ```text
-gọi nhà cung cấp hoàn tiền
-đặt state = SUCCEEDED
-commit cơ sở dữ liệu
+call refund provider
+set state = SUCCEEDED
+commit database
 ```
 
-Nếu mạng đã tạo khoản hoàn nhưng tiến trình chết trước commit, máy chủ vẫn thấy trạng thái cũ. Retry bằng một định danh mới có thể tạo khoản hoàn thứ hai. Đảo hai bước cũng không giải quyết được: cơ sở dữ liệu có thể báo thành công trong khi lệnh chưa được gửi.
+If the network call created a refund but the process crashes before commit, the server still sees the old state. Retrying with a new identifier could issue a second refund. Reversing the two steps does not fix it either: the database could report success when the command was never sent.
 
-Một phương án là transactional outbox: khi chuyển `APPROVED -> PROCESSING`, ghi một ý định `ExecuteRefund` vào outbox trong cùng transaction. Worker chuyển tiếp ý định đã commit, dùng một định danh thực hiện ổn định với nhà cung cấp. Outbox giải quyết nguy cơ lệch giữa ghi dữ liệu và ghi ý định gửi, nhưng vẫn có thể chuyển tiếp trùng; consumer phải xử lý được điều đó. Xem [AWS Transactional outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
+One approach is the transactional outbox: when transitioning `APPROVED -> PROCESSING`, write an `ExecuteRefund` intent into the outbox in the same transaction. A worker forwards the committed intent using a stable execution identifier with the provider. An outbox eliminates drift between persisting data and recording send intent, yet duplicate deliveries can still occur; consumers must handle duplicates. See [AWS Transactional outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
 
 ```mermaid
 sequenceDiagram
-    participant S as Dịch vụ hoàn tiền
-    participant D as Cơ sở dữ liệu
+    participant S as Refund Service
+    participant D as Database
     participant W as Worker
-    participant P as Nhà cung cấp
-    S->>D: Transaction: APPROVED sang PROCESSING và ghi outbox
+    participant P as Provider
+    S->>D: Transaction: APPROVED to PROCESSING and write outbox
     D-->>S: Commit
-    W->>D: Nhận ý định đã commit
-    W->>P: ExecuteRefund với executionKey ổn định
-    alt Xác nhận thành công phù hợp
-        P-->>W: Kết quả thành công
-        W->>D: Transaction: SUCCEEDED, chuyển reserved thành refunded
-    else Kết quả chưa chắc chắn
-        P-->>W: Mất kết nối hoặc chưa có kết luận
-        W->>D: Transaction: RECONCILING, giữ khoản reserved
+    W->>D: Claim committed intent
+    W->>P: ExecuteRefund with stable executionKey
+    alt Confirmed valid success
+        P-->>W: Success result
+        W->>D: Transaction: SUCCEEDED, convert reserved to refunded
+    else Uncertain outcome
+        P-->>W: Connection lost or inconclusive
+        W->>D: Transaction: RECONCILING, keep reserved amount
     end
 ```
 
-Định danh thực hiện ngoài, ví dụ gắn với tenant, refund ID và một lần thực hiện được lưu bền vững, phải giữ nguyên qua retry của lần đó. Không tạo key mới từ số lần thử hoặc thời điểm chạy lại. Nếu nhà cung cấp không có cơ chế idempotency hay tra cứu đủ tin cậy, không được tuyên bố đạt hiệu quả đúng một lần chỉ nhờ state machine hoặc outbox.
+The external execution identifier—for instance bound to tenant, refund ID, and a durably recorded execution attempt—must remain identical across retries of that attempt. Never derive new keys from retry counts or timestamps. If a provider lacks reliable idempotency or lookup mechanisms, never claim exactly-once effects solely from a state machine or outbox.
 
-### 9.2. Timeout không đồng nghĩa thất bại nghiệp vụ
+### 9.2. Timeouts Do Not Mean Business Failure
 
-Khi mất response, có ít nhất hai khả năng: nhà cung cấp chưa thực hiện hoặc đã thực hiện nhưng response bị mất. Chuyển ngay sang `FAILED`, giải phóng hạn mức rồi cho tạo một refund mới có thể khiến cùng số tiền được hoàn hai lần.
+When a response is lost, at least two possibilities exist: the provider never executed it, or it executed and the response was lost. Immediately moving to `FAILED`, releasing the budget, and allowing a new refund can refund the same amount twice.
 
-Trong mô hình này, chuyển sang `RECONCILING`, tiếp tục giữ chỗ và tra cứu theo định danh đã lưu. Chỉ kết luận `FAILED` khi có bằng chứng đáp ứng định nghĩa thất bại cuối cùng của nhà cung cấp; nếu giao thức còn có thể trả thành công muộn, tiếp tục xử lý như một kết quả chưa chắc chắn. Cần lịch đối soát, cảnh báo và quy trình xử lý thủ công có quyền riêng để tránh yêu cầu mắc kẹt vô thời hạn.
+In this model, transition to `RECONCILING`, keep the reservation, and query using the saved identifier. Only conclude `FAILED` when evidence satisfies the provider's definition of terminal failure; if the protocol can still yield late success, keep treating the outcome as uncertain. Reconciliation schedules, alerts, and authorized manual-resolution procedures are needed so requests do not remain stuck indefinitely.
 
-Không dùng một timeout hoặc TTL nội bộ như bằng chứng tiền chưa được hoàn. Nếu cần giải phóng khoản giữ chỗ tự động, phải chứng minh điều kiện an toàn bằng giao thức bên ngoài và cập nhật điều kiện đó vào mô hình.
+Never use an internal timeout or TTL as proof that money was not refunded. If automatic reservation release is needed, prove its safety from the external protocol and capture that condition explicitly in the model.
 
-### 9.3. Callback trùng, sai thứ tự hoặc không khớp
+### 9.3. Duplicate, Out-of-Order, or Mismatched Callbacks
 
-Đối với callback nhà cung cấp:
+For provider callbacks:
 
-- Xác minh nguồn gửi theo giao thức, bao gồm chữ ký và giới hạn thời gian khi giao thức yêu cầu; không tin trường `providerStatus` do người dùng cuối gửi.
-- Đối chiếu tài khoản nhà cung cấp, định danh giao dịch gốc, định danh refund ngoài, số tiền và loại tiền với dữ liệu máy chủ.
-- Ghi nhận định danh sự kiện theo phạm vi nhà cung cấp/tài khoản bằng ràng buộc duy nhất hoặc inbox; giữ việc xử lý inbox và cập nhật nghiệp vụ nhất quán.
-- Với event mới hợp lệ, khóa hoặc cập nhật có điều kiện đối tượng rồi thực hiện transition cho phép; chuyển tiền giữa `reserved` và `refunded` trong cùng transaction.
-- Nếu cùng một sự việc đã được áp dụng, xác nhận theo giao thức mà không tạo tác động lần hai. Nếu thông báo mới mâu thuẫn với kết quả đã kết thúc, ghi bất thường và đối soát; không tự đảo kết quả tài chính hoặc im lặng coi mọi thông báo là giống nhau.
+- Verify sender authenticity per protocol, including signatures and timestamp tolerances when required; never trust a `providerStatus` field sent by an end user.
+- Reconcile provider account, original transaction ID, external refund ID, amount, and currency against server data.
+- Record event IDs scoped per provider/account using a unique constraint or inbox; keep inbox processing and business updates consistent.
+- For valid new events, lock or conditionally update the object and execute the allowed transition; shift amounts between `reserved` and `refunded` in the same transaction.
+- If the exact same occurrence has already been applied, acknowledge per protocol without repeating effects. If a new notification contradicts a terminal outcome, log an anomaly and reconcile; never silently reverse financial outcomes or treat contradictory notifications as identical.
 
-Khử trùng theo event ID chỉ xử lý được cùng một event được gửi lại. Hai event ID khác nhau vẫn có thể mô tả cùng kết quả, nên trạng thái và định danh nghiệp vụ phải tiếp tục ngăn tác động trùng. Tài liệu [Stripe Webhooks](https://docs.stripe.com/webhooks) là một ví dụ nguồn chính thức mô tả xác minh chữ ký, sự kiện trùng và việc không bảo đảm thứ tự giao nhận; mỗi nhà cung cấp cần được kiểm tra riêng.
+Deduplicating by event ID only handles redelivery of the exact same event. Two distinct event IDs can still describe the same outcome, so state and business identifiers must continue preventing duplicate effects. [Stripe Webhooks](https://docs.stripe.com/webhooks) is one official example documenting signature verification, duplicate events, and lack of delivery-order guarantees; each provider must be verified individually.
 
-## 10. Chọn hình thức hiện thực phù hợp
+## 10. Choosing an Appropriate Implementation Form
 
-| Cách hiện thực | Khi hữu ích | Điều phải tự bảo vệ |
+| Approach | When Useful | What You Must Still Enforce Yourself |
 |---|---|---|
-| Enum và bảng cạnh | Đồ thị nhỏ, dễ liệt kê và kiểm thử | Guard, quyền, transaction, version, lịch sử và tác động ngoài |
-| Lớp hành vi cho từng trạng thái | Hành vi của từng state lớn và khác nhau đáng kể | Không để các lớp tự thay đổi trạng thái trái hợp đồng hoặc phân tán policy |
-| Thư viện state machine | Có trạng thái lồng nhau, timer, vùng song song hoặc cấu hình phức tạp | Tính nhất quán khi persist, vòng đời instance, context và các bảo đảm phân tán |
-| Workflow engine | Quy trình dài, nhiều bên tham gia, cần điều phối và khôi phục | Phân quyền tác vụ, idempotency của activity, phiên bản workflow và bất biến của dịch vụ |
+| Enum and edge table | Small graphs, easy to enumerate and test | Guards, permissions, transactions, versions, history, and external effects |
+| State-specific behavior classes | Behavior per state is large and substantially different | Prevent classes from mutating state outside contract or scattering policies |
+| State machine library | Nested states, timers, parallel regions, or complex configuration | Persistence consistency, instance lifecycle, context, and distributed guarantees |
+| Workflow engine | Long-running processes, multiple parties, coordination and recovery | Task authorization, activity idempotency, workflow versioning, and service invariants |
 
-State machine là mô hình quy trình; State pattern theo kiểu mỗi trạng thái là một lớp là một lựa chọn tổ chức mã. Dùng nhiều lớp không tự bảo đảm đồ thị an toàn, và dùng một enum không tự làm thiết kế kém an toàn. Điều cần chứng minh là mọi đường ghi đều thực thi cùng hợp đồng.
+A state machine is a workflow model; the GoF State pattern (one class per state) is a code-organization choice. Using multiple classes does not make a graph safe, and using an enum does not make a design unsafe. What must be proven is that every write path enforces the same contract.
 
-Nếu chọn Spring Statemachine, cần hiểu guard, action, persistence và interceptor của phiên bản đang dùng. Tài liệu [Spring Statemachine — Persisting a State Machine](https://docs.spring.io/spring-statemachine/docs/current/reference/index.html#sm-persist) chỉ ra rủi ro lưu trạng thái bằng listener sau khi trạng thái trong bộ nhớ đã đổi: lưu ngoài thất bại có thể làm hai nơi không nhất quán. Đây là lý do phải thiết kế persistence gắn với chuyển đổi, không chỉ ghi log sau callback.
+If adopting Spring Statemachine, understand guards, actions, persistence, and interceptors in the version you use. [Spring Statemachine — Persisting a State Machine](https://docs.spring.io/spring-statemachine/docs/current/reference/index.html#sm-persist) points out the risk of persisting state via listeners after in-memory state has already changed: external save failure can leave the two out of sync. This is why persistence must be tied directly to transitions rather than logged after callbacks.
 
-Một state machine trong bộ nhớ của một JVM không đủ phối hợp nhiều instance dịch vụ. Không dùng một singleton chứa “trạng thái hiện tại” chung cho mọi refund. Phân biệt cấu hình đồ thị có thể chia sẻ với dữ liệu trạng thái của từng đối tượng; dữ liệu đó phải có định danh và cách lưu/khóa phù hợp.
+An in-memory state machine inside a single JVM cannot coordinate multiple service instances. Never store a shared “current state” inside a singleton across all refunds. Distinguish shareable graph definitions from per-object state data; object data requires identifiers and proper storage/locking.
 
-Không tăng độ phức tạp đồ thị chỉ để biểu diễn mọi sự cố kỹ thuật thành một trạng thái nghiệp vụ. Ví dụ lỗi gửi email sau commit có thể là một tác vụ retry riêng, không cần kéo refund từ `APPROVED` về `SUBMITTED`. Ngược lại, kết quả tiền chưa chắc chắn là thông tin nghiệp vụ quan trọng nên cần được mô hình hóa rõ.
+Do not inflate graph complexity merely to turn every technical glitch into a business state. For instance, a post-commit email failure can be a separate retry task rather than pulling a refund back from `APPROVED` to `SUBMITTED`. Conversely, an uncertain monetary outcome is critical business information and should be modeled explicitly.
 
-## 11. Kiểm thử quy trình theo góc nhìn lạm dụng
+## 11. Testing the Workflow From an Abuse Perspective
 
-Kiểm thử một đường đi thành công chưa đủ cho state machine dùng làm kiểm soát bảo mật. Cần kiểm tra cả cạnh không tồn tại, guard sai, dữ liệu cũ, gọi đồng thời và lỗi giữa các bước I/O.
+Testing a single happy path is insufficient for a state machine acting as a security control. You must also test nonexistent edges, failing guards, stale data, concurrent calls, and failures between I/O steps.
 
-### 11.1. Ba lớp kiểm thử bổ sung cho nhau
+### 11.1. Three Complementary Testing Layers
 
-| Lớp | Nội dung cần chứng minh | Giới hạn nếu chỉ có lớp này |
+| Layer | What Must Be Proven | Limitation If Tested Alone |
 |---|---|---|
-| Lõi quyết định | Cặp state/lệnh, guard và policy tạo đúng kết quả | Không chứng minh SQL, khóa hoặc rollback đúng |
-| Tích hợp lưu trữ | Điều kiện cập nhật, ràng buộc, hạn mức chung, idempotency và transaction hoạt động trên cơ sở dữ liệu mục tiêu | Không chứng minh callback hoặc đường vào ứng dụng được xác thực đúng |
-| Luồng ứng dụng và khôi phục | Mọi entry point dùng cùng quy tắc; retry, worker, callback và lỗi mạng không tạo tác động trùng | Khó bao phủ hết đồ thị nếu thiếu kiểm thử lõi |
+| Decision core | State/command pairs, guards, and policies produce expected outcomes | Does not prove SQL, locks, or rollbacks work |
+| Persistence integration | Update conditions, constraints, shared limits, idempotency, and transactions work on target DB | Does not prove callbacks or app entry points are authenticated |
+| Application flow and recovery | All entry points enforce the same rules; retries, workers, callbacks, and network errors produce no duplicates | Hard to cover full graph without core tests |
 
-Đối với đồ thị trong bài, kiểm tra toàn bộ cặp state/lệnh: cạnh chưa khai báo phải bị từ chối. Với cạnh có khai báo, thay đổi từng guard để chứng minh không thể đi qua khi điều kiện sai. “Có cạnh” chỉ là điều kiện cần; không phải mọi actor đều được đi qua cạnh đó.
+For the graph in this lesson, test every state/command pair: undeclared edges must be rejected. For declared edges, toggle each guard individually to prove traversal fails when conditions fail. “Edge exists” is only a necessary condition; not every actor may traverse that edge.
 
-Các tính chất nên giữ sau mọi chuỗi lệnh được chấp nhận:
+Properties that should hold after any sequence of accepted commands:
 
 ```text
 refundedMinor >= 0
 reservedMinor >= 0
 refundedMinor + reservedMinor <= paidMinor
 
-approvedBy != createdBy với yêu cầu đã được duyệt
-approvedRevision == contentRevision trên phần vòng đời đã phê duyệt
+approvedBy != createdBy for approved requests
+approvedRevision == contentRevision across the approved lifecycle phase
 
-mỗi transition đã commit làm version tăng đúng theo hợp đồng
-transition bị từ chối không gây tác động tài chính
-retry của cùng lần thực hiện không tạo một lần hoàn ngoài mới
+every committed transition increments version per contract
+rejected transitions cause no financial impact
+retries of the same execution attempt create no new external refund
 ```
 
-Có thể dùng kiểm thử sinh chuỗi lệnh để tìm đường đi khó thấy bằng các ví dụ đơn lẻ. Mô hình kiểm tra nên được mô tả độc lập từ bất biến, tránh sao chép nguyên bảng triển khai rồi chỉ chứng minh mã giống chính nó.
+Generated command sequences can uncover paths missed by isolated examples. Test oracles should be derived independently from invariants rather than copying the implementation table and proving the code matches itself.
 
-### 11.2. Ma trận tình huống tối thiểu
+### 11.2. Minimum Scenario Matrix
 
-| Tình huống tấn công hoặc sự cố | Kết quả cần kiểm tra |
+| Attack or Failure Scenario | Outcome to Verify |
 |---|---|
-| Gọi thực hiện hoàn tiền khi còn `DRAFT` | Bị chặn; không ghi ý định thực hiện và không gọi nhà cung cấp |
-| Có permission nhưng khác tenant | Không đọc/sửa trái quyền, không lộ dữ liệu qua kết quả idempotency |
-| Người tạo tự duyệt | Không đổi trạng thái, không giữ chỗ tiền |
-| Đổi amount hoặc nội dung quan trọng sau gửi duyệt | Bị chặn hoặc phải đi qua quy trình sửa đổi và duyệt lại đã định nghĩa |
-| Dùng `expectedVersion` cũ | Không ghi đè trạng thái mới; không tạo history/outbox thành công |
-| Hai người cùng duyệt một refund | Chỉ một transition và một khoản giữ chỗ có hiệu lực |
-| Duyệt và hủy đồng thời | Chỉ một cạnh thắng từ phiên bản nguồn; không xuất hiện trạng thái hủy nhưng vẫn gửi hoàn |
-| Hai refund khác nhau cùng vượt hạn mức payment | Tổng tiền giữ chỗ và đã hoàn không vượt tiền giao dịch gốc |
-| Response mất sau commit, client gửi lại cùng key | Trả lại kết quả theo quyền hiện tại; không giữ chỗ lần hai |
-| Cùng key nhưng payload khác | Từ chối xung đột, không lấy kết quả cũ để che payload mới |
-| Worker dừng sau khi nhà cung cấp đã thực hiện | Chạy lại dùng cùng định danh; khôi phục bằng idempotency/đối soát |
-| Timeout nhưng nhà cung cấp có thể đã hoàn | Chuyển/giữ trạng thái chưa chắc chắn và khoản giữ chỗ; không tự cho hoàn lần mới |
-| Callback trùng hoặc hai event mô tả cùng thành công | Không tăng `refundedMinor` hoặc giảm `reservedMinor` lần hai |
-| Callback giả hoặc không khớp amount/currency/account | Không thay trạng thái; lưu bằng chứng bất thường phù hợp |
-| Outbox ghi lỗi trước commit | Rollback cả thay đổi tương ứng; không gửi tác động ngoài từ transaction chưa commit |
-| Thông báo mới mâu thuẫn với trạng thái kết thúc | Không âm thầm đảo kết quả; đưa vào quy trình điều tra/đối soát |
+| Call execute refund while still `DRAFT` | Blocked; no execution intent written and no provider call made |
+| Holds permission but belongs to different tenant | No unauthorized read/edit; no data leaked via idempotency results |
+| Creator attempts self-approval | No state change, no budget reservation |
+| Modify amount or critical content after submission | Blocked or routed through defined revision and re-approval flow |
+| Supply stale `expectedVersion` | Does not overwrite newer state; creates no success history/outbox |
+| Two users approve the same refund concurrently | Only one transition and one reservation take effect |
+| Concurrent approve and cancel | Only one edge wins from the source version; never enters cancelled while still sending refund |
+| Two distinct refunds jointly exceed payment limit | Total reserved and refunded never exceeds original payment |
+| Response lost after commit; client retries same key | Returns result per current permissions; does not reserve twice |
+| Same key with different payload | Rejected as conflict; old result not used to mask new payload |
+| Worker stops after provider executed | Re-run uses same identifier; recovers via idempotency/reconciliation |
+| Timeout when provider may have refunded | Moves to/stays in uncertain state with reservation retained; no fresh refund allowed |
+| Duplicate callback or two events describing same success | Never increments `refundedMinor` or decrements `reservedMinor` a second time |
+| Forged callback or mismatched amount/currency/account | No state change; appropriate anomaly evidence recorded |
+| Outbox write fails before commit | Corresponding change rolls back; no external effect emitted from uncommitted transaction |
+| New notification contradicts terminal state | Never silently flips outcome; routed to investigation/reconciliation |
 
-### 11.3. Một lịch thực thi cạnh tranh cụ thể
+### 11.3. A Concrete Concurrent Schedule
 
-Giả sử payment có `paidMinor = 1.000.000`, `refundedMinor = 0`, `reservedMinor = 0`. Hai refund A và B đều đang `SUBMITTED`, mỗi yêu cầu 700.000 đồng.
+Suppose a payment has `paidMinor = 1,000,000`, `refundedMinor = 0`, `reservedMinor = 0`. Two refunds A and B are both `SUBMITTED`, each requesting 700,000 VND.
 
 ```text
-T1: khóa payment để duyệt A
-T2: yêu cầu khóa cùng payment để duyệt B, phải chờ
-T1: giữ chỗ 700.000, duyệt A, commit
-T2: đọc dữ liệu sau khi lấy khóa, chỉ còn 300.000 khả dụng
-T2: giữ chỗ không đạt điều kiện, rollback
+T1: locks payment to approve A
+T2: requests lock on same payment to approve B, must wait
+T1: reserves 700,000, approves A, commits
+T2: reads data after acquiring lock, only 300,000 available
+T2: reservation fails condition, rolls back
 
-Kết quả: A được duyệt, B chưa được duyệt, reservedMinor = 700.000
+Result: A is approved, B remains unapproved, reservedMinor = 700,000
 ```
 
-Kiểm thử cạnh tranh cần hai transaction/connection thực sự và đồng bộ điểm chạy bằng latch, barrier hoặc công cụ tương đương. Hai lời gọi tuần tự hoặc hai luồng dùng chung một transaction không chứng minh được lịch trên. Khi lỗi buộc phải retry, xác nhận cả lần thử lại vẫn giữ bất biến và không lặp tác động ngoài.
+Concurrency tests require two real transactions/connections synchronized with latches, barriers, or equivalent tools. Two sequential calls or two threads sharing one transaction cannot prove the schedule above. When errors trigger retries, verify retries also preserve invariants and avoid duplicate external effects.
 
-Đừng chỉ assert response là lỗi. Cần đọc lại state, version, số tiền, history, outbox, bản ghi idempotency và số lần thực hiện ngoài theo kịch bản. Với thao tác bị từ chối, bằng chứng quan trọng là tác động bị cấm đã không xảy ra.
+Do not assert only that the response is an error. Re-read state, version, amounts, history, outbox, idempotency records, and external execution counts per scenario. For rejected operations, the crucial proof is that the prohibited effect did not occur.
 
-## 12. Audit, thay đổi mô hình và khôi phục an toàn
+## 12. Audit, Model Evolution, and Safe Recovery
 
-### 12.1. Ghi lịch sử đủ để giải thích một chuyển đổi
+### 12.1. Recording Sufficient History to Explain a Transition
 
-Một lịch sử transition có thể chứa tenant, resource ID, actor hoặc danh tính worker, command, state trước/sau, version trước/sau, content revision, mã policy, thời điểm và correlation ID. Tạo ràng buộc phù hợp để một transition đã commit không bị ghi nhận thành nhiều transition khác nhau cho cùng phiên bản nguồn.
+A transition history record can capture tenant, resource ID, actor or worker identity, command, before/after state, before/after version, content revision, policy code, timestamp, and correlation ID. Add appropriate constraints so one committed transition cannot be recorded as multiple divergent transitions from the same source version.
 
-Lịch sử thành công nên commit cùng dữ liệu nghiệp vụ. Dấu vết bị từ chối có thể cần một kênh độc lập để vẫn tồn tại khi transaction rollback; phải xác định rõ độ bền và chính sách khi kênh audit lỗi. Không ghi token, cookie, toàn bộ payload hay dữ liệu cá nhân không cần thiết.
+Success history should commit alongside business data. Denial traces may need an independent channel to survive transaction rollbacks; explicitly define durability and failure policies for the audit channel. Never log tokens, cookies, full payloads, or unnecessary personal data.
 
-Các cảnh báo hữu ích gồm số lần gọi cạnh không hợp lệ tăng, nhiều lần tự duyệt, truy cập chéo tenant, thời gian ở `PROCESSING`/`RECONCILING` vượt kỳ vọng, lệch tổng giữ chỗ và sự kiện nhà cung cấp mâu thuẫn. Một cảnh báo chỉ là tín hiệu điều tra; nó không tự chứng minh gian lận hoặc cho phép bỏ qua quy trình đối soát.
+Useful alerts include spikes in invalid-edge calls, repeated self-approval attempts, cross-tenant access attempts, durations in `PROCESSING`/`RECONCILING` exceeding expectations, reservation total mismatches, and conflicting provider events. Alerts are investigation signals; they neither prove fraud automatically nor justify bypassing reconciliation procedures.
 
-### 12.2. Triển khai phiên bản mới của đồ thị
+### 12.2. Deploying a New Version of the Graph
 
-Khi thêm trạng thái hoặc thay guard, cần biết các yêu cầu đang chạy sẽ tuân theo phiên bản quy trình nào. Có thể lưu `workflowVersion` hoặc policy revision để diễn giải được một quyết định cũ. Tránh tự động áp dụng một quy tắc mới lên yêu cầu đã được duyệt mà không đánh giá tác động đến quyền, số tiền và khả năng thực hiện.
+When adding states or changing guards, clarify which workflow version in-flight requests follow. You can store `workflowVersion` or policy revision to interpret historical decisions. Avoid retroactively applying a new rule to already-approved requests without assessing impacts on authorization, amounts, and executability.
 
-Trong triển khai nhiều phiên bản dịch vụ cùng tồn tại, bản cũ có thể không hiểu state do bản mới ghi. Cần kế hoạch tương thích người đọc/người ghi và migration dữ liệu; với trạng thái chưa biết, đưa đối tượng vào xử lý an toàn có kiểm soát thay vì mặc định về `DRAFT` hoặc tự cho đi tiếp.
+During rolling deployments where multiple service versions coexist, older instances may not recognize states written by newer instances. Plan reader/writer compatibility and data migrations; route unrecognized states into controlled safe handling rather than defaulting to `DRAFT` or letting execution proceed.
 
-Thay đổi đồ thị cũng cần cập nhật command handler, guard, schema nếu có danh mục trạng thái, callback mapping, worker và kiểm thử liên quan. Một sơ đồ được sửa trong tài liệu nhưng các đường ghi vẫn dùng quy tắc cũ không tạo ra bảo vệ mới.
+Graph changes also require updating command handlers, guards, schema state enums/checks if present, callback mappings, workers, and relevant tests. Updating a diagram in documentation while write paths still run old rules provides no new protection.
 
-### 12.3. Khôi phục không phải sửa nhãn cho đẹp
+### 12.3. Recovery Is Not Cosmetic Label Editing
 
-Nếu một yêu cầu bị kẹt, không sửa thẳng `state='SUCCEEDED'` hoặc `state='SUBMITTED'` để làm dashboard hết lỗi. Trước hết cần xác minh tác động ngoài, khoản giữ chỗ, lịch sử và phiên bản. Lệnh phục hồi phải có quyền riêng, điều kiện rõ ràng, bằng chứng và audit; tránh một nút “force state” có thể nhảy tới mọi trạng thái.
+If a request gets stuck, never directly patch `state='SUCCEEDED'` or `state='SUBMITTED'` just to clear a dashboard error. First verify external effects, reservations, history, and versions. Recovery commands must have dedicated permissions, explicit preconditions, evidence, and audits; avoid a “force state” button capable of jumping to any state.
 
-Hoàn tác một transaction chưa commit khác với bù trừ một tác động đã xảy ra bên ngoài. Khi tiền đã được hoàn, đổi state về trước không thu hồi tiền. Nếu nghiệp vụ cần bù trừ, hãy mô hình hóa đó là một thao tác mới có quyền và kiểm soát riêng, liên kết với giao dịch gốc.
+Rolling back an uncommitted transaction differs from compensating an effect that already happened externally. Once money has been refunded, reverting state does not pull money back. If business requires compensation, model it as a new operation with its own permissions and controls linked to the original transaction.
 
-Một state machine bảo vệ logic nghiệp vụ khi mỗi chuyển đổi thể hiện đúng quyền, điều kiện và bằng chứng của quy trình, đồng thời được lưu nguyên tử với các bất biến liên quan. Đồ thị quyết định đường đi hợp lệ; transaction, idempotency và cơ chế đối soát bảo đảm đường đi đó vẫn đúng khi có cạnh tranh, retry và lỗi bên ngoài.
+A state machine protects business logic when every transition reflects valid permissions, preconditions, and workflow evidence, and is persisted atomically alongside related invariants. The graph defines valid paths; transactions, idempotency, and reconciliation ensure those paths remain intact under concurrency, retries, and external failures.

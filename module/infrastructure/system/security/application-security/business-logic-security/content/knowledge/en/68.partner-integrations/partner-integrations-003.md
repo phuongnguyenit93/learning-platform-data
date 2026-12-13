@@ -1,45 +1,45 @@
-# Partner data ownership — Quyền sở hữu dữ liệu đối tác
+# Partner data ownership — Partner data ownership boundaries
 
-Trong tích hợp đối tác, một API key hợp lệ chỉ giúp hệ thống xác định bên gửi yêu cầu. Quyết định cho phép đọc hoặc sửa dữ liệu còn phụ thuộc vào tenant, quan hệ với từng đối tượng, từng trường dữ liệu, trạng thái nghiệp vụ và hiệu lực của quyền tại lúc thực hiện thao tác.
+In partner integrations, a valid API key only identifies the caller. Deciding whether to allow reading or modifying data also depends on tenant, per-object relationships, individual fields, business state, and permission validity at the moment the operation executes.
 
-Bài học thuộc chương **Partner Integrations**, trong phạm vi bảo vệ logic nghiệp vụ của module **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**. Trọng tâm là biến khái niệm “dữ liệu của đối tác” thành các business invariant có thể thực thi, để ngăn đọc chéo dữ liệu, sửa giá, tự phê duyệt, chiếm quyền sở hữu và áp dụng yêu cầu trùng.
+This lesson belongs to the **Partner Integrations** chapter within the business logic security scope of module **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**. The focus is translating "partner data" into enforceable business invariants to prevent cross-data reads, price tampering, self-approval, ownership hijacking, and duplicate request application.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt bên cung cấp dữ liệu, bên có thẩm quyền xác nhận dữ liệu và bên được cấp quyền sử dụng dữ liệu.
-- Thiết kế ranh giới quyền theo tenant, đối tác, đối tượng và thuộc tính.
-- Kết hợp state machine, transaction, kiểm soát đồng thời và idempotency để giữ ranh giới đó.
-- Xác định các tình huống tấn công logic cần kiểm thử trên API, webhook và tác vụ nền.
+- Distinguish data providers, authoritative confirmers, and authorized data consumers.
+- Design permission boundaries by tenant, partner, object, and attribute.
+- Combine state machines, transactions, concurrency controls, and idempotency to maintain those boundaries.
+- Identify logic-attack test cases across APIs, webhooks, and background jobs.
 
-## 1. “Ownership” cần được diễn giải thành quyền cụ thể
+## 1. "Ownership" must be translated into explicit permissions
 
-Trong bài này, **ownership là quan hệ kiểm soát kỹ thuật đối với dữ liệu**. Tên trường `owner_partner_id` không tự quyết định mọi vấn đề về quyền sở hữu thương mại hoặc cách sử dụng dữ liệu. Những nội dung đó cần được xác định riêng trong chính sách và thỏa thuận tích hợp.
+In this lesson, **ownership is a technical control relationship over data**. A column named `owner_partner_id` does not by itself settle commercial ownership or data usage rights. Those matters must be specified separately in policies and integration agreements.
 
-Một bản ghi có thể chứa dữ liệu từ nhiều bên và chịu nhiều loại quyền khác nhau:
+A single record can hold data from multiple parties and be subject to different kinds of permissions:
 
-| Khía cạnh | Câu hỏi phải trả lời | Ví dụ |
+| Aspect | Question to answer | Example |
 |---|---|---|
-| Nguồn dữ liệu | Ai đã gửi hoặc tạo giá trị này? | Đối tác gửi số lượng hàng có thể cung cấp |
-| Bên có thẩm quyền | Ai được xác nhận giá trị chính thức? | Nền tảng duyệt giá bán |
-| Ranh giới tenant | Dữ liệu thuộc phạm vi tổ chức nào? | Cùng đối tác tích hợp với hai nhà bán hàng khác nhau |
-| Quan hệ sở hữu kỹ thuật | Đối tác nào được thao tác với bản ghi? | Đối tác A quản lý chào bán A-01 |
-| Quyền đọc và ghi trường | Những thuộc tính nào được xem hoặc sửa? | Được sửa tồn kho, không được sửa trạng thái phê duyệt |
-| Ủy quyền | Bên nào được thao tác thay, trong bao lâu? | Đối tác vận hành chỉ được đọc một tập thuộc tính |
-| Vòng đời dữ liệu | Khi ngừng hợp tác, quyền và bản sao thay đổi thế nào? | Dừng xuất dữ liệu mới, xử lý dữ liệu đã lưu theo chính sách |
+| Data source | Who submitted or generated this value? | Partner submits available stock quantity |
+| Authoritative party | Who is authorized to confirm official values? | Platform approves selling price |
+| Tenant boundary | Which organization scope does the data belong to? | Same partner integrating with two distinct merchants |
+| Technical ownership | Which partner may operate on the record? | Partner A manages offer A-01 |
+| Field read/write rights | Which attributes may be viewed or edited? | Can edit stock, cannot edit approval status |
+| Delegation | Who may act on behalf, and for how long? | Operations partner may only read a subset of attributes |
+| Data lifecycle | When partnership ends, how do access and copies change? | Halt new exports, handle stored data per policy |
 
-Ba suy luận nguy hiểm là:
+Three dangerous assumptions are:
 
-1. “Đối tác tạo bản ghi nên được sửa mọi trường.”
-2. “Có quyền đọc thì có quyền xuất, chia sẻ hoặc xóa.”
-3. “Từng có quyền truy cập nên tác vụ đã đưa vào hàng đợi luôn được phép chạy.”
+1. "Because the partner created the record, they can edit every field."
+2. "Read access implies export, sharing, or deletion rights."
+3. "Because access existed earlier, already-queued tasks are always allowed to run."
 
-Mỗi quyền phải được mô tả bằng **chủ thể, hành động, tài nguyên, thuộc tính và điều kiện**, thay vì gói vào một cờ `isOwner`.
+Every permission must be described by **subject, action, resource, attributes, and conditions**, rather than bundled into an `isOwner` flag.
 
-## 2. Ví dụ xuyên suốt: chào bán của nhà cung cấp
+## 2. Running example: supplier offers
 
-Giả sử nền tảng phục vụ nhiều tenant là các nhà bán hàng. Mỗi tenant có thể tích hợp với nhiều nhà cung cấp, và một nhà cung cấp có thể phục vụ nhiều tenant.
+Suppose the platform serves multiple tenants that are merchants. Each tenant can integrate with multiple suppliers, and one supplier can serve multiple tenants.
 
-Đối tượng `partner_offer` biểu diễn chào bán của một nhà cung cấp trong một tenant:
+The `partner_offer` object represents a supplier's offer within a tenant:
 
 ~~~text
 tenant_id             = T1
@@ -54,38 +54,38 @@ version               = 7
 owner_epoch           = 1
 ~~~
 
-Quy ước nghiệp vụ của ví dụ:
+Business rules for the example:
 
-- A được cập nhật tồn kho của chào bán thuộc A trong T1 khi tích hợp và chào bán đều đang hoạt động.
-- A được đề xuất giá bằng một luồng riêng; giá đề xuất chưa phải giá đã duyệt.
-- Nền tảng kiểm soát `approved_unit_price` và các chuyển trạng thái phê duyệt.
-- A không được tự đổi `tenant_id`, `owner_partner_id`, `owner_epoch` hoặc giá đã duyệt.
-- B có thể dùng cùng `external_offer_id = SKU-42` nhưng đó là một bản ghi khác.
-- Quyền của A trong T1 không mở rộng sang T2.
+- A may update stock on offers owned by A in T1 while both the integration and the offer are active.
+- A may propose prices via a separate flow; a proposed price is not yet an approved price.
+- The platform controls `approved_unit_price` and approval state transitions.
+- A must not directly modify `tenant_id`, `owner_partner_id`, `owner_epoch`, or approved prices.
+- B may use the same `external_offer_id = SKU-42`, but it is a distinct record.
+- A's permissions in T1 do not extend to T2.
 
-Ma trận quyền cần được định nghĩa trước khi triển khai endpoint:
+The permission matrix must be defined before implementing endpoints:
 
-| Dữ liệu hoặc thao tác | Đối tác sở hữu | Đối tác được chia sẻ | Nền tảng có quyền phù hợp |
+| Data or operation | Owning partner | Shared partner | Authorized platform |
 |---|---|---|---|
-| Mã hàng đối tác | Đọc; sửa bằng luồng cho phép | Đọc nếu grant có trường này | Quản lý theo chính sách |
-| Tồn kho | Đọc; cập nhật khi đủ điều kiện | Mặc định không ghi | Điều chỉnh qua luồng nghiệp vụ riêng |
-| Giá đề xuất | Gửi đề xuất | Mặc định không đọc | Đọc và xử lý đề xuất |
-| Giá đã duyệt | Đọc nếu được công bố | Đọc nếu được cấp | Thay đổi qua luồng phê duyệt |
-| Trạng thái phê duyệt | Đọc phần được công bố | Không có quyền mặc định | Chuyển trạng thái theo state machine |
-| Tenant, chủ sở hữu | Không được đổi trực tiếp | Không được đổi | Chỉ qua luồng chuyển giao được kiểm soát |
-| Đánh giá rủi ro nội bộ | Không được đọc | Không được đọc | Chỉ chủ thể nội bộ có quyền |
+| Partner SKU | Read; edit via allowed flow | Read if grant includes field | Manage per policy |
+| Available quantity | Read; update when eligible | No write by default | Adjust via separate business flow |
+| Proposed price | Submit proposal | No read by default | Read and process proposals |
+| Approved price | Read if published | Read if granted | Modify via approval flow |
+| Approval state | Read published portion | No default access | Transition per state machine |
+| Tenant, owner | Cannot change directly | Cannot change | Only via controlled transfer flow |
+| Internal risk score | No read access | No read access | Authorized internal principals only |
 
-“Nền tảng có quyền” cũng là một điều kiện phân quyền, không có nghĩa mọi tài khoản nhân viên hoặc mọi service nội bộ đều được truy cập.
+"Authorized platform" is itself an authorization condition—it does not mean every staff account or internal service has access.
 
-## 3. Các đường lạm dụng cần nhìn thấy
+## 3. Abuse vectors to recognize
 
-### 3.1. Đổi định danh để truy cập dữ liệu của bên khác
+### 3.1. Swapping identifiers to access another party's data
 
-Endpoint sau vẫn có thể sai dù đã yêu cầu token có scope `offers:write`:
+This endpoint can still be vulnerable even when requiring a token with scope `offers:write`:
 
 ~~~http
 PATCH /partner/offers/8ca4d121-67b0-4d21-a168-f51c31f2f010/inventory
-Authorization: Bearer <token-cua-A>
+Authorization: Bearer <token-of-A>
 Content-Type: application/json
 
 {
@@ -94,13 +94,13 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu server chỉ gọi `findById(offerId)` rồi cập nhật, A có thể thay ID bằng ID của B. UUID khó đoán không thay thế kiểm tra quyền.
+If the server simply calls `findById(offerId)` and updates, A can substitute B's ID. Hard-to-guess UUIDs do not replace authorization checks.
 
-OWASP gọi việc cho phép thao tác lên đối tượng không thuộc phạm vi được cấp là **Broken Object Level Authorization**; kiểm tra phải gắn với hành động và đối tượng cụ thể. [OWASP API1:2023](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/).
+OWASP classifies permitting operations on out-of-scope objects as **Broken Object Level Authorization**; checks must bind to the specific action and object. [OWASP API1:2023](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/).
 
-### 3.2. Sửa trường nhạy cảm trên đúng đối tượng
+### 3.2. Modifying sensitive fields on one's own object
 
-A gửi ID đúng của mình, nhưng thêm các trường:
+A sends its own valid ID, but includes extra fields:
 
 ~~~json
 {
@@ -112,13 +112,13 @@ A gửi ID đúng của mình, nhưng thêm các trường:
 }
 ~~~
 
-Kiểm tra ownership ở mức bản ghi vẫn chưa đủ nếu server tự động ánh xạ toàn bộ body vào entity.
+Record-level ownership checks remain insufficient if the server automatically binds the entire body onto the entity.
 
-OWASP phân biệt lỗi ở mức thuộc tính là **Broken Object Property Level Authorization**: ứng dụng phải kiểm soát cả trường được đọc lẫn trường được sửa. [OWASP API3:2023](https://api-security.owasp.org/editions/2023/en/0xa3-broken-object-property-level-authorization/).
+OWASP distinguishes property-level flaws as **Broken Object Property Level Authorization**: applications must control both readable and modifiable fields. [OWASP API3:2023](https://api-security.owasp.org/editions/2023/en/0xa3-broken-object-property-level-authorization/).
 
-### 3.3. Lạm dụng định danh ngoài
+### 3.3. Abusing external identifiers
 
-Hai đối tác đều dùng mã `SKU-42`. Consumer tìm bản ghi bằng:
+Two partners both use code `SKU-42`. A consumer looks up the record with:
 
 ~~~sql
 SELECT *
@@ -126,39 +126,39 @@ FROM partner_offer
 WHERE external_offer_id = :externalOfferId;
 ~~~
 
-Một webhook có chữ ký hợp lệ của A vẫn có thể ghi nhầm dữ liệu B nếu truy vấn ánh xạ thiếu phạm vi.
+A validly signed webhook from A can still overwrite B's data if the mapping query lacks scope.
 
-Khóa tra cứu đúng phải bao gồm ít nhất:
+The proper lookup key must include at least:
 
 ~~~text
 (tenant_id, partner_id, external_offer_id)
 ~~~
 
-Nếu một đối tác có nhiều tài khoản tích hợp và mã ngoài chỉ duy nhất trong từng tài khoản, phải thêm `partner_account_id` hoặc `integration_id` vào phạm vi. Phạm vi phải phản ánh namespace thực tế của bên phát hành mã.
+If a partner has multiple integration accounts and external codes are unique only per account, include `partner_account_id` or `integration_id` in the scope. Scope must mirror the actual namespace of the code issuer.
 
-### 3.4. Dùng quyền cũ hoặc chia sẻ để chiếm quyền
+### 3.4. Using stale or shared permissions to hijack ownership
 
-Một job được tạo khi A còn quyền, nhưng chạy sau khi tích hợp bị thu hồi. Hoặc B có grant đọc dữ liệu và gửi request thay `owner_partner_id` thành B.
+A job is created while A holds permission, but executes after the integration is revoked. Or B holds a read grant and sends a request changing `owner_partner_id` to B.
 
-Cả hai trường hợp đều không thể giải quyết chỉ bằng việc xác thực request đầu tiên. Hệ thống cần quản lý vòng đời quyền và kiểm tra lại ở nơi tác dụng nghiệp vụ được áp dụng.
+Neither case can be solved solely by authenticating the initial request. The system must manage permission lifecycles and recheck wherever business effects are applied.
 
-## 4. Viết business invariant trước khi viết controller
+## 4. Write business invariants before writing controllers
 
-Với luồng cập nhật tồn kho trong ví dụ, có thể đặt các invariant sau:
+For the example stock-update flow, the following invariants apply:
 
-| Mã | Invariant |
+| Code | Invariant |
 |---|---|
-| INV-01 | Mọi lần đọc, ghi và ánh xạ mã ngoài phải nằm trong đúng tenant đã được server xác nhận |
-| INV-02 | Cập nhật tồn kho trực tiếp chỉ được áp dụng cho bản ghi thuộc đối tác đang gọi |
-| INV-03 | Tích hợp phải còn hiệu lực tại điểm quyết định ghi dữ liệu |
-| INV-04 | Body cập nhật tồn kho không được thay đổi chủ sở hữu, tenant, giá đã duyệt hoặc trạng thái phê duyệt |
-| INV-05 | Chào bán chỉ được cập nhật tồn kho trong các trạng thái được chính sách cho phép |
-| INV-06 | Cập nhật phải dựa trên phiên bản hợp lệ; hai yêu cầu đồng thời không được âm thầm ghi đè nhau |
-| INV-07 | Một sự kiện nghiệp vụ được nhận lại không được tạo tác dụng phụ lần thứ hai |
-| INV-08 | Grant đọc hoặc quyền gửi webhook không tự sinh quyền chuyển giao, xóa hoặc chia sẻ tiếp |
-| INV-09 | Sau chuyển giao hoặc thu hồi, quyền cũ không được dùng để áp dụng công việc còn trong hàng đợi |
+| INV-01 | Every read, write, and external-code mapping stays within the server-verified tenant |
+| INV-02 | Direct stock updates apply only to records owned by the calling partner |
+| INV-03 | The integration must be active at the data-write decision point |
+| INV-04 | Stock-update bodies cannot change owner, tenant, approved price, or approval state |
+| INV-05 | Offers allow stock updates only in policy-permitted states |
+| INV-06 | Updates rely on a valid version; concurrent requests cannot silently overwrite each other |
+| INV-07 | Re-received business events must not produce a second side effect |
+| INV-08 | Read grants or webhook permissions do not imply transfer, delete, or re-sharing rights |
+| INV-09 | After transfer or revocation, stale permissions cannot apply queued work |
 
-Một mô hình quyết định quyền cho trường hợp tổng quát:
+A general authorization decision model:
 
 ~~~text
 allow =
@@ -173,48 +173,48 @@ allow =
   AND current_authorization_generation
 ~~~
 
-Trong endpoint cập nhật tồn kho trực tiếp của bài này, nhánh `matching_active_grant` không được hỗ trợ: bên gọi phải là chủ sở hữu kỹ thuật. Nếu sau này hỗ trợ ghi qua ủy quyền, cần chính sách riêng cho hành động đó; không nới toàn bộ kiểm tra ownership.
+In this lesson's direct stock-update endpoint, the `matching_active_grant` branch is unsupported: the caller must be the technical owner. If delegated writes are supported later, define a dedicated policy for that action; do not loosen all ownership checks.
 
-Scope mô tả nhóm khả năng của credential. Quan hệ ownership hoặc grant mô tả tài nguyên cụ thể. State machine mô tả thời điểm một hành động có ý nghĩa hợp lệ. Ba lớp này cùng tham gia quyết định.
+Scopes describe credential capability groups. Ownership or grant relations describe specific resources. State machines describe when an action is meaningfully valid. All three layers participate in the decision.
 
-## 5. Tách vòng đời tích hợp khỏi vòng đời dữ liệu
+## 5. Separate integration lifecycle from data lifecycle
 
-Tích hợp và chào bán có hai state machine độc lập.
+Integrations and offers have two independent state machines.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> ACTIVE: Xác minh và cấp quyền
-    ACTIVE --> SUSPENDED: Tạm khóa
-    SUSPENDED --> ACTIVE: Đánh giá và mở lại
-    PENDING --> REVOKED: Hủy đăng ký
-    ACTIVE --> REVOKED: Chấm dứt quyền
-    SUSPENDED --> REVOKED: Chấm dứt quyền
+    PENDING --> ACTIVE: Verify and provision access
+    ACTIVE --> SUSPENDED: Suspend
+    SUSPENDED --> ACTIVE: Review and reinstate
+    PENDING --> REVOKED: Cancel registration
+    ACTIVE --> REVOKED: Terminate access
+    SUSPENDED --> REVOKED: Terminate access
     REVOKED --> [*]
 ~~~
 
-Trong mô hình này, tích hợp đã `REVOKED` không được mở lại trực tiếp. Nếu hợp tác trở lại, quy trình cấp quyền tạo thế hệ quyền mới.
+In this model, a `REVOKED` integration cannot be reopened directly. If partnership resumes, the provisioning flow creates a new authorization generation.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PENDING_REVIEW: Đối tác gửi duyệt
-    PENDING_REVIEW --> ACTIVE: Nền tảng phê duyệt
-    PENDING_REVIEW --> DRAFT: Yêu cầu chỉnh sửa
-    ACTIVE --> SUSPENDED: Nền tảng tạm dừng
-    SUSPENDED --> ACTIVE: Nền tảng cho phép hoạt động
-    ACTIVE --> ARCHIVED: Kết thúc chào bán
-    SUSPENDED --> ARCHIVED: Kết thúc chào bán
+    DRAFT --> PENDING_REVIEW: Partner submits for review
+    PENDING_REVIEW --> ACTIVE: Platform approves
+    PENDING_REVIEW --> DRAFT: Changes requested
+    ACTIVE --> SUSPENDED: Platform pauses
+    SUSPENDED --> ACTIVE: Platform permits activity
+    ACTIVE --> ARCHIVED: End offer
+    SUSPENDED --> ARCHIVED: End offer
     ARCHIVED --> [*]
 ~~~
 
-Đối tác không được dùng endpoint cập nhật tồn kho để chuyển `DRAFT` thành `ACTIVE`. Một chào bán vẫn `ACTIVE` cũng không cho phép cập nhật nếu tích hợp của chủ sở hữu đã `SUSPENDED`.
+Partners must not use the stock-update endpoint to move `DRAFT` to `ACTIVE`. An `ACTIVE` offer likewise forbids updates if the owner's integration is `SUSPENDED`.
 
-Thay đổi giá cần luồng đề xuất và phê duyệt riêng. Nếu đề xuất mới không được phép ảnh hưởng giá đang có hiệu lực, lưu đề xuất tách khỏi giá đã duyệt và ghi rõ phiên bản đề xuất được phê duyệt. Không dùng phép merge JSON chung cho cả hai loại dữ liệu.
+Price changes need a separate proposal and approval workflow. If new proposals must not affect currently active prices, store proposals separately from approved prices and record which proposal version was approved. Do not apply generic JSON merges across both kinds of data.
 
-## 6. Mô hình dữ liệu giữ ranh giới ownership
+## 6. Data model preserving ownership boundaries
 
-Ví dụ PostgreSQL dưới đây chỉ mô tả các bảng liên quan. Danh mục tenant, đối tác, tài khoản xác thực và các ràng buộc đến chúng thuộc phần nền tảng của hệ thống.
+The PostgreSQL example below illustrates only the relevant tables. Tenant, partner, authentication account catalogs, and foreign keys to them belong to the platform core.
 
 ~~~sql
 CREATE TABLE partner_integration (
@@ -257,24 +257,24 @@ CREATE TABLE partner_offer (
 );
 ~~~
 
-Ý nghĩa của các lựa chọn:
+Rationale behind these choices:
 
-- `tenant_id` giữ ranh giới tổ chức; `owner_partner_id` giữ quan hệ đối tác trong tenant đó.
-- Khóa ngoại ghép tránh liên kết một chào bán với một cặp tenant–đối tác chưa đăng ký.
-- Unique constraint theo namespace cho phép A và B có mã ngoài giống nhau mà không nhận nhầm bản ghi.
-- `version` phát hiện cạnh tranh cập nhật dữ liệu.
-- `authz_epoch` đánh dấu thế hệ cấp quyền của tích hợp.
-- `owner_epoch` đánh dấu thế hệ ownership của bản ghi, hữu ích khi chuyển giao hoặc xử lý công việc cũ.
+- `tenant_id` enforces the organization boundary; `owner_partner_id` preserves the partner relationship within that tenant.
+- Composite foreign key prevents linking an offer to an unregistered tenant–partner pair.
+- Namespaced unique constraint lets A and B share identical external codes without record confusion.
+- `version` detects concurrent data updates.
+- `authz_epoch` marks the integration's authorization generation.
+- `owner_epoch` marks the record's ownership generation, useful during transfers or handling stale jobs.
 
-Các cột epoch chỉ có tác dụng khi được tăng tại đúng chuyển đổi và được so sánh ở nơi áp dụng thao tác. Chúng không tự động thu hồi credential hoặc job.
+Epoch columns take effect only when incremented at the right transitions and compared wherever operations apply. They do not automatically revoke credentials or jobs.
 
-Khóa ngoại không kiểm tra tích hợp đang `ACTIVE`. Check constraint không biết ai đang gọi API. Những điều kiện này vẫn cần được thực thi ở tầng nghiệp vụ hoặc bằng cơ chế cơ sở dữ liệu được thiết kế riêng.
+Foreign keys do not verify that an integration is `ACTIVE`. Check constraints do not know who is calling the API. Those conditions must still be enforced in the business layer or via specifically designed database mechanisms.
 
-Với bảng con, nên dùng khóa ngoại ghép như `(tenant_id, offer_id)` tham chiếu `(tenant_id, id)`, thay vì chỉ liên kết bằng `offer_id` rồi mặc định tenant luôn đúng.
+For child tables, use composite foreign keys such as `(tenant_id, offer_id)` referencing `(tenant_id, id)`, rather than linking only by `offer_id` and assuming the tenant always matches.
 
-### 6.1. Truy vấn phải thể hiện phạm vi quyền
+### 6.1. Queries must express authorization scope
 
-Đối với cập nhật trực tiếp bởi chủ sở hữu:
+For direct updates by the owner:
 
 ~~~sql
 SELECT id, available_quantity, state, version, owner_epoch
@@ -285,26 +285,26 @@ WHERE tenant_id = :verifiedTenantId
 FOR UPDATE;
 ~~~
 
-Không để body quyết định hai tham số đầu. Nếu URL cho phép chọn tenant, server phải xác nhận chủ thể có quan hệ tích hợp còn hiệu lực với tenant đó.
+Never let the request body decide the first two parameters. If the URL allows selecting a tenant, the server must verify the subject holds an active integration relationship with that tenant.
 
-Phạm vi này cũng phải xuất hiện trong truy vấn danh sách, tìm kiếm, đếm, export, tải tệp đính kèm và xử lý hàng loạt. Việc endpoint chi tiết đúng không đảm bảo endpoint tìm kiếm đã đúng.
+This scoping must also appear in list, search, count, export, attachment download, and batch processing queries. Getting the detail endpoint right does not guarantee search endpoints are safe.
 
-### 6.2. Row-level security là lớp bổ sung
+### 6.2. Row-level security as an additional layer
 
-Có thể dùng PostgreSQL Row-Level Security để bổ sung giới hạn hàng. Cần kiểm tra role chạy ứng dụng: superuser và role có `BYPASSRLS` vượt qua RLS; chủ bảng thường cũng vượt qua nếu chưa áp dụng `FORCE ROW LEVEL SECURITY`. [PostgreSQL 16 — Row Security Policies](https://www.postgresql.org/docs/16/ddl-rowsecurity.html).
+PostgreSQL Row-Level Security can supplement row isolation. Check the application's database role: superusers and roles with `BYPASSRLS` bypass RLS; table owners also bypass it unless `FORCE ROW LEVEL SECURITY` is applied. [PostgreSQL 16 — Row Security Policies](https://www.postgresql.org/docs/16/ddl-rowsecurity.html).
 
-Nếu policy dựa trên context của kết nối, context phải do server đặt an toàn, gắn với transaction và không rò sang request khác trong connection pool. RLS cũng không thay thế kiểm tra trường được ghi, trạng thái phê duyệt hoặc idempotency.
+If policies rely on connection context, the context must be safely set by the server, scoped to the transaction, and never leak to other requests across a connection pool. RLS also does not replace field-write checks, approval state checks, or idempotency.
 
-## 7. Minh họa Java: cập nhật tồn kho trong một transaction
+## 7. Java illustration: updating stock in one transaction
 
-Đoạn mã sau minh họa cấu trúc service theo phong cách Spring, không phải chương trình độc lập. Các repository, exception, policy, audit và outbox là thành phần cần triển khai của ứng dụng.
+The following snippet illustrates a Spring-style service structure, not a standalone program. Repositories, exceptions, policies, audit, and outbox are application components to be implemented.
 
-Giả định:
+Assumptions:
 
-- `PartnerPrincipal` được tạo sau khi credential đã được xác thực và ánh xạ với tenant, đối tác, scope và thế hệ quyền do server quản lý.
-- Endpoint dùng DTO riêng và được cấu hình từ chối thuộc tính JSON không được khai báo. Không bind request trực tiếp vào entity.
-- Phương thức `@Transactional` được gọi qua cơ chế transaction của ứng dụng; các exception từ chối bên dưới làm rollback.
-- Các repository dùng cùng transaction cơ sở dữ liệu và khóa hàng bằng `SELECT ... FOR UPDATE`.
+- `PartnerPrincipal` is created after credentials are verified and mapped to server-managed tenant, partner, scopes, and authorization generation.
+- Endpoints use dedicated DTOs configured to reject undeclared JSON properties. Never bind requests directly into entities.
+- The `@Transactional` method is invoked through the application's transaction mechanism; rejection exceptions below trigger rollback.
+- Repositories share the same database transaction and lock rows via `SELECT ... FOR UPDATE`.
 
 ~~~java
 public record StockChange(
@@ -334,7 +334,7 @@ public PartnerStockView changeStock(
     UUID tenantId = principal.verifiedTenantId();
     UUID partnerId = principal.partnerId();
 
-    // Luôn khóa tích hợp trước khi khóa chào bán.
+    // Always lock the integration before locking the offer.
     Integration integration = integrations
             .lockByTenantAndPartner(tenantId, partnerId)
             .orElseThrow(AccessDeniedException::new);
@@ -359,7 +359,7 @@ public PartnerStockView changeStock(
     long previousVersion = offer.version();
     offer.changeAvailableQuantity(command.availableQuantity());
 
-    // Thực thi UPDATE có scope; tăng version đúng một lần.
+    // Execute scoped UPDATE; increment version exactly once.
     int affected = offers.updateStock(
             tenantId,
             partnerId,
@@ -389,7 +389,7 @@ public PartnerStockView changeStock(
 }
 ~~~
 
-Hợp đồng của `updateStock` có thể được hiện thực bằng SQL tham số hóa:
+The `updateStock` contract can be implemented with parameterized SQL:
 
 ~~~sql
 UPDATE partner_offer
@@ -403,77 +403,77 @@ WHERE tenant_id = :tenantId
   AND state = 'ACTIVE';
 ~~~
 
-Ví dụ giữ khóa hàng để kiểm tra trạng thái và ghi trong cùng transaction. Điều kiện phiên bản và ownership trong câu `UPDATE` tiếp tục thể hiện rõ hợp đồng ghi dữ liệu; không được bỏ qua số hàng cập nhật.
+The example holds row locks to verify state and write within the same transaction. Version and ownership conditions in the `UPDATE` statement further enforce the write contract; never ignore the affected row count.
 
-Audit thành công và outbox được ghi cùng thay đổi tồn kho. Outbox publisher có thể phát lại sự kiện, nên consumer nhận sự kiện đó vẫn cần chống áp dụng trùng. Không gọi API đối tác bên ngoài khi đang giữ khóa transaction.
+Success audits and outbox records are persisted alongside the stock change. Outbox publishers may redeliver events, so consumers still need duplicate protection. Never call external partner APIs while holding transaction locks.
 
-Response chỉ chứa ba trường được phép công bố. Trả nguyên entity sẽ làm quyền đọc phụ thuộc vào các cột được thêm trong tương lai.
+The response returns only three approved fields. Returning the whole entity ties read permissions to whatever columns are added in the future.
 
-Đoạn mã tập trung vào ownership và kiểm soát đồng thời. Nó chưa triển khai lưu kết quả theo idempotency key; yêu cầu thử lại với phiên bản cũ có thể nhận lỗi xung đột. Nếu hợp đồng API yêu cầu trả lại kết quả lần trước khi retry, cần bổ sung cơ chế ở phần 9.
+This snippet focuses on ownership and concurrency control. It does not yet persist results by idempotency key; a retry with an old version may receive a conflict error. If the API contract requires returning the prior result on retry, add the mechanism from Section 9.
 
-## 8. Thu hồi quyền và khoảng trống giữa kiểm tra với ghi
+## 8. Permission revocation and the check-to-write gap
 
-Tình huống dễ bỏ sót:
+An easily overlooked scenario:
 
 ~~~text
-t1: Request đọc trạng thái tích hợp là ACTIVE.
-t2: Quản trị viên thu hồi tích hợp.
-t3: Request tiếp tục ghi tồn kho bằng kết quả kiểm tra ở t1.
+t1: Request reads integration status as ACTIVE.
+t2: Administrator revokes the integration.
+t3: Request proceeds to write stock using the check result from t1.
 ~~~
 
-Chỉ thêm `@Transactional` không tự ngăn được tình huống này. Phải có cơ chế đồng bộ giữa luồng thu hồi và luồng ghi.
+Adding `@Transactional` alone does not prevent this scenario. Synchronization between the revocation flow and write flows is required.
 
-Trong ví dụ, cả hai luồng khóa cùng hàng `partner_integration` trước khi thay đổi:
+In the example, both flows lock the same `partner_integration` row before making changes:
 
-| Luồng | Các bước trong transaction |
+| Flow | Steps within transaction |
 |---|---|
-| Cập nhật tồn kho | Khóa tích hợp → xác nhận trạng thái và epoch → khóa chào bán → kiểm tra và ghi → commit |
-| Thu hồi tích hợp | Khóa tích hợp → đổi sang REVOKED và tăng authz_epoch → ghi audit/outbox → commit |
+| Stock update | Lock integration → verify status and epoch → lock offer → verify and write → commit |
+| Integration revocation | Lock integration → set REVOKED and increment authz_epoch → write audit/outbox → commit |
 
-Với cùng cơ sở dữ liệu và mọi đường ghi đều tuân thủ quy tắc này:
+Within one database and with every write path following this rule:
 
-- Nếu thu hồi commit trước, cập nhật tiếp theo thấy tích hợp đã bị thu hồi và bị từ chối.
-- Nếu cập nhật giữ khóa trước, thu hồi phải đợi; cập nhật đó hoàn thành trước thời điểm thu hồi có hiệu lực tại commit.
+- If revocation commits first, subsequent updates observe the revoked integration and are rejected.
+- If the update acquires the lock first, revocation waits; that update completes prior to revocation taking effect at commit.
 
-Đây là một định nghĩa cụ thể về thứ tự hiệu lực. Nếu sản phẩm yêu cầu ngừng thao tác ngay khi người dùng bấm thu hồi, cần cơ chế khác và hợp đồng vận hành tương ứng; không được tuyên bố khóa hàng đáp ứng điều kiện đó.
+This is a concrete definition of effective ordering. If the product requires halting operations the instant an operator clicks revoke, a different mechanism and operational contract are needed; do not claim row locking satisfies that requirement.
 
-Khóa một hàng tích hợp cho mọi lần ghi có thể tạo điểm nghẽn. Đây là phương án minh họa dễ kiểm chứng; hệ thống lưu lượng lớn có thể dùng thiết kế khác nhưng vẫn phải chứng minh được thứ tự giữa thu hồi và tác dụng nghiệp vụ.
+Locking a single integration row for every write can become a bottleneck. This is an easily verified illustrative approach; high-throughput systems can use alternative designs so long as they still prove ordering between revocation and business effects.
 
-Đối với hệ thống phân tán, khóa hàng ở service nhận HTTP không bảo vệ cơ sở dữ liệu của service khác. Consumer áp dụng thay đổi phải kiểm tra quyền hoặc fencing token tại nơi ghi. Cần quy định rõ tác dụng nào đã commit trước thu hồi được giữ lại và tác dụng nào chưa thực hiện phải bị hủy.
+In distributed systems, row locks in the HTTP-receiving service do not protect another service's database. Consumers applying changes must recheck permissions or fencing tokens where writes occur. Define clearly which effects committed prior to revocation are kept and which unexecuted effects must be cancelled.
 
-## 9. Webhook, idempotency và thứ tự sự kiện
+## 9. Webhooks, idempotency, and event ordering
 
-Chữ ký webhook hợp lệ chứng minh thông điệp phù hợp với credential được xác minh. Nó không chứng minh rằng bên gửi được sửa mọi tài nguyên hoặc rằng sự kiện còn phù hợp với trạng thái hiện tại.
+A valid webhook signature proves the message matches a verified credential. It does not prove the sender may modify arbitrary resources or that the event remains valid in the current state.
 
-### 9.1. Pipeline xử lý một sự kiện
+### 9.1. Event-processing pipeline
 
 ~~~mermaid
 flowchart TD
-    A[Nhận thông điệp] --> B[Xác minh credential hoặc chữ ký]
-    B --> C[Ánh xạ tenant và đối tác từ cấu hình tin cậy]
-    C --> D[Kiểm tra tích hợp và thế hệ quyền]
-    D --> E[Tra tài nguyên trong đúng namespace]
-    E --> F[Kiểm tra owner hoặc grant phù hợp]
-    F --> G[Kiểm tra trường, trạng thái và phiên bản nguồn]
-    G --> H[Trong transaction: inbox, thay đổi dữ liệu, audit, outbox]
-    H --> I[Commit và trả kết quả]
+    A[Receive message] --> B[Verify credential or signature]
+    B --> C[Map tenant and partner from trusted config]
+    C --> D[Check integration and authz epoch]
+    D --> E[Look up resource in proper namespace]
+    E --> F[Check owner or matching grant]
+    F --> G[Check fields, state, and source version]
+    G --> H[In transaction: inbox, mutate data, audit, outbox]
+    H --> I[Commit and return result]
 ~~~
 
-Các kiểm tra có thể thực hiện sớm để loại request sai, nhưng kiểm tra quyền có khả năng thay đổi và phiên bản tài nguyên phải được xác nhận lại trong transaction áp dụng dữ liệu.
+Early checks can reject malformed requests, but mutable permission checks and resource versions must be reconfirmed inside the transaction applying the data.
 
-Body có thể chứa `partnerId` để đối chiếu tính nhất quán. Giá trị đó không được dùng để chọn bên sở hữu credential. Trường hợp định tuyến qua header cũng phải được đối chiếu với cấu hình xác thực của server.
+The body may contain `partnerId` for consistency cross-checks. That value must never select which party owns the credential. Header-based routing must also match server authentication configuration.
 
-Nếu chưa có ánh xạ mã ngoài, không tự nhận một bản ghi khác là của bên gửi. Endpoint tạo dữ liệu, nếu được hỗ trợ, phải có quyền tạo riêng và tự gắn tenant, chủ sở hữu từ context tin cậy.
+If no external-code mapping exists yet, never assume another party's record belongs to the sender. Creation endpoints, if supported, require separate creation permissions and assign tenant and owner from trusted context.
 
-### 9.2. Khóa chống trùng cần có phạm vi
+### 9.2. Deduplication keys need scope
 
-Một khóa inbox trong ví dụ có thể là:
+An example inbox key:
 
 ~~~text
 (tenant_id, partner_id, event_id)
 ~~~
 
-Nếu `event_id` chỉ duy nhất trong từng tài khoản hoặc từng nguồn, phải thêm định danh nguồn đó. Lưu kèm:
+If `event_id` is unique only per account or source, include that source identifier. Also store:
 
 ~~~text
 event_type
@@ -486,51 +486,51 @@ owner_epoch_at_acceptance
 result_reference
 ~~~
 
-Các epoch “at acceptance” do server ghi sau xác minh, không lấy quyền quyết định từ giá trị tự khai của bên gửi.
+The "at acceptance" epochs are recorded by the server after verification, never trusted from sender-declared values.
 
-`payload_fingerprint` được tính từ biểu diễn chuẩn hóa của dữ liệu có ý nghĩa nghiệp vụ, bao gồm loại thao tác và tài nguyên đích. Không mặc định hai JSON khác khoảng trắng là hai thao tác khác nhau; cũng không bỏ qua trường có thể làm thay đổi kết quả nghiệp vụ.
+`payload_fingerprint` is computed from a canonical representation of business-significant data, including operation type and target resource. Do not treat two JSON payloads differing only in whitespace as different operations; nor omit fields that can alter business outcomes.
 
-Quy tắc xử lý:
+Processing rules:
 
-| Trường hợp | Kết quả mong muốn |
+| Case | Expected outcome |
 |---|---|
-| Khóa mới, quyền và trạng thái hợp lệ | Áp dụng một lần và lưu kết quả |
-| Cùng khóa, cùng fingerprint | Không tạo tác dụng phụ mới; trả kết quả cũ nếu hiện vẫn được phép xem |
-| Cùng khóa, fingerprint khác | Từ chối xung đột, ghi tín hiệu điều tra |
-| Hai request đồng thời cùng khóa | Unique constraint phân xử; chỉ một transaction áp dụng |
-| Cùng event_id nhưng khác tenant hoặc đối tác | Là các namespace khác nhau, không được trả nhầm kết quả |
-| Quyền đã bị thu hồi | Không dùng bản ghi idempotency để vượt kiểm tra quyền hiện tại |
+| New key, valid permissions and state | Apply once and store result |
+| Same key, same fingerprint | No new side effects; return prior result if still permitted to read |
+| Same key, different fingerprint | Reject as conflict, log investigative signal |
+| Two concurrent requests, same key | Unique constraint arbitrates; only one transaction applies |
+| Same `event_id`, different tenant or partner | Distinct namespaces, must not cross-return results |
+| Permissions revoked | Do not use idempotency record to bypass current permission checks |
 
-Một cách triển khai là chèn inbox, áp dụng nghiệp vụ, ghi kết quả và outbox trong cùng transaction. Khi gặp xung đột unique, transaction thua cuộc phải xử lý theo cơ chế của thư viện và cơ sở dữ liệu, rồi đọc kết quả đã commit; không tiếp tục ghi nghiệp vụ. Nếu transaction đầu rollback thì lần sau vẫn có thể xử lý.
+One implementation inserts the inbox record, applies business logic, writes the result, and appends to the outbox in one transaction. Upon a unique conflict, the losing transaction handles it per library/database semantics and reads the committed result rather than continuing business writes. If the first transaction rolls back, a retry can still process normally.
 
-Không lưu “đã xử lý” thành công ở một transaction riêng trước khi cập nhật dữ liệu. Crash giữa hai transaction có thể làm sự kiện bị đánh dấu xong trong khi nghiệp vụ chưa xảy ra.
+Never mark "processed" in a separate transaction before updating business data. A crash between two transactions can mark an event complete when the business change never happened.
 
-Thời gian giữ inbox hoặc idempotency record phải bao phủ cửa sổ retry/replay đã cam kết. Nếu xóa dấu vết chống trùng, một sự kiện cũ có thể được nhận như mới; với thao tác quan trọng cần định danh nghiệp vụ duy nhất hoặc watermark bền vững bổ sung.
+Inbox or idempotency retention must span the committed retry/replay window. Deleting deduplication records allows old events to be reaccepted as new; critical operations require durable business identifiers or watermarks.
 
-### 9.3. Idempotency không giải quyết sự kiện sai thứ tự
+### 9.3. Idempotency does not resolve out-of-order events
 
-Giả sử hai sự kiện snapshot của cùng chào bán là:
+Suppose two snapshot events for the same offer are:
 
 ~~~text
 source_version = 21, available_quantity = 40
 source_version = 20, available_quantity = 90
 ~~~
 
-Nếu sự kiện 20 đến sau, nó không được ghi đè snapshot 21 chỉ vì có event ID mới.
+If event 20 arrives later, it must not overwrite snapshot 21 merely because it has a new event ID.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Snapshot đầy đủ:** có thể chấp nhận phiên bản mới hơn và bỏ qua phiên bản cũ; việc bỏ qua khoảng trống chỉ hợp lệ nếu hợp đồng nguồn cho phép.
-- **Delta:** sự kiện “trừ 5” không tương đương snapshot. Nếu cần đủ thứ tự, khi thiếu phiên bản phải chờ, lấy lại dữ liệu hoặc đối soát; không bỏ qua sự kiện thiếu rồi coi kết quả là đúng.
-- **Timestamp:** không tự bảo đảm thứ tự khi đồng hồ lệch hoặc hai sự kiện trùng thời gian.
+- **Full snapshot:** newer versions can be accepted and older ones ignored; skipping gaps is valid only if the source contract permits it.
+- **Delta:** a "subtract 5" event is not equivalent to a snapshot. If strict ordering is required, wait on missing versions, fetch fresh state, or reconcile; do not skip missing events and treat the result as accurate.
+- **Timestamp:** does not guarantee ordering when clocks skew or events share timestamps.
 
-`source_version` của đối tác và `version` nội bộ là hai khái niệm khác nhau. Phiên bản nguồn phải gắn đúng tài nguyên và thế hệ binding; một số lớn không cấp quyền sửa bản ghi của bên khác.
+A partner's `source_version` and internal `version` are two distinct concepts. Source versions must bind to the exact resource and binding generation; a large number grants no right to overwrite another party's record.
 
-## 10. Chia sẻ có giới hạn và chuyển giao ownership
+## 10. Scoped sharing and ownership transfer
 
-### 10.1. Grant không phải đổi chủ sở hữu
+### 10.1. Grants are not ownership transfers
 
-Một grant đọc cho B nên thể hiện rõ:
+A read grant for B should explicitly state:
 
 ~~~text
 tenant             = T1
@@ -538,18 +538,18 @@ resource           = offer-01
 grantee            = PARTNER_B
 actions            = [READ]
 readable_fields    = [partner_sku, available_quantity]
-valid_until        = thời điểm hết hạn
-grant_epoch        = thế hệ hiện tại
+valid_until        = expiration timestamp
+grant_epoch        = current generation
 status             = ACTIVE
 ~~~
 
-Server kiểm tra quyền của bên tạo grant, trạng thái tích hợp của bên nhận, hạn dùng và tập thuộc tính được phép. B không được mở rộng grant hoặc chia sẻ tiếp nếu không có quyền ủy quyền tương ứng.
+The server verifies the grantor's authority, grantee's integration status, expiration, and allowed attributes. B cannot expand the grant or re-share without delegation authority.
 
-Một grant đọc không được dùng cho endpoint sửa tồn kho. Khi API nhận filter hoặc danh sách field động, server phải xác nhận toàn bộ field yêu cầu nằm trong tập cho phép. Cũng cần kiểm soát filter và sort để tránh suy luận giá trị của trường bị ẩn qua kết quả tìm kiếm.
+A read grant must not work on stock-update endpoints. When APIs accept dynamic filters or field lists, the server must verify every requested field lies within the allowed set. Also control filters and sorts so hidden field values cannot be inferred from search results.
 
-### 10.2. Chuyển giao là một nghiệp vụ riêng
+### 10.2. Transferring ownership is a separate business workflow
 
-Không cung cấp lối tắt như:
+Never offer shortcuts like:
 
 ~~~http
 PATCH /partner/offers/offer-01
@@ -557,136 +557,136 @@ PATCH /partner/offers/offer-01
 {"ownerPartnerId": "PARTNER_B"}
 ~~~
 
-Một quy trình chuyển giao có thể gồm:
+A transfer workflow can consist of:
 
-1. Tạo yêu cầu nêu tenant, tài nguyên, chủ hiện tại, chủ đích, lý do và phiên bản kỳ vọng.
-2. Thu thập phê duyệt theo chính sách; nếu yêu cầu tách nhiệm vụ thì bên đề nghị không tự phê duyệt.
-3. Trong transaction, khóa các tích hợp liên quan theo thứ tự ổn định, rồi khóa tài nguyên.
-4. Kiểm tra lại phê duyệt, trạng thái, phiên bản, chủ hiện tại và khả năng nhận dữ liệu của bên đích.
-5. Xử lý xung đột namespace mã ngoài, cập nhật quan hệ sở hữu, tăng `owner_epoch` và `version`.
-6. Vô hiệu hoặc xét lại grant cũ; ghi audit và outbox cùng transaction.
-7. Sau commit, xử lý cache, search index và tác vụ đang chờ; nơi áp dụng tác vụ vẫn phải so sánh epoch.
+1. Create a request specifying tenant, resource, current owner, target owner, reason, and expected version.
+2. Collect approvals per policy; if separation of duties applies, the requester cannot self-approve.
+3. In a transaction, lock involved integrations in a stable order, then lock the resource.
+4. Reverify approvals, state, version, current owner, and target party's eligibility to receive data.
+5. Resolve external-code namespace conflicts, update ownership, and increment `owner_epoch` and `version`.
+6. Invalidate or review old grants; write audit and outbox in the same transaction.
+7. After commit, handle caches, search indexes, and pending tasks; execution points must still compare epochs.
 
-Không lấy số lượng phê duyệt cố định làm quy tắc chung cho mọi hệ thống; đó là chính sách cần xác định theo tác động nghiệp vụ.
+Do not hardcode a fixed approval count as a universal rule; approval thresholds are policies driven by business impact.
 
-Nếu B đã có mã `SKU-42` trong cùng tenant, cần quy tắc ánh xạ mới trước khi chuyển. Không ghi đè bản ghi cũ hoặc “upsert cho tiện”.
+If B already has `SKU-42` in the same tenant, define new mapping rules before transferring. Never overwrite old records or "upsert for convenience."
 
-Cần xác định riêng dữ liệu nào đi theo tài nguyên và dữ liệu nào tiếp tục gắn với A, chẳng hạn lịch sử nguồn hoặc đề xuất thương mại chưa công bố. Chuyển chủ sở hữu kỹ thuật không tự cấp cho B quyền đọc mọi lịch sử của A.
+Define separately which data follows the resource and which remains tied to A, such as source history or unpublished commercial proposals. Transferring technical ownership does not grant B access to all of A's history.
 
-Đổi chủ và chuyển tenant cũng là hai nghiệp vụ khác nhau. Ví dụ này chỉ cho phép chuyển giữa các đối tác trong cùng tenant; chuyển sang tenant khác cần thiết kế và phê duyệt riêng.
+Changing owners and changing tenants are also distinct operations. This example permits transfers only between partners within the same tenant; cross-tenant transfers require separate design and approval.
 
-## 11. Ownership phải theo dữ liệu ra khỏi database
+## 11. Ownership must follow data outside the database
 
-### 11.1. Cache và search index
+### 11.1. Caches and search indexes
 
-Cache key chỉ có `offerId` không đủ cho response phụ thuộc quyền. Key hoặc cơ chế kiểm tra khi phục vụ phải xét tenant, đối tác hoặc grant, tập trường và thế hệ quyền phù hợp.
+A cache key containing only `offerId` is insufficient for permission-dependent responses. Keys or serve-time checks must consider tenant, partner or grant, field sets, and relevant authorization generations.
 
-Một khóa cache có thể có dạng:
+An owner view cache key might look like:
 
 ~~~text
 partner-offer:{tenantId}:{partnerId}:{offerId}:{authzEpoch}:{viewPolicyVersion}
 ~~~
 
-Đây chỉ là ví dụ cho view của chủ sở hữu. View dựa trên grant phải xét cả grant và thế hệ ownership. Nếu quyền bị thu hồi nhưng cache vẫn phục vụ theo context cũ mà không xác nhận hiệu lực, thêm epoch vào key cũng chưa giải quyết vấn đề.
+This illustrates only the owner view. Grant-based views must also consider grant and ownership generations. If permissions are revoked yet caches continue serving against stale contexts without revalidating, adding epochs to keys still does not solve the problem.
 
-Search index cần giữ nhãn tenant và quan hệ quyền đủ để lọc trước khi trả kết quả. Tổng số kết quả, đoạn trích và gợi ý tìm kiếm cũng có thể tiết lộ dữ liệu.
+Search indexes must store tenant labels and permission relationships sufficient to filter before returning results. Hit counts, snippets, and autocomplete suggestions can also leak data.
 
-### 11.2. Export, batch và download
+### 11.2. Exports, batches, and downloads
 
-- Job export phải gắn chủ thể yêu cầu, tenant, phạm vi dữ liệu và phiên bản quyền; kiểm tra lại khi chạy và khi tải.
-- Tệp export không được đưa vào vị trí dùng chung rồi chỉ bảo vệ bằng URL khó đoán.
-- URL ký sẵn đã phát hành có thể còn dùng được đến khi hết hạn, tùy cơ chế lưu trữ. Nếu yêu cầu thu hồi tức thời, cần cổng tải kiểm tra quyền hoặc cơ chế vô hiệu phù hợp.
-- Endpoint batch phải định nghĩa rõ toàn bộ thành công hoặc kết quả riêng từng phần tử. Không cập nhật một số bản ghi trái phép rồi mới trả lỗi chung.
-- Metadata của tệp đính kèm phải có ranh giới tenant và tài nguyên; biết object key của kho tệp không phải bằng chứng được phép tải.
+- Export jobs must record the requesting subject, tenant, data scope, and permission version; reverify at execution and download times.
+- Export files must not be placed in shared locations protected only by hard-to-guess URLs.
+- Issued pre-signed URLs may remain usable until expiry depending on storage mechanics. If immediate revocation is required, use an authorization-checking download gateway or appropriate invalidation.
+- Batch endpoints must explicitly define all-or-nothing versus per-item results. Never mutate unauthorized records and only afterward return a generic error.
+- Attachment metadata must carry tenant and resource boundaries; knowing a storage object key is not proof of download authorization.
 
-### 11.3. Khi ngừng hợp tác
+### 11.3. Offboarding
 
-Quy trình offboarding cần xác định ít nhất:
+Offboarding workflows must define at least:
 
-- Dừng quyền đọc, ghi, webhook và việc phát hành dữ liệu mới.
-- Thu hồi hoặc xoay credential theo thiết kế; tăng thế hệ quyền khi cần vô hiệu công việc cũ.
-- Dừng hoặc tái đánh giá job, retry, lịch đồng bộ và grant liên quan.
-- Xử lý cache, bản sao, export và dữ liệu lưu giữ theo chính sách đã xác định.
-- Ghi nhận dữ liệu đã chia sẻ và các bước xử lý với bản sao bên ngoài hệ thống.
+- Halting reads, writes, webhooks, and new data distribution.
+- Revoking or rotating credentials per design; incrementing authorization epochs to invalidate stale work when required.
+- Stopping or re-evaluating pending jobs, retries, sync schedules, and related grants.
+- Handling caches, replicas, exports, and data retention per defined policy.
+- Recording what data was shared and procedures for copies outside the system.
 
-Thu hồi quyền truy cập không đồng nghĩa với xóa toàn bộ dữ liệu. Hệ thống cũng không nên hứa rằng đổi trạng thái tích hợp sẽ tự xóa được bản sao đối tác đã tải về.
+Revoking access does not equate to deleting all data. Nor should systems promise that changing integration status automatically deletes copies partners already downloaded.
 
-## 12. Audit để tái dựng quyết định quyền
+## 12. Auditing to reconstruct authorization decisions
 
-Audit thành công cần đủ thông tin để trả lời: ai đã làm gì, dưới quyền nào, với bản ghi nào, ở phiên bản nào?
+Success audits need enough information to answer: who did what, under what authority, to which record, at which version?
 
 ~~~text
 request_id / correlation_id
-actor_type và actor_id
-tenant_id và partner_id
-resource_type và resource_id
+actor_type and actor_id
+tenant_id and partner_id
+resource_type and resource_id
 action
-authorization_basis: DIRECT_OWNER hoặc grant_id
-authz_epoch và owner_epoch
-previous_version và new_version
+authorization_basis: DIRECT_OWNER or grant_id
+authz_epoch and owner_epoch
+previous_version and new_version
 changed_field_names
-outcome và reason_code
-event_id hoặc idempotency_reference nếu có
+outcome and reason_code
+event_id or idempotency_reference if present
 ~~~
 
-Không ghi token, khóa bí mật hoặc toàn bộ payload nhạy cảm vào log. Nếu cần giữ dữ liệu trước và sau thay đổi, xác định trường nào được lưu, ai được đọc và thời gian giữ.
+Do not log tokens, secret keys, or full sensitive payloads. If before/after values must be kept, define which fields are stored, who may read them, and retention periods.
 
-Audit thành công nên commit cùng thay đổi nghiệp vụ. Log cho thao tác bị từ chối cần cơ chế riêng nếu transaction nghiệp vụ sẽ rollback; không giả định bản ghi audit nằm trong transaction thất bại vẫn còn.
+Success audits should commit alongside business mutations. Logs for denied operations require a separate mechanism since business transactions roll back; never assume audit rows inside a failed transaction survive.
 
-Tín hiệu đáng theo dõi gồm:
+Signals worth monitoring include:
 
-- Một credential thử nhiều ID không thuộc phạm vi.
-- Nhiều body chứa `ownerPartnerId`, `approvedUnitPrice` hoặc `state` trong endpoint tồn kho.
-- Cùng idempotency key nhưng fingerprint khác.
-- Job hoặc webhook liên tục dùng epoch cũ sau thu hồi hoặc chuyển giao.
-- Lượng export hoặc số lần thử truy cập dữ liệu tăng khác thường.
+- One credential probing multiple out-of-scope IDs.
+- Frequent request bodies containing `ownerPartnerId`, `approvedUnitPrice`, or `state` on stock endpoints.
+- Same idempotency key with different fingerprints.
+- Jobs or webhooks repeatedly using stale epochs after revocation or transfer.
+- Unusual spikes in exports or data access attempts.
 
-Log là chứng cứ hỗ trợ điều tra; nó không thay thế điều kiện chặn tại nơi đọc và ghi.
+Logs provide investigative evidence; they do not replace enforcement checks at read and write sites.
 
-## 13. Ma trận kiểm thử tình huống tấn công logic
+## 13. Logic-attack testing matrix
 
-Bảng dưới đây là đặc tả kiểm thử cần xây dựng khi triển khai. Không chỉ kiểm tra HTTP status; cần quan sát cả dữ liệu, audit thành công, outbox và tác dụng phụ.
+The table below specifies tests to build during implementation. Check not just HTTP status codes, but also database state, success audits, outbox entries, and side effects.
 
-| Tình huống | Kết quả bắt buộc |
+| Scenario | Required outcome |
 |---|---|
-| A cập nhật tồn kho của A trong T1, đúng phiên bản | Thành công; tăng version một lần; không đổi giá và ownership |
-| A dùng ID chào bán của B trong T1 | Bị từ chối; không thay đổi dữ liệu hoặc phát sự kiện thành công |
-| A trong T1 dùng ID thuộc T2 | Không đọc hoặc ghi chéo tenant |
-| Body tự khai tenant hoặc partner khác | Không đổi context xác thực; từ chối nếu trái hợp đồng request |
-| A thêm trường giá đã duyệt hoặc chủ sở hữu | Request bị từ chối theo schema; các trường được bảo vệ không đổi |
-| A sửa tồn kho khi chào bán đang chờ duyệt | Bị từ chối theo state machine |
-| Scope hợp lệ nhưng tích hợp SUSPENDED | Bị từ chối |
-| A và B có cùng mã ngoài | Webhook của mỗi bên chỉ ánh xạ bản ghi trong namespace của bên đó |
-| B có grant READ nhưng gọi cập nhật tồn kho | Bị từ chối |
-| Grant chỉ cho hai trường nhưng yêu cầu trường nội bộ | Không trả dữ liệu ngoài grant |
-| Hai request có cùng expectedVersion | Chỉ một request thành công; request còn lại xung đột |
-| Gửi lại cùng event và payload | Không có tác dụng phụ lần hai |
-| Gửi lại cùng event nhưng payload khác | Xung đột; không sửa nghiệp vụ |
-| Gửi cùng event_id từ đối tác khác | Không nhận kết quả hoặc tài nguyên của đối tác đầu |
-| Snapshot cũ đến sau snapshot mới | Không làm dữ liệu quay về phiên bản nguồn cũ |
-| Thu hồi commit trước transaction cập nhật | Transaction cập nhật bị từ chối |
-| Cập nhật giữ khóa trước yêu cầu thu hồi | Cập nhật commit trước; thu hồi có hiệu lực sau theo hợp đồng đã mô tả |
-| Job chờ từ trước chuyển giao | Không ghi bằng ownership epoch cũ |
-| Lỗi giữa ghi nghiệp vụ và ghi outbox | Transaction rollback; retry có thể xử lý lại an toàn |
-| Gọi lại sau khi quyền bị thu hồi | Idempotency record không làm lộ kết quả hiện không được phép xem |
-| Export tạo trước nhưng tải sau thu hồi | Cơ chế tải tuân thủ chính sách thu hồi đã công bố |
-| Batch chứa cả ID được phép và ID trái phép | Thực hiện đúng hợp đồng atomic hoặc từng phần; không ghi trái phép |
+| A updates A's stock in T1, valid version | Succeeds; increments version once; price and ownership unchanged |
+| A uses B's offer ID in T1 | Rejected; no data changes or success events emitted |
+| A in T1 uses an ID from T2 | No cross-tenant read or write |
+| Body declares another tenant or partner | Auth context unchanged; rejected if violating request contract |
+| A adds approved price or owner fields | Request rejected by schema; protected fields unchanged |
+| A edits stock while offer is pending review | Rejected by state machine |
+| Valid scope but integration is SUSPENDED | Rejected |
+| A and B share identical external code | Each party's webhook maps only records in its own namespace |
+| B holds READ grant but calls stock update | Rejected |
+| Grant allows two fields but internal field requested | No out-of-grant data returned |
+| Two requests share same `expectedVersion` | Only one succeeds; the other conflicts |
+| Replay same event and payload | No second side effect |
+| Replay same event with different payload | Conflict; no business change |
+| Same `event_id` from another partner | Does not receive first partner's result or resource |
+| Stale snapshot arrives after newer snapshot | Does not revert data to older source version |
+| Revocation commits before update transaction | Update transaction rejected |
+| Update acquires lock before revocation request | Update commits first; revocation takes effect afterward per contract |
+| Job queued prior to ownership transfer | Cannot write using old ownership epoch |
+| Failure between business write and outbox write | Transaction rolls back; retry can safely reprocess |
+| Replay after permissions revoked | Idempotency record does not expose results no longer permitted |
+| Export created before, downloaded after revocation | Download mechanism enforces published revocation policy |
+| Batch contains both permitted and unauthorized IDs | Follows atomic or partial contract; no unauthorized writes |
 
-Các ca đồng thời cần dùng ít nhất hai transaction thực, điều khiển thứ tự bằng barrier hoặc latch. Gọi hai hàm tuần tự hoặc chèn thời gian chờ ngẫu nhiên không chứng minh được việc khóa và thứ tự commit.
+Concurrency tests must use at least two real transactions, synchronized via barriers or latches. Calling two functions sequentially or inserting random sleeps does not prove locking and commit ordering.
 
-Nếu dùng RLS, thực hiện kiểm thử bằng đúng role mà ứng dụng dùng, không chỉ bằng tài khoản quản trị cơ sở dữ liệu.
+If RLS is used, test using the exact database role the application runs under, not just a database administrator account.
 
-## 14. Những quyết định cần chốt trước khi triển khai
+## 14. Decisions to finalize before implementation
 
-Một thiết kế ownership có thể triển khai khi trả lời rõ các câu hỏi sau:
+An ownership design is ready to implement once these questions are answered clearly:
 
-1. Namespace chính xác của từng mã ngoài là gì?
-2. Ai có thẩm quyền trên mỗi trường; trường nào chỉ là đề xuất?
-3. Mỗi hành động yêu cầu ownership trực tiếp hay cho phép grant?
-4. Điều kiện trạng thái và phiên bản được xác nhận ở đâu, trong transaction nào?
-5. Thu hồi có hiệu lực tại thời điểm nào; tác vụ đang chạy được xử lý ra sao?
-6. Dấu vết chống trùng được giữ bao lâu, và sự kiện sai thứ tự được xử lý thế nào?
-7. Chuyển giao ảnh hưởng tới lịch sử, grant, namespace và công việc tồn đọng như thế nào?
-8. Cache, export và bản sao nào có thể tiếp tục tồn tại sau khi quyền thay đổi?
+1. What is the exact namespace of each external identifier?
+2. Who holds authority over each field; which fields are only proposals?
+3. Does each action require direct ownership or allow grants?
+4. Where and in which transaction are state and version preconditions confirmed?
+5. At what exact moment does revocation take effect; how are in-flight tasks handled?
+6. How long are deduplication markers kept, and how are out-of-order events handled?
+7. How do transfers affect history, grants, namespaces, and pending work?
+8. Which caches, exports, and replicas may persist after permissions change?
 
-Với ví dụ trong bài, kết quả mong muốn rất cụ thể: A chỉ cập nhật được tồn kho của chào bán thuộc A trong tenant đã xác minh, khi tích hợp và bản ghi còn cho phép; A không thể dùng cùng request để đổi giá đã duyệt, tự phê duyệt hoặc chuyển chủ sở hữu. Những ràng buộc đó phải tiếp tục đúng khi có retry, tranh chấp transaction, webhook đến muộn và thay đổi quan hệ đối tác.
+For the example in this lesson, the target outcome is concrete: A can update stock only for A's offers within the verified tenant while both integration and record allow it; A cannot use the same request to alter approved prices, self-approve, or transfer ownership. Those constraints must continue holding across retries, transaction contention, late webhooks, and partner-relationship changes.

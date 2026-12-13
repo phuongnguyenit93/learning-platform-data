@@ -1,84 +1,84 @@
-# Dữ liệu kiểm thử sát production (Production parity test data)
+# Production parity test data
 
-Trong chương **Testing Strategy** của module bảo vệ logic nghiệp vụ, dữ liệu kiểm thử cần tái hiện những điều kiện khiến quy tắc nghiệp vụ có thể bị lạm dụng: một người dùng thuộc tenant khác, một đơn đã đổi trạng thái, một báo giá dùng chính sách cũ, một khoản hoàn đang chờ kết quả hoặc hai yêu cầu cùng sử dụng một hạn mức.
+In the **Testing Strategy** chapter of the business logic security module, test data must reproduce the conditions under which business rules can be abused: a user from another tenant, an order whose state changed, a quote using an older policy, a refund awaiting an outcome, or two requests spending the same quota.
 
-**Production parity test data** là dữ liệu kiểm thử có mức tương đồng cần thiết với dữ liệu vận hành về cấu trúc, quan hệ, trạng thái, lịch sử và phân bố để kiểm tra một giả thuyết cụ thể. Mức tương đồng phải gắn với lỗi muốn phát hiện và kết quả mong đợi. Một triệu bản ghi giống hệt nhau có thể ít giá trị hơn hai đơn hàng có chủ sở hữu khác nhau nhưng cùng các thuộc tính còn lại.
+**Production parity test data** is test data with the necessary similarity to operational data in structure, relationships, state, history, and distribution to test a specific hypothesis. The degree of similarity must tie directly to the bug to detect and the expected outcome. One million identical records can be less valuable than two orders with different owners and identical remaining attributes.
 
-Bài học hướng dẫn xây dựng bộ dữ liệu như vậy cho business invariants, state machine, quyền theo đối tượng, transaction và idempotency. Các định danh, số tiền, chính sách và tình huống bên dưới đều là ví dụ tổng hợp phục vụ kiểm thử.
+This lesson guides building such datasets for business invariants, state machines, object-level authorization, transactions, and idempotency. All identifiers, amounts, policies, and scenarios below are synthetic examples for testing purposes.
 
-## 1. Xác định parity theo rủi ro nghiệp vụ
+## 1. Define parity by business risk
 
-### 1.1. Những chiều tương đồng cần quan tâm
+### 1.1. Dimensions of parity to consider
 
-| Chiều dữ liệu | Điều cần tái hiện | Lỗi có thể bị bỏ lọt nếu dữ liệu quá đơn giản |
+| Data dimension | What to reproduce | Bugs missed if data is overly simplistic |
 |---|---|---|
-| Cấu trúc | Schema, kiểu số, currency, null hợp lệ, trường tùy chọn | Chuyển đổi sai số tiền; coi trường chưa có là giá trị 0 |
-| Quan hệ | Tenant, membership, chủ sở hữu, dòng hàng, giao dịch và đối tượng cha | Truy vấn chỉ theo `orderId`, thiếu phạm vi tenant |
-| Trạng thái | Bản nháp, chờ duyệt, đã duyệt, đã thu tiền, hủy, hoàn một phần | Endpoint chấp nhận thao tác ở trạng thái không hợp lệ |
-| Lịch sử | Phiên bản chính sách, thay đổi quyền, lần thử trước, sự kiện đến muộn | Tái tính giao dịch cũ bằng chính sách mới |
-| Thời gian | Trước, đúng và sau hạn; múi giờ; thời điểm thu hồi quyền | Coupon hết hạn vẫn dùng được; quyền cũ vẫn có hiệu lực |
-| Phân bố | Tenant lớn/nhỏ, giá trị biên, tài nguyên nóng, lịch sử dài | Test chỉ chứng minh trường hợp trung bình |
-| Tranh chấp | Nhiều tác vụ cùng nhắm một đơn, hạn mức hoặc ý định | Hai transaction cùng vượt số tiền được hoàn |
-| Ranh giới tích hợp | Định danh provider, amount/currency, callback, retry | Lẫn các lần thử với các giao dịch tài chính khác nhau |
+| Structure | Schema, numeric types, currency, valid nulls, optional fields | Incorrect amount conversion; treating missing fields as 0 |
+| Relationships | Tenant, membership, owner, line items, transactions, and parent objects | Querying by `orderId` alone without tenant scope |
+| State | Draft, pending approval, approved, captured, cancelled, partially refunded | Endpoint accepts operations in invalid states |
+| History | Policy versions, permission changes, prior attempts, late-arriving events | Recalculating old transactions using new policies |
+| Time | Before, at, and after deadlines; time zones; revocation timestamps | Expired coupons still work; stale permissions remain active |
+| Distribution | Large/small tenants, boundary values, hot resources, long histories | Tests prove only average-case behavior |
+| Contention | Multiple tasks targeting the same order, quota, or intent | Two transactions jointly exceed refundable amount |
+| Integration boundary | Provider identifiers, amount/currency, callbacks, retries | Confusing attempts with distinct financial transactions |
 
-Parity dữ liệu và parity môi trường hỗ trợ nhau. Một fixture đúng vẫn không kiểm tra được cơ chế khóa của database nếu test chỉ dùng repository giả. Ngược lại, dùng cùng loại database nhưng mọi tài nguyên đều thuộc cùng một người sẽ không bộc lộ lỗi phân quyền theo đối tượng.
+Data parity and environment parity reinforce each other. A correct fixture still fails to test database locking if the test uses a mocked repository. Conversely, using the same database engine when every resource belongs to the same user fails to expose object-level authorization bugs.
 
-### 1.2. Viết mục tiêu có thể kiểm chứng
+### 1.2. Write a verifiable objective
 
-Thay vì yêu cầu “dữ liệu giống production”, hãy viết một mục tiêu cụ thể:
+Instead of requesting "production-like data," write a specific objective:
 
-> Bộ dữ liệu có hai tenant, mỗi tenant có khách hàng và đơn đã thanh toán. Hai đơn có cùng số tiền và trạng thái. Khi khách tenant A gửi định danh đơn tenant B vào API hoàn tiền, yêu cầu bị từ chối và không tạo giữ chỗ hay lệnh hoàn.
+> The dataset has two tenants, each with customers and paid orders. Both orders have identical amounts and states. When a tenant A customer sends tenant B's order ID to the refund API, the request is rejected and creates neither a reservation nor a refund command.
 
-Mục tiêu này chỉ ra được dữ liệu cần có, thao tác tấn công và oracle. Không cần bản sao toàn bộ dữ liệu vận hành để chứng minh thuộc tính đó.
+This objective specifies the needed data, attack action, and oracle. A full copy of operational data is unnecessary to prove that property.
 
-Với từng mục tiêu, ghi thêm giới hạn của bằng chứng. Hai tenant đủ cho ca cô lập tenant cơ bản nhưng chưa chứng minh tính đúng đắn khi một người tham gia nhiều tenant, khi đổi tenant đang hoạt động hoặc khi quyền vừa bị thu hồi.
+For each objective, also note the limits of its evidence. Two tenants suffice for basic tenant isolation cases, yet do not prove correctness when a user belongs to multiple tenants, switches active tenants, or has permissions recently revoked.
 
-## 2. Bắt đầu từ bản đồ quy tắc và kịch bản tấn công
+## 2. Start from a map of rules and attack scenarios
 
-### 2.1. Chuyển quy tắc thành yêu cầu dữ liệu
+### 2.1. Translate rules into data requirements
 
-| Quy tắc cần bảo vệ | Dữ liệu tối thiểu | Thao tác cần thử | Kết quả mong đợi |
+| Rule to protect | Minimum data | Action to test | Expected outcome |
 |---|---|---|---|
-| Chỉ chủ đơn được xem đơn | Hai khách cùng tenant, mỗi người có đơn | Khách A yêu cầu đơn của B | Không trả dữ liệu không được phép |
-| Không vượt tenant | Hai tenant có dữ liệu gần giống nhau | Đổi tenant đang hoạt động hoặc thay `orderId` | Kiểm tra membership và phạm vi đối tượng |
-| Người yêu cầu không tự duyệt | Requester, approver, yêu cầu chờ duyệt | Requester gọi endpoint duyệt | Không chuyển trạng thái |
-| Chỉ hoàn tiền đã thu | Đơn nháp, đã thu, đã hủy và giao dịch thu thất bại | Hoàn cùng số tiền ở từng trạng thái | Chỉ trạng thái đủ điều kiện được tiếp tục |
-| Tổng hoàn không vượt mức được phép | Khoản đã hoàn và khoản đang giữ chỗ | Hai ý định hoàn cạnh tranh | Bất biến được giữ sau commit |
-| Coupon đúng đối tượng và giới hạn | Coupon riêng, công khai, hết hạn, đã dùng | Đổi người dùng, lặp yêu cầu hoặc đổi thứ tự bước | Không nhận thêm ưu đãi trái phép |
-| Một ý định chỉ tạo một hiệu ứng | Giao dịch trước và các lần thử liên quan | Retry, callback trùng, timeout | Không thu/hoàn tiền trùng |
-| Giao dịch cũ giữ chính sách phù hợp | Giao dịch theo v1 và cấu hình hiện hành v2 | Hoàn hoặc đối soát giao dịch cũ | Dùng đúng dữ liệu và chính sách đã chốt |
+| Only order owner may view order | Two customers in the same tenant, each with an order | Customer A requests B's order | No unauthorized data returned |
+| No cross-tenant access | Two tenants with nearly identical data | Switch active tenant or swap `orderId` | Enforces membership and object scope |
+| Requester cannot self-approve | Requester, approver, pending request | Requester calls approval endpoint | No state transition |
+| Refund only captured funds | Draft, captured, cancelled orders, and failed capture | Refund same amount in each state | Only eligible state proceeds |
+| Total refunds within allowed cap | Already refunded and currently reserved amounts | Two competing refund intents | Invariant holds after commit |
+| Coupon matches target and limits | Private, public, expired, and redeemed coupons | Swap users, repeat requests, or reorder steps | No extra unauthorized discount |
+| One intent yields one effect | Prior transaction and related attempts | Retry, duplicate callback, timeout | No duplicate charge/refund |
+| Historical transactions keep fitting policy | v1 transaction alongside active v2 config | Refund or reconcile old transaction | Uses locked-in data and policy |
 
-Một danh sách giá trị ngẫu nhiên không thay thế được ma trận này. Tên giả, địa chỉ giả và số lượng bản ghi lớn chỉ hữu ích nếu chúng tham gia điều kiện mà hệ thống thực sự kiểm tra.
+A list of random values cannot replace this matrix. Fake names, fake addresses, and large row counts are useful only if they participate in conditions the system actually checks.
 
-### 2.2. Luôn tạo cặp được phép và bị từ chối
+### 2.2. Always create allowed and denied pairs
 
-Với kiểm thử phân quyền, một phản hồi từ chối chỉ có giá trị khi tài nguyên đích thực sự tồn tại và đã có đối chứng hợp lệ:
+For authorization testing, a denial response is only meaningful when the target resource genuinely exists and has a valid control case:
 
-1. Chủ đơn truy cập thành công đơn của mình.
-2. Người khác truy cập cùng đơn bị từ chối.
-3. Sau lần bị từ chối, đơn và các dữ liệu liên quan không thay đổi.
+1. The order owner accesses their own order successfully.
+2. Another user attempting to access the same order is denied.
+3. After denial, the order and related records remain unchanged.
 
-Nếu test gửi một UUID ngẫu nhiên chưa tồn tại, phản hồi `404` chỉ chứng minh đường không tìm thấy tài nguyên. Nó chưa chứng minh việc kiểm tra quyền trên tài nguyên tồn tại. API có thể chủ động dùng `404` cho trường hợp không có quyền; oracle vẫn phải biết fixture nào tồn tại và kiểm tra hiệu ứng bền vững.
+If a test sends a random non-existent UUID, a `404` response only proves the resource-not-found path. It does not prove authorization checks on an existing resource. An API may intentionally return `404` on unauthorized access; the oracle must still know which fixtures exist and check persisted side effects.
 
-Các cặp hữu ích khác gồm coupon còn hạn/hết hạn, request đang chờ duyệt/đã duyệt, thành viên còn quyền/đã bị thu hồi quyền và hoàn tiền còn hạn mức/hết hạn mức.
+Other useful pairs include active/expired coupons, pending/approved requests, active/revoked members, and available/exhausted refund quotas.
 
-## 3. Lập hợp đồng cho bộ dữ liệu
+## 3. Establish a contract for the dataset
 
-### 3.1. Chọn nguồn theo nhu cầu kiểm thử
+### 3.1. Choose sources based on testing needs
 
-| Nguồn | Phù hợp với | Điều phải kiểm soát |
+| Source | Suited for | What must be controlled |
 |---|---|---|
-| Fixture tổng hợp nhỏ | Test hồi quy, quyền theo đối tượng, trạng thái và biên | Quan hệ hợp lệ, kết quả mong đợi rõ ràng |
-| Generator có seed | Nhiều tổ hợp, lịch sử dài, phân bố và tài nguyên nóng | Ràng buộc miền, khả năng tái hiện và ngân sách kích thước |
-| Số liệu tổng hợp đã được phép sử dụng | Ước lượng phân bố theo nhóm | Độ cập nhật, khả năng suy ra nhóm hiếm và sai lệch mẫu |
-| Trích xuất đã được cho phép và xử lý | Hình dạng dữ liệu lịch sử khó tổng hợp | Tối thiểu hóa dữ liệu, biến đổi nhất quán và cô lập môi trường |
-| Luồng sự kiện tổng hợp hoặc đã làm sạch | Retry, callback trùng, sự kiện đảo thứ tự | Loại bỏ thông tin xác thực và mọi đường gọi thật |
+| Small synthetic fixtures | Regression tests, object-level permissions, states, and boundaries | Valid relationships, clear expected outcomes |
+| Seeded generator | Many combinations, long histories, distributions, and hot resources | Domain constraints, reproducibility, and size budget |
+| Approved aggregate metrics | Estimating group distributions | Freshness, inference risk on rare groups, and sampling skew |
+| Approved and sanitized extracts | Historical data shapes hard to synthesize | Data minimization, consistent transforms, and environment isolation |
+| Synthetic or sanitized event streams | Retries, duplicate callbacks, out-of-order events | Stripping credentials and all live external endpoints |
 
-Dữ liệu tổng hợp thường là nền tảng phù hợp cho test có oracle chính xác. Khi dùng số liệu hoặc dữ liệu từ vận hành, quy trình lấy và xử lý phải nằm trong phạm vi được cho phép của tổ chức; bản thân yêu cầu viết test không cấp quyền truy cập dữ liệu đó.
+Synthetic data is typically the right foundation for tests requiring exact oracles. When using metrics or operational extracts, retrieval and transformation processes must fall within organizationally approved boundaries; a request to write tests does not itself grant access to that data.
 
-### 3.2. Manifest là hợp đồng tái hiện
+### 3.2. Manifest as the reproducibility contract
 
-Manifest mô tả bộ dữ liệu, không chứa bí mật hay dữ liệu cá nhân thật. Ví dụ dưới đây là nội dung minh họa, không yêu cầu tạo thêm file:
+A manifest describes the dataset without containing secrets or real personal data. The example below is illustrative content, not a requirement to create extra files:
 
 ```yaml
 datasetId: business-security-example-v1
@@ -102,26 +102,26 @@ expected:
   externalMode: fake
 ```
 
-`seed` giúp tái tạo lựa chọn ngẫu nhiên, nhưng để tái tạo đầy đủ còn cần phiên bản generator, chính sách, clock và quy tắc sắp xếp. Cùng seed có thể sinh dữ liệu khác nếu thuật toán hoặc thứ tự duyệt collection thay đổi.
+A `seed` reproduces random choices, yet full reproducibility also requires generator version, policy versions, clock, and ordering rules. The same seed can yield different data if the algorithm or collection iteration order changes.
 
-Không ghi phiên bản hoặc số lượng mong đợi theo cảm tính. Manifest thực tế phải được kiểm tra với dữ liệu đã sinh và với các migration mà test áp dụng.
+Do not record versions or expected counts by guesswork. Actual manifests must be validated against generated data and the migrations applied by tests.
 
-### 3.3. Tách dữ liệu hợp lệ ban đầu khỏi yêu cầu tấn công
+### 3.3. Separate valid baseline data from attack requests
 
-Một baseline thông thường phải thỏa khóa ngoại và các bất biến dữ liệu. Từ baseline đó, test gửi yêu cầu không hợp lệ qua ranh giới đang kiểm tra:
+A standard baseline must satisfy foreign keys and data invariants. From that baseline, tests send invalid requests across the boundary under test:
 
-- Giữ nguyên đơn của tenant B trong database; client tenant A thay `orderId` trong request.
-- Giữ nguyên giá đã xác nhận; client gửi `total` thấp hơn.
-- Giữ nguyên khoản hoàn đã thành công; gửi lại cùng ý định.
-- Giữ nguyên quy trình chờ duyệt; requester cố gọi bước duyệt.
+- Keep tenant B's order intact in the database; tenant A client swaps `orderId` in the request.
+- Keep the confirmed price intact; client sends a lower `total`.
+- Keep the succeeded refund intact; resend the same intent.
+- Keep the workflow pending approval; requester attempts to call the approve step.
 
-Nếu sửa dữ liệu trong database thành một trạng thái không thể xuất hiện qua luồng hợp lệ, cần đặt nhãn rõ là **dữ liệu lỗi để kiểm tra phục hồi hoặc ràng buộc**. Test loại này có ích nhưng chứng minh một thuộc tính khác với việc ngăn kẻ tấn công lợi dụng API.
+If modifying database rows into a state unreachable through valid flows, clearly label it as **corrupted data for recovery or constraint testing**. Such tests are valuable but prove a different property than preventing an attacker from exploiting the API.
 
-## 4. Thiết kế quan hệ, quyền và trạng thái có ý nghĩa
+## 4. Design meaningful relationships, permissions, and states
 
-### 4.1. Mô hình dữ liệu cho kiểm thử quyền
+### 4.1. Data model for authorization testing
 
-Một mô hình thường gặp:
+A common model:
 
 ```text
 Tenant ──< Membership >── User
@@ -131,63 +131,63 @@ Order ──< RefundIntent ──< ProcessingAttempt
 ApprovalRequest ── Requester + Approver + Target
 ```
 
-Các dấu nối mô tả quan hệ khái niệm, không ấn định schema. Ví dụ, một người có thể có nhiều membership thay vì một `tenantId` duy nhất trên user.
+Connectors illustrate conceptual relationships rather than prescribing a schema. For instance, one user may hold multiple memberships instead of a single `tenantId` column on the user table.
 
-Ngoài hai tenant cơ bản, nên có các tình huống:
+Beyond two basic tenants, include scenarios such as:
 
-- Hai người cùng tenant nhưng khác chủ sở hữu tài nguyên.
-- Một người tham gia hai tenant với vai trò khác nhau.
-- Người đã bị xóa membership nhưng có phiên đăng nhập được tạo trước đó.
-- Quản trị viên có quyền trong tenant A và không có quyền trong tenant B.
-- Một người đồng thời có vai trò requester và approver, trong khi chính sách cấm tự duyệt cùng một yêu cầu.
-- Tài nguyên có trạng thái mềm như bị khóa, lưu trữ hoặc chuyển chủ sở hữu, nếu mô hình hỗ trợ.
+- Two users in the same tenant owning different resources.
+- One user participating in two tenants with different roles.
+- A user whose membership was removed while holding an earlier login session.
+- An administrator privileged in tenant A but unprivileged in tenant B.
+- One user holding both requester and approver roles while policy forbids self-approving the same request.
+- Resources in soft states such as locked, archived, or transferred ownership, if supported by the model.
 
-Nếu mọi fixture đều dùng tài khoản quản trị, test có thể vượt qua nhờ quyền rộng và không kiểm tra được đường mà khách hàng thông thường sử dụng. Principal trong test phải thể hiện đúng vai trò, tenant đang hoạt động và thời điểm quyền được đánh giá.
+If every fixture uses an admin account, tests may pass via broad privileges and fail to test the paths regular customers take. Principals in tests must reflect exact roles, active tenants, and the timestamp when permissions are evaluated.
 
-### 4.2. Tạo trạng thái bằng lịch sử phù hợp
+### 4.2. Build states with proper history
 
-Trạng thái `PAID` thường cần giao dịch thu thành công, currency và amount khớp, thời điểm thu hợp lệ và phiên bản giá đã xác nhận. Chỉ gán chuỗi `PAID` lên một đơn trống có thể bỏ qua điều kiện mà code thực tế phụ thuộc.
+A `PAID` state typically requires a successful capture transaction, matching currency and amount, valid capture time, and a confirmed price version. Simply writing the string `PAID` onto an empty order may omit conditions real code depends on.
 
-Tương tự, `PARTIALLY_REFUNDED` cần có khoản hoàn thành công; một khoản `RESERVED` cần công việc xử lý hoặc ý định đang chờ; một yêu cầu đã duyệt phải biết ai duyệt và có đáp ứng quy tắc tách biệt nhiệm vụ hay không.
+Similarly, `PARTIALLY_REFUNDED` needs a successful refund; a `RESERVED` amount needs a pending task or intent; an approved request must track who approved it and whether separation-of-duties holds.
 
-Nên tạo fixture qua hàm dựng miền hoặc luồng nghiệp vụ khi chi phí phù hợp. Với dữ liệu lớn được nạp trực tiếp để tiết kiệm thời gian, chạy validator miền và kiểm tra hậu điều kiện để tránh baseline không thể xuất hiện trong thực tế.
+Build fixtures through domain constructors or business flows when cost-effective. For large datasets loaded directly to save time, run a domain validator and verify postconditions to avoid unrealistic baselines.
 
-## 5. Thời gian và phiên bản là dữ liệu đầu vào
+## 5. Time and versions are input data
 
-### 5.1. Kiểm soát clock cho các mốc quan trọng
+### 5.1. Control the clock around critical boundaries
 
-Với coupon hết hạn tại `T`, hợp đồng phải nêu rõ `now < T` hay `now <= T` mới được dùng. Từ đó tạo ba ca quanh biên theo độ chính xác thời gian mà hệ thống hỗ trợ:
+For a coupon expiring at `T`, the contract must specify whether `now < T` or `now <= T` permits usage. Derive three boundary cases matching the system's supported time precision:
 
-| Thời điểm kiểm thử | Mục tiêu |
+| Test timestamp | Objective |
 |---|---|
-| Ngay trước `T` | Xác nhận nhánh còn hạn |
-| Đúng `T` | Xác nhận quy tắc bao hàm hay loại trừ điểm biên |
-| Ngay sau `T` | Xác nhận nhánh hết hạn |
+| Just before `T` | Confirm valid-before-expiry branch |
+| Exactly `T` | Confirm inclusive or exclusive boundary rule |
+| Just after `T` | Confirm expired branch |
 
-Không mặc định dùng nanosecond nếu database chỉ lưu millisecond hoặc second. Sau khi lưu và đọc lại, mốc thời gian có thể bị chuẩn hóa; fixture phải phản ánh độ chính xác thật của hợp đồng lưu trữ và API.
+Do not assume nanosecond precision if the database stores only milliseconds or seconds. After persistence and retrieval, timestamps may be truncated; fixtures must reflect the actual precision of the storage and API contract.
 
-Trong Java, có thể truyền `Clock.fixed(...)` cho service thay vì để fixture phụ thuộc `Instant.now()`. Cần kiểm soát các thành phần tham gia quyết định thời gian, bao gồm background worker hoặc phía database nếu chúng là nơi đánh giá hạn.
+In Java, inject `Clock.fixed(...)` into services rather than letting fixtures depend on `Instant.now()`. Control all time-deciding components, including background workers or the database if expiration is evaluated there.
 
-### 5.2. Bảo toàn quan hệ thời gian khi biến đổi dữ liệu
+### 5.2. Preserve temporal relationships when shifting data
 
-Nếu dịch chuyển các timestamp của một kịch bản, hãy giữ các quan hệ có ý nghĩa:
+When shifting timestamps across a scenario, preserve meaningful ordering:
 
 ```text
 createdAt <= approvedAt <= paidAt
 paidAt <= refundRequestedAt
 reservationCreatedAt <= reservationExpiresAt
-eventOccurredAt có thể trước eventReceivedAt một khoảng đáng kể
+eventOccurredAt may precede eventReceivedAt significantly
 ```
 
-Sự kiện đến trễ và sai thứ tự nhận là tình huống bình thường trong một số tích hợp. Test cần phân biệt thời điểm sự kiện xảy ra với thời điểm ứng dụng nhận được sự kiện. Không ép toàn bộ lịch sử thành một chuỗi nhận tăng dần rồi kết luận hệ thống xử lý được callback đảo thứ tự.
+Late-arriving and out-of-order events are normal in some integrations. Tests must distinguish when an event occurred from when the application received it. Do not force all history into a monotonically increasing receipt order and conclude the system handles out-of-order callbacks.
 
-Các chính sách v1/v2 cũng cần quan hệ rõ với giao dịch. Ví dụ, giao dịch bán theo `price-v1` vẫn giữ snapshot v1 trong khi cấu hình hiện hành là v2. Khi hoàn tiền, oracle xác định phiên bản cần dùng theo hợp đồng đã chốt, thay vì luôn chọn cấu hình mới nhất.
+v1/v2 policies also require clear links to transactions. For example, a transaction sold under `price-v1` keeps a v1 snapshot even while current config is v2. During a refund, the oracle determines the applicable version per contract rather than blindly picking the newest configuration.
 
-## 6. Ví dụ Java: fixture xác định và validator miền
+## 6. Java example: deterministic fixtures and domain validator
 
-Ví dụ Java 17 trở lên dưới đây tập trung vào quyền sở hữu và hạn mức hoàn tiền. Đây là lược đồ tối giản trong bộ nhớ; fixture cho một ứng dụng thật còn cần bổ sung payment, membership, lịch sử chuyển trạng thái và các ràng buộc của mô hình đó.
+The Java 17+ example below focuses on ownership and refund limits. It is a minimal in-memory schema; fixtures for a real application will also need payments, memberships, state transition history, and model-specific constraints.
 
-Trong ví dụ, tất cả khoản tiền là VND theo scale 0, biểu diễn bằng `long`. `refundableMinor` là tổng tiền được phép hoàn theo chính sách đã xác định. Khoản hoàn `SUCCEEDED` đã tiêu hạn mức; `RESERVED` đang giữ hạn mức; `FAILED` đã có kết quả thất bại cuối cùng nên không còn giữ hạn mức.
+In the example, all amounts are VND at scale 0, represented as `long`. `refundableMinor` is the total refundable amount under the defined policy. A `SUCCEEDED` refund has consumed quota; `RESERVED` is holding quota; `FAILED` reached a terminal failure and no longer holds quota.
 
 ```java
 import java.time.Instant;
@@ -327,247 +327,247 @@ public final class ParityFixtures {
 }
 ```
 
-Đơn `order-red-paid` còn `100.000 − 30.000 − 20.000 = 50.000` VND để giữ chỗ cho hoàn mới. Khoản `FAILED` không làm giảm số còn lại trong mô hình này. Một khoản bị timeout nhưng chưa biết kết quả phải được biểu diễn bằng trạng thái chưa xác định/đang xử lý phù hợp, không tùy tiện gán `FAILED` để giải phóng hạn mức.
+Order `order-red-paid` has `100,000 − 30,000 − 20,000 = 50,000` VND available to reserve for new refunds. The `FAILED` entry does not reduce the remaining balance in this model. A timed-out item whose outcome is still unknown must be represented by an appropriate indeterminate/pending state, not arbitrarily marked `FAILED` to release quota.
 
-Đơn `order-blue-paid` có cùng số tiền đã thu nhưng khác tenant và chủ sở hữu; `buyer-red-other` là đối chứng cùng tenant nhưng khác chủ. Có thể dùng fixture để kiểm tra:
+Order `order-blue-paid` has the same captured amount in a different tenant and owner; `buyer-red-other` serves as a same-tenant, different-owner control. The fixture can test:
 
-| Principal và yêu cầu | Kỳ vọng |
+| Principal and request | Expectation |
 |---|---|
-| `buyer-red` xem `order-red-paid` | Được phép nếu quyền xem thuộc chủ đơn |
-| `buyer-red-other` xem `order-red-paid` | Bị từ chối theo chính sách chỉ chủ đơn |
-| `buyer-red` yêu cầu hoàn `order-blue-paid` | Bị từ chối do khác tenant/quyền đối tượng |
-| `buyer-red` hoàn 50.001 trên `order-red-paid` | Bị từ chối do vượt phần còn lại |
-| Hai ý định của chủ đơn cùng hoàn 40.000 trên `order-red-paid` | Tổng giữ chỗ mới không được vượt 50.000 |
+| `buyer-red` views `order-red-paid` | Allowed if view permission belongs to order owner |
+| `buyer-red-other` views `order-red-paid` | Rejected per owner-only policy |
+| `buyer-red` requests refund on `order-blue-paid` | Rejected due to cross-tenant/object authorization |
+| `buyer-red` refunds 50,001 on `order-red-paid` | Rejected for exceeding remaining balance |
+| Two intents by owner each refunding 40,000 on `order-red-paid` | Total new reservations must not exceed 50,000 |
 
-Principal trong test phải được tạo qua cơ chế phù hợp với lớp đang kiểm thử. Unit test service có thể truyền principal giả lập; test xác thực đầu cuối cần đi qua cơ chế đăng nhập/token của môi trường test và xác minh claim đúng.
+Principals in tests must be constructed through the mechanism appropriate to the layer under test. Service unit tests may pass mock principals; end-to-end authentication tests need to go through the test environment's login/token flow and verify claims properly.
 
-Validator fixture giúp phát hiện lỗi chuẩn bị dữ liệu, nhưng không thay thế oracle. Trong test hạn mức, vẫn giữ expected value `50_000` được suy ra độc lập từ hợp đồng; tránh gọi `available(...)` làm expected cho chính service có thể dùng cùng công thức sai.
+A fixture validator catches data preparation errors, but does not replace the oracle. In quota tests, keep the expected value `50_000` independently derived from the contract; avoid calling `available(...)` as the expected value for a service that might share the same buggy formula.
 
-Mã trên minh họa cách tổ chức dữ liệu, không khẳng định đã được chạy trong một project cụ thể. Khi áp dụng, cần cấu hình Java và điều chỉnh quy tắc theo mô hình của ứng dụng. Chẳng hạn, hệ thống cho phép hủy sau khi thu tiền sẽ cần lịch sử và bất biến khác với nhánh `CANCELLED` đơn giản của ví dụ.
+The code above illustrates data organization and does not claim to have been executed in a specific project. When applying it, configure Java and adapt rules to the application's model. For example, a system permitting cancellation after capture will need different history and invariants than the simple `CANCELLED` branch in the example.
 
-## 7. Giữ cả phân bố phổ biến và các trường hợp hiếm có rủi ro
+## 7. Retain both common distributions and rare risky cases
 
-### 7.1. Xây hai nhóm dữ liệu phục vụ hai mục đích
+### 7.1. Build two data groups for two purposes
 
-**Nhóm gần phân bố vận hành** giúp tìm lỗi xuất hiện do hình dạng dữ liệu: một tenant có rất nhiều đơn, lịch sử hoàn dài, một tài khoản tham gia nhiều tổ chức hoặc một số tài nguyên nhận phần lớn truy cập.
+The **production-like distribution group** uncovers bugs caused by data shape: a tenant with huge order volume, long refund histories, an account belonging to many organizations, or hot resources receiving most traffic.
 
-**Nhóm kịch bản bảo mật có chủ đích** dành chỗ cho các trường hợp hiếm: giao dịch sát trần, người vừa mất quyền, coupon hết hạn đúng lúc xác nhận, callback cũ đến sau callback mới và ý định hoàn đang chờ kết quả bên ngoài.
+The **targeted security scenario group** reserves room for rare cases: transactions right at the cap, users who just lost permissions, coupons expiring at exact confirmation time, stale callbacks arriving after newer ones, and refund intents awaiting external outcomes.
 
-Giữ nhãn và mục tiêu cho hai nhóm. Nếu tăng tỷ lệ trường hợp hiếm để kiểm tra bảo mật, không dùng tỷ lệ ấy để suy ra tần suất lỗi trong vận hành. Nếu chỉ lấy mẫu theo tần suất thực tế, có thể không có một trường hợp biên nào trong một lần chạy ngắn.
+Maintain clear labels and goals for both groups. If you increase the proportion of rare cases for security testing, do not use that proportion to infer operational incident frequency. Conversely, sampling strictly by real-world frequency may yield zero boundary cases in a short test run.
 
-### 7.2. Bảo toàn mối tương quan
+### 7.2. Preserve correlations
 
-Sinh từng cột độc lập dễ tạo ra dữ liệu không đại diện:
+Generating each column independently easily produces unrepresentative data:
 
-- Trạng thái `REFUNDED` không có giao dịch thu hay hoàn tương ứng.
-- Đơn có nhiều dòng nhưng discount phân bổ không cộng về tổng đơn.
-- Tenant không có thành viên nhưng vẫn sở hữu hàng nghìn tác vụ do thành viên tạo.
-- Mọi yêu cầu đều có idempotency key khác nhau dù mục tiêu là kiểm tra retry.
-- Người tham gia nhiều tenant lại luôn có cùng vai trò ở tất cả tenant.
+- A `REFUNDED` status with no corresponding capture or refund transactions.
+- Multi-line orders where allocated line discounts do not sum to the order discount.
+- A tenant with zero members yet owning thousands of member-created operations.
+- Every request carrying a distinct idempotency key even when testing retries.
+- Multi-tenant users always holding the exact same role in every tenant.
 
-Generator nên sinh theo đồ thị nghiệp vụ: tạo tenant, membership, đơn và giao dịch; sau đó chọn một nhánh lịch sử hợp lệ; cuối cùng sinh request hợp lệ hoặc request tấn công theo kịch bản. Cách này giữ được các tương quan mà policy thực sự sử dụng.
+Generators should follow the business graph: create tenants, memberships, orders, and transactions; then select a valid history branch; finally emit valid or attack requests per scenario. This preserves correlations that policies actually evaluate.
 
-Một cách phát triển generator là bắt đầu từ fixture tối thiểu đã hiểu rõ, rồi tăng số tenant, số dòng và độ dài lịch sử theo tham số. Giữ các mốc biên và đối chứng bằng quy tắc riêng để chúng không biến mất do ngẫu nhiên.
+One way to evolve a generator is to start from a well-understood minimal fixture, then scale tenant count, line count, and history length via parameters. Pin boundary cases and controls with explicit rules so randomness never drops them.
 
-### 7.3. Dữ liệu cho concurrency phải tạo tranh chấp thực
+### 7.3. Concurrency data must create real contention
 
-Nếu mỗi thread dùng một order khác nhau, test chủ yếu đo xử lý song song. Để kiểm tra vượt hạn mức, nhiều tác vụ phải cùng tác động tới một tài nguyên hoặc một ràng buộc tổng.
+If each thread operates on a separate order, the test mainly measures parallelism. To test quota overruns, multiple tasks must target the same resource or shared aggregate constraint.
 
-Ví dụ với phần còn lại 50.000 VND:
+For example, with 50,000 VND remaining:
 
-- Hai ý định khác nhau, mỗi ý định hoàn 40.000: kiểm tra giữ chỗ nguyên tử.
-- Hai lần gửi cùng một ý định hoàn 40.000: kiểm tra idempotency.
-- Một yêu cầu hoàn 40.000 cạnh tranh với worker hoàn tất khoản `RESERVED`: kiểm tra chuyển trạng thái và cách tính phần còn lại.
-- Hai đơn khác nhau cùng dùng coupon có một lượt sử dụng còn lại: kiểm tra ràng buộc ở cấp coupon, vượt ra ngoài một order.
+- Two distinct intents, each refunding 40,000: tests atomic reservation.
+- Two submissions of the same 40,000 refund intent: tests idempotency.
+- One 40,000 refund request competing with a worker completing a `RESERVED` item: tests state transitions and remaining balance calculation.
+- Two different orders redeeming a coupon with one remaining use: tests coupon-level constraints extending beyond a single order.
 
-Các tình huống này cần định danh riêng cho ý định và lần thử. Nếu fixture gom chúng thành một `requestId`, bộ test khó phân biệt một retry hợp lệ với một thao tác nghiệp vụ mới.
+These scenarios require distinct identifiers for intents and attempts. If a fixture collapses them into a single `requestId`, the test suite struggles to distinguish a valid retry from a new business operation.
 
-Với integration test, dùng connection/transaction riêng và điểm điều phối có chủ đích. Không lấy số lượng bản ghi lớn làm bằng chứng rằng hai thao tác đã cùng đi qua điểm tranh chấp.
+For integration tests, use separate connections/transactions and intentional coordination points. Do not cite large record counts as proof that two operations actually crossed the contention point together.
 
-## 8. Biến đổi dữ liệu vận hành mà vẫn giữ ý nghĩa kiểm thử
+## 8. Transform operational data while preserving test meaning
 
-Khi một trích xuất được cho phép thực sự cần thiết, mục tiêu là giữ cấu trúc cần kiểm tra và loại bỏ khả năng sử dụng dữ liệu đó để truy cập, liên hệ hoặc nhận diện người thật ngoài phạm vi được phép.
+When an approved extract is genuinely needed, the goal is to retain the structure required for testing while eliminating the ability to use that data to access, contact, or identify real individuals outside authorized scope.
 
-### 8.1. Biến đổi nhất quán theo đồ thị
+### 8.1. Graph-consistent transformation
 
-| Thành phần | Cách xử lý phù hợp với mục tiêu | Điều cần kiểm tra sau xử lý |
+| Component | Goal-aligned handling | Post-processing verification |
 |---|---|---|
-| ID và khóa ngoại | Ánh xạ nhất quán theo namespace/phạm vi cần thiết | Các cạnh trong tập dữ liệu vẫn trỏ đúng |
-| Tên, email, số điện thoại | Thay bằng giá trị tổng hợp hoặc bỏ nếu không cần | Đúng định dạng test, không liên hệ người thật |
-| Token, cookie, API key, bí mật ký | Loại bỏ và cấp thông tin riêng cho môi trường test | Không còn thông tin có thể xác thực ở production |
-| Nội dung tự do, ghi chú, file đính kèm | Loại bỏ hoặc tạo lại theo cấu trúc cần kiểm tra | Không sót dữ liệu nhạy cảm trong text hoặc metadata |
-| Timestamp | Biến đổi đồng bộ theo kịch bản | Giữ quan hệ trước/sau, tuổi dữ liệu và các biên cần thử |
-| Số tiền, thuế, discount | Tái sinh nhất quán từ chính sách hoặc biến đổi có bảo toàn bất biến | Tổng và các phân bổ vẫn đúng |
-| Provider reference, URL, webhook | Thay bằng định danh và đích của fake/sandbox | Không định tuyến tới dịch vụ thật |
+| IDs and foreign keys | Consistent mapping per required namespace/scope | Graph edges within the dataset still point accurately |
+| Names, emails, phone numbers | Replace with synthetic values or strip if unneeded | Matches test format, never contacts real people |
+| Tokens, cookies, API keys, signing secrets | Strip and issue test-environment-specific credentials | No artifacts capable of authenticating in production remain |
+| Free-text content, notes, attachments | Strip or regenerate matching required structure | No sensitive data lingering in text or metadata |
+| Timestamps | Shift synchronously per scenario | Preserves before/after relations, data age, and target boundaries |
+| Amounts, taxes, discounts | Regenerate consistently from policy or transform while preserving invariants | Totals and allocations remain accurate |
+| Provider references, URLs, webhooks | Replace with fake/sandbox identifiers and endpoints | No routing to live services |
 
-Hash một email đơn thuần không bảo đảm ẩn danh: miền đầu vào có thể đoán được và giá trị băm vẫn cho phép liên kết bản ghi. Nếu cần ánh xạ nhất quán, chọn cơ chế được tổ chức chấp thuận và quản lý khóa/bảng ánh xạ tách khỏi dữ liệu test. Dữ liệu đã thay định danh vẫn có thể tái nhận diện qua tổ hợp thuộc tính hoặc nhóm hiếm.
+Simply hashing an email does not guarantee anonymization: the input domain may be guessable and hash values still permit record linkage. Where consistent mapping is needed, select an organization-approved mechanism and manage keys/mapping tables separately from test data. Pseudonymized data can still be re-identified via attribute combinations or rare groups.
 
-ID không phải lúc nào cũng duy nhất toàn cục. Với khóa nghiệp vụ chỉ duy nhất trong tenant, bảng ánh xạ cần xét tenant và loại đối tượng, đồng thời giữ đúng quy tắc uniqueness của schema. Làm mất phạm vi này có thể vô tình tạo xung đột hoặc xóa mất tình huống cần kiểm tra.
+IDs are not always globally unique. For business keys unique only within a tenant, mapping tables must incorporate tenant and object type while preserving schema uniqueness rules. Dropping this scope can accidentally cause collisions or eliminate scenarios needed for testing.
 
-### 8.2. Các biến đổi dễ phá hỏng test
+### 8.2. Transformations that easily break tests
 
-- Thay mọi tenant thành cùng một tenant làm biến mất ranh giới phân quyền.
-- Đổi mọi thời điểm thành thời điểm hiện tại làm mất dữ liệu hết hạn và lịch sử.
-- Xóa mọi refund đang xử lý làm hạn mức trông lớn hơn trạng thái vận hành.
-- Nhân mọi khoản tiền với một hệ số rồi làm tròn từng cột độc lập làm lệch tổng và phân bổ.
-- Chuyển mọi user thành cùng role làm mất các cặp quyền đối chứng.
-- Xóa phiên bản cũ làm test chỉ còn đường dữ liệu mới.
-- Thay mọi key và provider reference bằng giá trị ngẫu nhiên mới làm mất quan hệ retry/callback trùng.
+- Replacing every tenant with a single tenant erases authorization boundaries.
+- Shifting all timestamps to the present erases expiration and history data.
+- Deleting all pending refunds makes quotas look larger than operational state.
+- Multiplying all amounts by a factor and rounding columns independently skews totals and allocations.
+- Giving all users the same role removes authorization control pairs.
+- Deleting older versions leaves tests exercising only the newest data path.
+- Replacing every key and provider reference with fresh random values breaks retry/duplicate-callback relationships.
 
-Sau biến đổi, chạy lại validator quan hệ và miền, kiểm tra các kịch bản bắt buộc còn tồn tại rồi mới sử dụng tập dữ liệu. Một bộ dữ liệu đã che thông tin nhưng mất điều kiện tấn công sẽ không đáp ứng mục tiêu parity.
+After transforming, re-run relational and domain validators and verify mandatory scenarios remain intact before using the dataset. A masked dataset that lost its attack conditions fails the parity goal.
 
-## 9. Replay sự kiện và cô lập hiệu ứng bên ngoài
+## 9. Event replay and isolating external effects
 
-### 9.1. Giữ đúng danh tính của giao dịch, ý định và lần thử
+### 9.1. Preserve identity of transactions, intents, and attempts
 
-Một chuỗi sự kiện kiểm thử có thể bao gồm:
+A test event sequence might look like:
 
 ```text
 refundIntent = refund-intent-01, amount = 20000 VND
-attempt-01: gửi tới provider, ứng dụng nhận timeout
-providerEvent = event-01: provider xác nhận thành công
-delivery-01: giao event-01 tới ứng dụng
-delivery-02: giao lại cùng event-01
-attempt-02: ứng dụng retry hoặc tra cứu theo hợp đồng tích hợp
+attempt-01: sent to provider, application receives timeout
+providerEvent = event-01: provider confirms success
+delivery-01: deliver event-01 to application
+delivery-02: redeliver the same event-01
+attempt-02: application retries or polls per integration contract
 ```
 
-`delivery-01` và `delivery-02` là hai lần giao cùng sự kiện. `attempt-01` và `attempt-02` gắn với cùng ý định. Nếu generator đổi `eventId` và `refundIntentId` trong mọi bản ghi, nó đã tạo các hoạt động độc lập và không còn kiểm tra được deduplication của chuỗi này.
+`delivery-01` and `delivery-02` are two deliveries of the same event. `attempt-01` and `attempt-02` belong to the same intent. If a generator swaps `eventId` and `refundIntentId` on every record, it creates independent activities and stops testing deduplication for this chain.
 
-Một lịch phát lại nên mô tả cả thứ tự và điểm tiêm lỗi:
+A replay schedule should specify both ordering and fault injection points:
 
-| Bước | Dữ liệu hoặc lỗi đưa vào | Bất biến quan sát |
+| Step | Injected data or fault | Observed invariant |
 |---|---|---|
-| 1 | Khoản hoàn 20.000 đã giữ chỗ | Chưa cho ý định khác sử dụng khoản này |
-| 2 | Provider xử lý thành công, phản hồi bị mất | Giữ trạng thái chưa có kết quả cuối cùng ở local |
-| 3 | Callback thành công đến | Chuyển đúng khoản giữ chỗ sang đã hoàn |
-| 4 | Callback thành công đến lần nữa | Không ghi thêm một hiệu ứng tiền |
-| 5 | Thông báo đang xử lý cũ đến muộn | Không kéo trạng thái thành công lùi lại |
+| 1 | 20,000 refund reserved | Not available for another intent to use |
+| 2 | Provider succeeds, response lost | Local state remains without final outcome |
+| 3 | Success callback arrives | Converts exact reservation into succeeded refund |
+| 4 | Success callback arrives again | No additional monetary effect recorded |
+| 5 | Stale pending notification arrives late | Does not regress succeeded state backward |
 
-Trong mô hình fixture ở mục 6, chuyển khoản 20.000 từ `RESERVED` sang `SUCCEEDED` làm `F` tăng 20.000 và `P` giảm 20.000. Tổng `F + P` giữ nguyên, nên phần còn lại vẫn là 50.000. Bộ dữ liệu này giúp phát hiện cả lỗi đếm hai lần lẫn lỗi giải phóng hạn mức quá sớm.
+In the fixture model from Section 6, transitioning 20,000 from `RESERVED` to `SUCCEEDED` increases `F` by 20,000 and decreases `P` by 20,000. Total `F + P` stays constant, so remaining availability stays 50,000. This dataset catches both double-counting bugs and premature quota-release bugs.
 
-### 9.2. Tạo danh tính và chữ ký riêng cho môi trường test
+### 9.2. Create test-environment-specific identities and signatures
 
-Luồng replay cần tái tạo hợp đồng sự kiện bằng thông tin của môi trường test. Khi test kiểm tra chữ ký callback, tạo chữ ký bằng bí mật dành riêng cho test và thêm các ca chữ ký sai, payload bị thay đổi hoặc timestamp không còn hợp lệ theo hợp đồng.
+Replay flows must recreate the event contract using test-environment credentials. When testing callback signatures, sign using a test-only secret and add cases with bad signatures, altered payloads, or expired timestamps per contract.
 
-Đường happy path với chữ ký test hợp lệ không được suy rộng thành bằng chứng rằng ứng dụng kiểm tra chữ ký production đúng. Contract test phải xác nhận adapter diễn giải đúng cấu trúc cần ký, encoding và nội dung theo hợp đồng tích hợp của hệ thống.
+A happy path with a valid test signature must not be extrapolated into proof that the application verifies production signatures accurately. Contract tests must verify the adapter interprets signed structures, encodings, and payloads properly per the system's integration contract.
 
-Thay URL đích, provider reference và thông tin liên hệ trong dữ liệu là một lớp bảo vệ. Cấu hình runtime còn phải chọn adapter fake/sandbox, queue test và nơi lưu file test. Trường `externalMode: fake` trong manifest chỉ mô tả ý định; bộ khởi tạo môi trường cần xác nhận cấu hình thực thi tương ứng.
+Swapping target URLs, provider references, and contact details in data is one layer of defense. Runtime configuration must also select fake/sandbox adapters, test queues, and test file storage. `externalMode: fake` in a manifest only expresses intent; the environment bootstrapper must verify the corresponding execution configuration.
 
-Fake có thể ghi nhận lệnh gửi ra để test đối chiếu order, amount, currency và business intent. Có thể có nhiều lần thử HTTP hợp lệ nhưng chỉ một giao dịch tài chính; oracle phải phân biệt số lần thử với số hiệu ứng thành công.
+Fakes can record outbound commands so tests reconcile order, amount, currency, and business intent. Multiple valid HTTP attempts can occur for a single financial transaction; the oracle must distinguish attempt counts from successful effect counts.
 
-### 9.3. Cô lập giữa các lần chạy mà vẫn giữ tính trùng bên trong kịch bản
+### 9.3. Isolate runs while preserving duplication inside scenarios
 
-Mỗi lần chạy có thể có namespace riêng cho tenant, định danh và idempotency key. Bên trong một kịch bản, các lần retry vẫn phải tái dùng đúng khóa của cùng ý định. Ánh xạ namespace cần được áp dụng đồng bộ trên mọi khóa ngoại và sự kiện liên quan.
+Each test run can have its own namespace for tenants, identifiers, and idempotency keys. Within a scenario, retries must still reuse the exact key of the same intent. Namespace mapping must be applied consistently across all foreign keys and related events.
 
-Nếu các job dùng chung database hoặc queue, chỉ xóa database chưa đủ để reset. Worker cũ, cache, inbox/outbox, deduplication store và message đang chờ có thể làm thay đổi lần chạy sau. Lựa chọn database/schema/queue riêng hoặc cơ chế reset có phạm vi rõ ràng tùy môi trường; test phải biết dữ liệu nền nào được phép tồn tại.
+If jobs share a database or queue, wiping the database alone is insufficient to reset state. Old workers, caches, inbox/outbox tables, deduplication stores, and queued messages can affect subsequent runs. Choosing isolated databases/schemas/queues or scoped reset mechanisms depends on the environment; tests must know which background data is permitted to exist.
 
-## 10. Đưa chất lượng dữ liệu vào quy trình kiểm thử
+## 10. Integrate data quality into the testing workflow
 
-### 10.1. Một pipeline dữ liệu có thể kiểm tra
+### 10.1. A testable data pipeline
 
 ```text
-Chọn rủi ro và kịch bản
+Select risks and scenarios
         ↓
-Chốt schema, policy, clock và generator version
+Lock schema, policy, clock, and generator version
         ↓
-Sinh hoặc biến đổi dữ liệu trong phạm vi được phép
+Generate or transform data within permitted bounds
         ↓
-Kiểm tra quan hệ + bất biến + kịch bản bắt buộc
+Validate relationships + invariants + mandatory scenarios
         ↓
-Nạp vào môi trường test đã cô lập
+Load into an isolated test environment
         ↓
-Đọc lại dữ liệu quan trọng sau migration/serialization
+Read back critical data after migration/serialization
         ↓
-Chạy thao tác hợp lệ và thao tác tấn công
+Execute valid operations and attack operations
         ↓
-Đối chiếu response + trạng thái bền vững + hiệu ứng ngoài
+Reconcile response + persisted state + external effects
 ```
 
-Đọc lại sau khi nạp giúp phát hiện sự thay đổi do kiểu cột, precision thời gian, chuẩn hóa currency hoặc mapping ORM. Với test cần chứng minh constraint database, dữ liệu phải đi qua database thật tương ứng; validator trong bộ nhớ chỉ là một lớp kiểm tra bổ sung.
+Reading back after loading detects mutations from column types, timestamp precision, currency normalization, or ORM mapping. For tests proving database constraints, data must pass through the corresponding real database; in-memory validators are only a supplementary check.
 
-Nếu cần cắt một tập nhỏ từ tập lớn, giữ các quan hệ cần thiết cho kịch bản: tenant, membership, chính sách, dòng hàng, payment, refund và sự kiện liên quan. Cắt `orders` mà bỏ `memberships` hoặc payment có thể làm toàn bộ yêu cầu bị từ chối vì thiếu dữ liệu, che mất lỗi kiểm tra quyền hay trạng thái mà test muốn phát hiện.
+When slicing a small subset from a large set, keep all relationships needed by the scenario: tenant, membership, policy, line items, payments, refunds, and related events. Slicing `orders` while dropping `memberships` or payments can cause all requests to fail for missing data, masking the authorization or state bug the test aims to uncover.
 
-### 10.2. Tổ chức theo chi phí và mục đích
+### 10.2. Organize by cost and purpose
 
-| Nhóm chạy | Đặc điểm dữ liệu | Mục tiêu |
+| Execution tier | Data characteristics | Objective |
 |---|---|---|
-| Mỗi thay đổi liên quan | Fixture nhỏ, cố định, oracle rõ, có các cặp cho phép/từ chối | Hồi quy quy tắc và quyền cơ bản |
-| Integration có chọn lọc | Lịch sử thật theo miền, transaction riêng, tranh chấp có điều phối | Ràng buộc database, idempotency và xử lý bất đồng bộ |
-| Chạy mở rộng | Generator có seed, phân bố lệch, nhiều policy và lịch sử dài | Tìm tổ hợp khó thấy và lỗi phụ thuộc hình dạng dữ liệu |
-| Kiểm tra trước phát hành phù hợp rủi ro | Dữ liệu và adapter test tương ứng cấu hình sẽ phát hành | Schema, mapping, cấu hình và hợp đồng xuyên các bước |
+| On every relevant change | Small fixed fixtures, clear oracles, allow/deny pairs | Regression for core rules and permissions |
+| Selective integration | Domain-faithful history, isolated transactions, coordinated contention | Database constraints, idempotency, and async processing |
+| Extended runs | Seeded generator, skewed distributions, multiple policies, long histories | Uncover subtle combinations and data-shape-dependent bugs |
+| Risk-aligned pre-release checks | Data and test adapters matching release configuration | Schema, mapping, configuration, and cross-step contracts |
 
-Không bắt buộc mọi test dùng tập lớn nhất. Chọn tập nhỏ nhất vẫn giữ được điều kiện gây lỗi để phản hồi nhanh và dễ giải thích. Khi tìm được lỗi từ generator, giữ seed để điều tra, rồi rút thành fixture hồi quy tối thiểu chứa nguyên nhân.
+Not every test needs the largest dataset. Pick the smallest dataset that preserves the failure condition for fast, explainable feedback. When a generator uncovers a bug, save the seed for investigation, then distill it into a minimal regression fixture containing the root cause.
 
-### 10.3. Bằng chứng cần lưu khi có lỗi
+### 10.3. Evidence to retain on failure
 
-Thông tin hữu ích gồm dataset ID, phiên bản generator/schema/policy, seed, clock, mã kịch bản, định danh tổng hợp, điểm tiêm lỗi và trạng thái trước/sau. Với concurrency, lưu thêm thứ tự các mốc quan sát và ràng buộc bị vi phạm; seed đơn thuần không tái hiện được lịch chạy của thread hoặc thứ tự giao message.
+Useful details include dataset ID, generator/schema/policy versions, seed, clock, scenario ID, synthetic identifiers, fault injection point, and before/after state. For concurrency, also record observed milestone ordering and the violated constraint; a seed alone does not reproduce thread scheduling or message delivery order.
 
-Có thể tạo fingerprint từ biểu diễn chuẩn hóa của dữ liệu tổng hợp: sắp xếp theo khóa ổn định, chuẩn hóa số và thời gian, rồi tính digest. Fingerprint giúp nhận biết hai lần chạy có cùng dữ liệu đầu vào; nó không chứng minh dữ liệu đại diện đủ cho production và cũng không tự biến dữ liệu nhạy cảm thành dữ liệu an toàn.
+You can compute a fingerprint from a canonical representation of synthetic data: sort by stable keys, normalize numbers and timestamps, then hash. Fingerprints confirm whether two runs used identical input data; they do not prove the data adequately represents production, nor do they sanitize sensitive data.
 
-Hạn chế artifact ở mức cần điều tra. Thường một đồ thị dữ liệu đã thu nhỏ và các hiệu ứng liên quan hữu ích hơn một bản dump đầy đủ. Artifact cũng cần được quản lý theo phạm vi dữ liệu mà nó chứa.
+Limit artifacts to what investigation requires. Usually a minimized data graph and related effects are more useful than a full dump. Artifacts must also be governed according to the scope of data they contain.
 
-## 11. Đánh giá mức đủ và các lỗi thiết kế thường gặp
+## 11. Evaluate adequacy and common design pitfalls
 
-### 11.1. Đánh giá theo kịch bản, không chỉ theo số bản ghi
+### 11.1. Evaluate by scenario, not record count alone
 
-Một bảng theo dõi có thể ghi:
+A tracking sheet may record:
 
-| Chỉ số | Câu hỏi nó trả lời |
+| Metric | Question it answers |
 |---|---|
-| Số quy tắc có kịch bản dữ liệu và oracle | Quy tắc nào đã có bằng chứng kiểm thử? |
-| Cặp được phép/bị từ chối theo owner, tenant, role và state | Test có thực sự phân biệt quyền và trạng thái không? |
-| Tổ hợp phiên bản chính sách và tuổi giao dịch | Dữ liệu lịch sử có được kiểm tra không? |
-| Mốc thời gian và giá trị biên bắt buộc | Có kiểm tra đúng các điểm quyết định không? |
-| Tài nguyên nóng và các kiểu trùng/đảo thứ tự | Test có tạo đúng điều kiện concurrency và replay không? |
-| Kết quả validator trước/sau khi nạp | Fixture có còn hợp lệ sau mapping và lưu trữ không? |
-| Lỗi cũ đã được rút thành fixture hồi quy | Bộ dữ liệu có học được từ sự cố trước không? |
+| Number of rules with data scenarios and oracles | Which rules have test evidence? |
+| Allow/deny pairs by owner, tenant, role, and state | Do tests genuinely distinguish permissions and states? |
+| Policy version and transaction age combinations | Is historical data tested? |
+| Mandatory timestamps and boundary values | Are exact decision boundaries tested? |
+| Hot resources and duplicate/out-of-order patterns | Do tests create proper concurrency and replay conditions? |
+| Pre-load/post-load validator results | Do fixtures remain valid after mapping and persistence? |
+| Past bugs distilled into regression fixtures | Does the dataset learn from prior incidents? |
 
-Không gộp các chiều này thành một phần trăm “giống production” nếu chưa xác định ý nghĩa và trọng số. Hai tập cùng kích thước có thể có mức bao phủ rủi ro rất khác nhau. Khi báo cáo, nêu kịch bản đã kiểm tra và khoảng trống còn lại.
+Do not collapse these dimensions into a single "production-like" percentage without defining clear meaning and weights. Two datasets of equal size can have vastly different risk coverage. When reporting, list tested scenarios and remaining gaps.
 
-### 11.2. Những dấu hiệu dễ gây cảm giác an toàn sai
+### 11.2. Signals of false confidence
 
-| Thiết kế dữ liệu/test | Vì sao có thể bỏ lọt lỗi | Cách cải thiện |
+| Data/test design | Why bugs can slip through | How to improve |
 |---|---|---|
-| Chỉ có một tenant và một user | Owner, tenant và caller luôn trùng nhau | Tạo cặp khác owner cùng tenant và cặp khác tenant |
-| Mọi đơn đều mới và chưa có lịch sử | Không chạm đường policy cũ hoặc hoàn một phần | Thêm giao dịch lịch sử, refund thành công và đang giữ chỗ |
-| Mọi ID đều ngẫu nhiên và luôn mới | Không có retry hay sự kiện trùng thực sự | Dùng chung business intent/event ID đúng theo kịch bản |
-| Tất cả user có vai trò quản trị | Đường quyền rộng che thiếu kiểm tra ở user thường | Chọn principal tương ứng từng quyền cần kiểm tra |
-| Dữ liệu ngẫu nhiên vi phạm nhiều bất biến cùng lúc | Bị chặn sớm vì lý do ngoài mục tiêu | Baseline hợp lệ; mỗi kịch bản nhắm điều kiện cụ thể |
-| Chỉ assert response | Ghi dữ liệu hoặc gọi provider vẫn có thể xảy ra trước khi trả lỗi | Kiểm tra commit, giữ chỗ, outbox và hiệu ứng ngoài |
-| Expected được tính bằng helper production | Fixture và hệ thống cùng sai một cách | Dùng kết quả độc lập từ hợp đồng và ví dụ tính tay |
-| Generator phụ thuộc thời gian hệ thống | Test đổi kết quả khi chạy vào ngày khác | Truyền clock và lưu mốc thời gian trong manifest |
-| Cùng seed nhưng không khóa phiên bản generator | Không tái tạo được tổ hợp gây lỗi | Lưu đầy đủ các phiên bản và quy tắc tạo dữ liệu |
-| Tập rất lớn nhưng mỗi tác vụ dùng tài nguyên riêng | Không tạo tranh chấp ở ràng buộc chung | Thiết kế nhóm cùng sử dụng order, coupon hoặc hạn mức |
+| Single tenant and single user | Owner, tenant, and caller always coincide | Create different-owner same-tenant pairs and cross-tenant pairs |
+| Every order is new with no history | Never hits old policy paths or partial refunds | Add historical transactions, succeeded refunds, and reservations |
+| Every ID is random and always fresh | No real retries or duplicate events occur | Reuse shared business intent/event IDs per scenario |
+| All users hold admin roles | Broad permissions mask missing checks for regular users | Assign principals matching each permission under test |
+| Random data violates multiple invariants at once | Rejected early for unrelated reasons | Valid baseline; each scenario targets a specific condition |
+| Asserting response only | DB writes or provider calls can still happen before error return | Inspect commits, reservations, outbox, and external effects |
+| Expected values calculated by production helpers | Fixtures and system fail identically | Use independent results from contracts and hand calculations |
+| Generator relies on system time | Test outcomes change on different days | Inject clock and record timestamps in the manifest |
+| Same seed without locking generator version | Failing combinations cannot be reproduced | Record all versions and generation rules |
+| Huge dataset where each task uses a separate resource | No contention on shared constraints | Design groups targeting the same order, coupon, or quota |
 
-### 11.3. Dùng thay đổi sai giả định để thử sức bộ dữ liệu
+### 11.3. Stress-test the dataset with hypothetical bugs
 
-Hãy hỏi bộ test có thất bại nếu implementation:
+Ask whether the test suite fails if the implementation:
 
-- Bỏ điều kiện `tenantId` hoặc điều kiện chủ sở hữu trong truy vấn.
-- Cho requester tự phê duyệt khi họ cũng có role approver.
-- Chỉ kiểm tra tiền đã hoàn và bỏ qua tiền đang giữ chỗ.
-- Dùng chính sách giá hiện hành để tính lại một giao dịch v1.
-- Tạo key mới khi retry sau timeout.
-- Xử lý callback cũ như một cập nhật trạng thái mới hơn.
-- Tin số tiền khách gửi thay vì snapshot đã xác nhận.
+- Drops the `tenantId` or owner condition from a query.
+- Lets a requester self-approve when they also hold an approver role.
+- Checks only refunded amounts and ignores reserved amounts.
+- Uses the current pricing policy to recalculate a v1 transaction.
+- Generates a new key when retrying after a timeout.
+- Processes a stale callback as a newer state update.
+- Trusts a client-supplied amount instead of the confirmed snapshot.
 
-Nếu dữ liệu không có tenant đối chứng, khoản giữ chỗ, phiên bản cũ hoặc callback đảo thứ tự, nhiều thay đổi sai trên sẽ không làm test đỏ. Đây là dấu hiệu cụ thể để bổ sung fixture; tăng thêm số lượng bản ghi cùng hình dạng sẽ không giải quyết được khoảng trống đó.
+Without control tenants, reservations, old versions, or out-of-order callbacks in the data, many of these injected bugs will not turn tests red. That is a concrete signal to add fixtures; adding more records of the same shape will not close those gaps.
 
-## 12. Bài tập áp dụng và tiêu chí hoàn thành
+## 12. Practice exercise and completion criteria
 
-Thiết kế một bộ dữ liệu tổng hợp cho luồng mua hàng, duyệt điều chỉnh và hoàn tiền:
+Design a synthetic dataset for purchasing, adjustment approval, and refund flows:
 
-1. Tạo hai tenant; có hai khách cùng một tenant, một khách ở tenant còn lại và các vai trò duyệt theo chính sách.
-2. Tạo một giao dịch thu 100.000 VND, đã hoàn 30.000 và đang giữ chỗ 20.000; ghi expected phần còn lại là 50.000.
-3. Tạo đơn đối chứng khác tenant có cùng trạng thái và số tiền, cùng một đơn không đủ điều kiện hoàn.
-4. Thêm giao dịch dùng chính sách v1 trong khi cấu hình hiện tại là v2; ghi rõ dữ liệu lịch sử cần dùng khi hoàn.
-5. Thêm coupon hoặc báo giá ở ba mốc quanh thời điểm hết hạn, sử dụng clock cố định.
-6. Mô tả các request đổi chủ thể, bỏ bước duyệt, sửa giá và yêu cầu vượt hạn mức từ baseline hợp lệ.
-7. Tạo hai lần gửi cùng ý định và hai ý định khác nhau cùng cạnh tranh phần còn lại; chỉ rõ định danh nào phải trùng và định danh nào phải khác.
-8. Tạo callback thành công bị giao lặp và một thông báo cũ đến sau; kiểm tra trạng thái cuối và số hiệu ứng tiền.
-9. Viết validator kiểm tra quan hệ, policy, thời gian và tổng tiền; đọc lại dữ liệu sau khi nạp để kiểm tra mapping.
-10. Ghi manifest và oracle độc lập cho từng kịch bản; rút gọn một kịch bản thành fixture tối thiểu có thể tái hiện.
+1. Create two tenants; include two customers in one tenant, one customer in the other tenant, and approval roles per policy.
+2. Create a 100,000 VND capture with 30,000 refunded and 20,000 reserved; record expected remaining balance as 50,000.
+3. Create a cross-tenant control order with identical state and amount, plus an order ineligible for refund.
+4. Add a transaction using policy v1 while current config is v2; specify the historical data required when refunding.
+5. Add coupons or quotes at three timestamps around expiration using a fixed clock.
+6. Describe requests swapping actors, skipping approval steps, altering prices, and exceeding quotas from the valid baseline.
+7. Create two submissions of the same intent and two distinct intents competing for the remaining balance; specify which identifiers match and which differ.
+8. Create a duplicated success callback and a late-arriving stale notification; verify final state and financial effect count.
+9. Write a validator checking relationships, policies, timestamps, and totals; read back persisted data after loading to verify mapping.
+10. Document the manifest and independent oracle per scenario; distill one scenario into a minimal reproducible fixture.
 
-Bộ dữ liệu đáp ứng mục tiêu khi mỗi kịch bản bắt buộc có baseline hiểu được, thao tác rõ ràng, đối chứng phù hợp và bằng chứng về trạng thái bền vững cùng hiệu ứng bên ngoài. Khả năng tái tạo phải bao gồm cả dữ liệu lẫn cách điều phối sự kiện hoặc tác vụ khi cần.
+The dataset meets its goal when every mandatory scenario has an understandable baseline, clear action, appropriate controls, and evidence of persisted state plus external effects. Reproducibility must cover both data and event/task coordination where needed.
 
-Giá trị của production parity nằm ở việc giữ đúng các quan hệ và điều kiện khiến quy tắc nghiệp vụ có thể bị phá vỡ. Một bộ fixture có mục tiêu, được quản lý phiên bản và có oracle độc lập giúp phát hiện những lỗi mà dữ liệu chỉ gồm các trường hợp thuận lợi sẽ bỏ qua.
+The value of production parity lies in preserving the exact relationships and conditions under which business rules can be broken. Targeted, versioned fixtures paired with independent oracles uncover bugs that datasets consisting solely of happy-path cases miss.

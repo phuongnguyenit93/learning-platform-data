@@ -1,97 +1,97 @@
-# Chargeback audit history: lịch sử kiểm toán cho tranh chấp thanh toán
+# Chargeback Audit History: Audit Trail for Payment Disputes
 
-Trong chương **Chargeback Rules**, audit history là lịch sử có thể dùng để dựng lại một tranh chấp: dữ liệu nào đã đến, ai thực hiện thao tác gì, quyết định dựa trên quyền và phiên bản nào, bằng chứng nào đã được gửi, cùng những tác động tài chính đã được ghi nhận. Một danh sách log có timestamp chưa đủ nếu không liên kết được các sự kiện với đúng hồ sơ và quyết định.
+In the **Chargeback Rules** chapter, audit history is a record capable of reconstructing a dispute: what data arrived, who performed which operation, which permissions and versions a decision relied upon, which evidence was submitted, and which financial effects were recorded. A list of timestamped logs is insufficient if events cannot be linked to the exact case and decision.
 
-Lịch sử này cũng là một kiểm soát bảo mật nghiệp vụ. Nếu nhân viên có thể sửa dấu vết sau khi bỏ qua phê duyệt, callback trùng làm ghi nhận tiền hai lần hoặc hệ thống xóa một trạng thái lỗi để tạo cảm giác đã gửi đúng hạn, ứng dụng mất khả năng phát hiện và giải thích hành vi sai.
+This history is also a business security control. If staff can modify trails after bypassing approval, duplicate callbacks record money twice, or the system deletes an error state to create the impression of an on-time submission, the application loses the ability to detect and explain improper behavior.
 
-Bài học tập trung vào business invariants, state machine, quyền theo đối tượng, transaction, idempotency và kiểm thử lạm dụng logic. Các tên trạng thái và chính sách trong ví dụ là thiết kế minh họa; ý nghĩa sự kiện, vòng phản hồi, thời hạn và giao dịch tiền thực tế phải được ánh xạ theo nguồn có thẩm quyền của tích hợp.
+This lesson focuses on business invariants, state machines, object-level authorization, transactions, idempotency, and logic abuse testing. State names and policies in the examples are illustrative designs; actual event semantics, response rounds, deadlines, and monetary transactions must be mapped to the authoritative source of the integration.
 
-## 1. Mục tiêu và câu hỏi lịch sử phải trả lời
+## 1. Objectives and Questions the History Must Answer
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt audit nghiệp vụ với log vận hành, thông điệp nguồn và sổ tiền.
-- Thiết kế sự kiện có danh tính, quan hệ nhân quả, phiên bản và thời gian rõ ràng.
-- Ghi thay đổi trạng thái cùng audit trong transaction mà không làm mất sự kiện bên ngoài.
-- Xử lý trùng, đến muộn, sửa sai và replay mà không lặp tác dụng nghiệp vụ.
-- Bảo vệ tính toàn vẹn, quyền đọc và khả năng xuất lịch sử theo đúng phạm vi.
+- Distinguish business audits from operational logs, source messages, and monetary ledgers.
+- Design events with clear identity, causality, versioning, and timestamps.
+- Write state changes alongside audits atomically in transactions without losing external events.
+- Handle duplicates, late arrivals, corrections, and replays without repeating business side effects.
+- Protect integrity, read permissions, and scoped exportability of the history.
 
-Một lịch sử hữu ích cần trả lời được những câu hỏi cụ thể:
+A useful history must be able to answer specific questions:
 
-1. Tranh chấp này thuộc tenant, merchant account, môi trường và giao dịch nào?
-2. Nhân viên nào đã chuẩn bị, duyệt và yêu cầu gửi hồ sơ? Dịch vụ nào thực sự phát lệnh?
-3. Người duyệt đã xem snapshot bằng chứng nào, và nội dung gửi có đúng snapshot đó không?
-4. Hệ thống biết deadline nào tại thời điểm quyết định? Deadline có được nguồn thay đổi về sau không?
-5. Khi timeout, hệ thống đã giữ trạng thái chưa rõ hay tự coi là thất bại rồi gửi lại?
-6. Kết quả cuối của case và ảnh hưởng tiền được ghi từ những nguồn nào, có bị tính lặp không?
-7. Nếu có điều chỉnh, ai cho phép và điều chỉnh tham chiếu sự kiện gốc nào?
+1. Which tenant, merchant account, environment, and transaction does this dispute belong to?
+2. Which staff member prepared, approved, and requested submission of the case file? Which service actually issued the command?
+3. Which evidence snapshot did the approver inspect, and did the submitted content match that exact snapshot?
+4. What deadline did the system know at decision time? Did the source later modify the deadline?
+5. On timeout, did the system retain an unknown state or assume failure and resend?
+6. From which sources were the final case outcome and monetary impacts recorded, and were any double-counted?
+7. If an adjustment occurred, who authorized it and which original event did the adjustment reference?
 
-Khả năng trả lời không đến từ việc ghi càng nhiều càng tốt. Nó đến từ một mô hình sự kiện đủ thông tin, liên kết đúng và được bảo vệ trước sửa đổi trái phép.
+Answerability does not come from logging as much as possible. It comes from an event model with sufficient information, accurate linkage, and protection against unauthorized modification.
 
-## 2. Phân biệt các loại sổ và nguồn thông tin
+## 2. Distinguishing Ledgers and Information Sources
 
-| Thành phần | Mục đích | Không nên được dùng thay cho |
-| --- | --- | --- |
-| Log vận hành | Chẩn đoán lỗi, độ trễ và hành vi tiến trình | Lịch sử quyết định nghiệp vụ đầy đủ |
-| Inbox thông điệp nguồn | Ghi nhận sự kiện đã nhận, phạm vi tích hợp và kết quả xử lý | Bằng chứng rằng mọi thông điệp đều đúng hoặc đã áp dụng |
-| Audit nghiệp vụ | Dựng lại hành động, quyết định, phiên bản và căn cứ | Sổ tiền có quy tắc hạch toán riêng |
-| Projection hoặc timeline đọc | Giúp người dùng tra cứu trạng thái và diễn biến | Nguồn sự thật có thể tùy ý sửa để thay lịch sử |
-| Sổ tài chính | Ghi tác động tiền theo giao dịch nguồn và quy tắc được chọn | Kết luận suy ra từ mọi thay đổi trạng thái case |
-| Kho bằng chứng | Giữ artifact, snapshot và biên nhận liên quan | Audit ai đã chọn, duyệt và gửi chúng |
+| Component | Purpose | Must Not Be Used in Place Of |
+|---|---|---|
+| Operational logs | Diagnosing errors, latency, and process behavior | Complete business decision history |
+| Source message inbox | Recording received events, integration scope, and processing outcomes | Proof that every message was accurate or applied |
+| Business audit | Reconstructing actions, decisions, versions, and grounds | A monetary ledger with its own accounting rules |
+| Read projection or timeline | Helping users query current status and progression | A source of truth editable at will to alter history |
+| Financial ledger | Recording monetary effects per source transactions and chosen rules | Conclusions inferred from every case state change |
+| Evidence store | Retaining artifacts, snapshots, and related receipts | Auditing who selected, approved, and submitted them |
 
-Ví dụ, log `submit completed in 250ms` không cho biết provider chỉ tiếp nhận upload hay đã nhận phản hồi chính thức. Audit cần phân biệt hai hành động đó và liên kết đúng operation.
+For example, a log line `submit completed in 250ms` does not show whether the provider merely accepted an upload or received the formal response. The audit must distinguish those two actions and link the exact operation.
 
-Một dòng `CASE_CLOSED` cũng không tự chứng minh đã có khoản tiền được ghi có. Kết quả case và movement tài chính có thể là hai sự kiện khác nhau. Mỗi loại sổ phải giữ đúng ý nghĩa của nó rồi liên kết bằng định danh, thay vì cộng hoặc suy diễn theo tên hiển thị.
+A `CASE_CLOSED` record also does not automatically prove funds were credited. Case outcome and financial movement may be two distinct events. Each ledger must preserve its own semantics and connect via identifiers rather than summing or inferring by display name.
 
-## 3. Mô hình đe dọa đối với audit history
+## 3. Threat Model for Audit History
 
-| Tình huống | Sai sót logic | Hậu quả |
-| --- | --- | --- |
-| Sửa hoặc xóa sự kiện cũ | Audit là bảng CRUD thông thường | Che việc bỏ qua duyệt hoặc thay nội dung đã gửi |
-| Chỉ ghi sau commit bằng lệnh rời | Không có ranh giới nhất quán | Trạng thái thay đổi nhưng thiếu lịch sử |
-| Ghi audit rồi rollback nghiệp vụ | Không phân biệt tiếp nhận, thử và thành công | Lịch sử nói thao tác đã thành công dù không có thay đổi |
-| Callback đến lại | Không định danh nguồn và tác dụng nghiệp vụ | Hai lần thay trạng thái, hai thông báo hoặc hai bút toán |
-| Cùng event ID ở merchant khác | Giả định ID duy nhất toàn hệ thống | Bỏ nhầm sự kiện hoặc ghép sai case |
-| Dùng timestamp nguồn để sắp xếp lại mọi thứ | Trộn thời điểm xảy ra với thời điểm biết tin | Mất dấu hệ thống đã quyết định dựa trên dữ liệu nào |
-| Replay để dựng timeline | Replay cũng phát lệnh ra provider | Gửi hồ sơ hoặc tác động tiền lần nữa |
-| Chỉnh bộ đếm để khớp dashboard | Projection được coi như nguồn sự thật | Che sai lệch và làm mất khả năng đối soát |
-| Xuất lịch sử chỉ bằng case ID | Không kiểm tra quyền tenant và merchant | Lộ dữ liệu thanh toán, nhân sự và bằng chứng |
-| Nhận cùng event ID nhưng nội dung khác | Tự bỏ qua vì tưởng là duplicate | Không phát hiện dữ liệu nguồn mâu thuẫn |
-| Cập nhật hàng loạt actor hoặc snapshot reference | Audit tham chiếu dữ liệu thay đổi mà không có phiên bản | Lịch sử hiển thị khác so với quyết định gốc |
-| Lưu toàn bộ payload vào log | Không giảm dữ liệu và phân quyền | Dấu vết điều tra trở thành nguồn lộ bí mật |
+| Scenario | Logic Flaw | Consequence |
+|---|---|---|
+| Modifying or deleting old events | Audit is an ordinary CRUD table | Conceals bypassed approvals or altered submitted content |
+| Writing audit post-commit via separate command | No consistency boundary | State changes while history is missing |
+| Writing audit then rolling back business work | Fails to distinguish received, attempted, and succeeded | History claims action succeeded despite no change |
+| Redelivered callback | Lacks source identity and business-effect tracking | Double state transition, double alert, or double ledger entry |
+| Same event ID at another merchant | Assumes globally unique IDs | Drops valid events or merges onto wrong case |
+| Using source timestamps to reorder everything | Mixes occurrence time with system knowledge time | Loses track of what data the system decided upon |
+| Replaying to rebuild timeline | Replay also dispatches commands to provider | Resubmits files or reapplies monetary effects |
+| Tweaking counters to match dashboard | Projection treated as source of truth | Masks discrepancies and breaks reconciliation |
+| Exporting history by case ID alone | Skips tenant and merchant permission checks | Leaks payment, personnel, and evidence data |
+| Receiving same event ID with different body | Skips assuming it is a duplicate | Fails to detect conflicting source data |
+| Bulk updating actor or snapshot references | Audit references mutable data without versions | Displayed history differs from original decision |
+| Dumping full payloads into logs | No data minimization or access control | Investigation trail becomes a secret-leakage source |
 
-Audit history không tự ngăn mọi hành động xấu. Nó giúp đặt ràng buộc trước hành động, phát hiện sai lệch sau hành động và cung cấp căn cứ để điều tra. Quyền nghiệp vụ vẫn phải được kiểm tra ở nơi thực hiện lệnh.
+Audit history does not prevent every bad action on its own. It helps enforce constraints beforehand, detect discrepancies afterward, and supply evidence for investigation. Business permissions must still be enforced where commands execute.
 
-## 4. Các bất biến của lịch sử kiểm toán
+## 4. Audit History Invariants
 
-### 4.1. Danh tính và phạm vi
+### 4.1. Identity and Scope
 
-1. Mỗi sự kiện gắn đúng case nội bộ cùng phạm vi provider, provider account và môi trường.
-2. Actor được phân biệt với chủ thể mà actor đang đại diện và dịch vụ thực thi.
-3. Sự kiện chỉ tham chiếu snapshot, approval, operation và giao dịch thuộc quan hệ hợp lệ của case.
-4. Đọc, xuất và điều chỉnh lịch sử đều có quyền riêng; quyền xem order không tự cấp quyền xem toàn bộ audit.
+1. Every event binds to the exact internal case along with provider, provider account, and environment scope.
+2. The actor is distinguished from the principal the actor represents and the executing service.
+3. Events reference only snapshots, approvals, operations, and transactions validly related to the case.
+4. Reading, exporting, and adjusting history each have separate permissions; order-view permission does not automatically grant full audit read access.
 
-### 4.2. Tính toàn vẹn và ý nghĩa
+### 4.2. Integrity and Semantics
 
-1. Sự kiện đã ghi không được sửa nội dung qua luồng nghiệp vụ thông thường. Sửa sai được biểu diễn bằng sự kiện mới tham chiếu bản cũ.
-2. Mỗi thay đổi nghiệp vụ cần audit có liên kết tới đúng phiên bản trước và sau hoặc một căn cứ tương đương.
-3. Thao tác đã được yêu cầu, đã phát hành, đã được tiếp nhận và đã có kết quả phải được phân biệt.
-4. Bằng chứng là tham chiếu có phiên bản cùng định danh nội dung, không chỉ là URL có thể thay byte.
-5. Sự kiện nguồn được giữ riêng với kết luận xử lý của ứng dụng; một thông điệp hợp lệ không tự chứng minh mọi nội dung bên trong đã được ánh xạ đúng.
+1. Recorded events must not have their content edited through ordinary business flows. Corrections are represented by new events referencing old records.
+2. Every business change requiring audit links to the exact before and after versions or an equivalent basis.
+3. Requested, dispatched, accepted, and outcome-finalized actions must be distinguished.
+4. Evidence is a versioned reference paired with a content identifier, not merely a URL whose bytes can change.
+5. Source events are kept separate from the application's processing conclusions; a valid message does not automatically prove every field inside mapped correctly.
 
-### 4.3. Đồng thời và tác dụng phụ
+### 4.3. Concurrency and Side Effects
 
-1. Với thay đổi cục bộ, audit và trạng thái nghiệp vụ cùng commit hoặc cùng rollback.
-2. Một sự kiện nguồn hoặc kết quả logic không được tạo tác dụng nghiệp vụ lặp chỉ vì được giao nhiều lần.
-3. Thứ tự ghi của stream có tính xác định; thứ tự thời gian nguồn được lưu riêng để không viết lại lịch sử đã biết.
-4. Replay để dựng dữ liệu đọc không phát hành lệnh ra ngoài hoặc ghi lại tiền.
-5. Khoảng trống, sự kiện chưa áp dụng và dữ liệu chưa đối soát phải được thể hiện, không được che bằng trạng thái thành công giả.
+1. For local changes, audit and business state commit together or roll back together.
+2. A single source event or logical outcome must not trigger duplicate business effects merely because it is delivered multiple times.
+3. Stream write order is deterministic; source chronological order is stored separately so known history is not rewritten.
+4. Replaying to build read models must not dispatch outbound commands or re-book money.
+5. Gaps, unapplied events, and unreconciled data must remain visible rather than being hidden behind fake success states.
 
-Các bất biến này cần được dùng để thiết kế transaction, khóa duy nhất, phân quyền và kiểm thử. Một trường `auditEnabled = true` không bảo đảm chúng đã được đáp ứng.
+These invariants must drive transaction design, unique keys, authorization, and testing. A boolean field `auditEnabled = true` does not guarantee they are satisfied.
 
-## 5. Mô hình một sự kiện audit đủ để dựng lại quyết định
+## 5. Model of an Audit Event Sufficient to Reconstruct Decisions
 
-Một sự kiện có thể được tổ chức như sau:
+An event may be structured as follows:
 
 ```json
 {
@@ -125,51 +125,51 @@ Một sự kiện có thể được tổ chức như sau:
 }
 ```
 
-Giá trị trong ví dụ chỉ minh họa cấu trúc. Những sự kiện không đổi case version không cần giả tạo một thay đổi chỉ để điền đủ trường; chúng có thể dùng kiểu dữ liệu riêng theo `eventType`.
+Example values only illustrate structure. Events that do not change the case version need not fabricate a change just to fill fields; they can use schemas tailored to their `eventType`.
 
-### 5.1. Các định danh có trách nhiệm khác nhau
+### 5.1. Identifiers with Distinct Responsibilities
 
-- `eventId`: định danh bản ghi audit nội bộ.
-- `sourceEventId`: định danh thông điệp bên ngoài trong phạm vi tích hợp xác định.
-- `operationId`: định danh thao tác nghiệp vụ ổn định qua retry.
-- `caseSequence`: thứ tự ghi trong stream của case.
-- `correlationId`: gom các bước của một luồng để tra cứu.
-- `causedByEventId`: chỉ quan hệ nhân quả khi có căn cứ rõ ràng.
+- `eventId`: internal audit record identifier.
+- `sourceEventId`: external message identifier within the defined integration scope.
+- `operationId`: business operation identifier stable across retries.
+- `caseSequence`: write order within the case's stream.
+- `correlationId`: groups steps of a flow for tracing.
+- `causedByEventId`: indicates causal relationships when clear grounds exist.
 
-Không dùng một `requestId` thay mọi định danh. Cùng operation có thể đi qua nhiều HTTP request, còn một request có thể tạo nhiều sự kiện có vai trò khác nhau.
+Do not use a single `requestId` in place of every identifier. One operation can span multiple HTTP requests, while one request can emit multiple events with different roles.
 
-### 5.2. Actor không được lấy từ dữ liệu người gọi tự khai
+### 5.2. Actors Must Not Come from Caller-Declared Data
 
-Actor đến từ ngữ cảnh xác thực hoặc danh tính tích hợp đã được xác minh. Với tác vụ nền, ghi dịch vụ thực thi và lệnh gốc mà nó thực hiện; không giả mạo như người dùng đang trực tiếp gọi ở thời điểm worker chạy.
+Actors come from authenticated context or verified integration identities. For background jobs, record both the executing service and the original command it carries out; do not spoof the worker's run as a user directly calling at execution time.
 
-Nếu có ủy quyền hoặc thao tác hỗ trợ thay mặt merchant, lưu quan hệ đại diện cùng căn cứ quyền. Tên hiển thị hiện tại có thể đổi; định danh lịch sử phải vẫn xác định được chủ thể mà không phụ thuộc hoàn toàn vào nhãn đang hiển thị.
+When delegation or support operations on behalf of a merchant occur, record the representation relationship alongside its authorization basis. Current display names can change; historical identifiers must still identify principals without relying solely on mutable labels.
 
-## 6. Thời gian và thứ tự: biết tin muộn không phải xảy ra muộn
+## 6. Time and Ordering: Learning Late Is Not Occurring Late
 
-Nên phân biệt ít nhất:
+At minimum, distinguish:
 
-| Trường | Câu hỏi được trả lời |
-| --- | --- |
-| `sourceOccurredAt` | Nguồn khai báo sự kiện xảy ra khi nào? |
-| `sourceSentAt` | Nếu có, nguồn cho biết đã gửi khi nào? |
-| `receivedAt` | Hệ thống tiếp nhận thông điệp khi nào? |
-| `recordedAt` | Sự kiện audit được ghi nhận khi nào? |
-| `effectiveAt` | Quyết định hoặc điều chỉnh có hiệu lực theo quy tắc nào? |
-| `caseSequence` | Sự kiện được ghi ở vị trí nào trong stream? |
+| Field | Question Answered |
+|---|---|
+| `sourceOccurredAt` | When did the source report the event occurred? |
+| `sourceSentAt` | If available, when did the source indicate it sent the message? |
+| `receivedAt` | When did the system receive the message? |
+| `recordedAt` | When was the audit event recorded? |
+| `effectiveAt` | By which rule does the decision or adjustment take effect? |
+| `caseSequence` | At what position in the stream was the event written? |
 
-Thời điểm do nguồn khai báo không tự đáng tin như nhau cho mọi nguồn. Cần lưu trạng thái xác minh và không dùng timestamp client gửi để chứng minh đã hoàn thành trước deadline.
+Source-reported timestamps are not equally trustworthy across all sources. Store verification status and do not accept client-sent timestamps as proof of completion before a deadline.
 
-Ví dụ một chuỗi diễn biến:
+Example progression sequence:
 
-| Sequence | Hệ thống ghi nhận | Ý nghĩa |
-| --- | --- | --- |
-| 1 | Nhận thông báo mở dispute | Lưu nguồn và ngữ cảnh ban đầu |
-| 2 | Duyệt snapshot v3 | Biết chính xác người duyệt đã xét nội dung nào |
-| 3 | Tiếp nhận lệnh gửi | Tạo operation và giữ lượt gửi |
-| 4 | Gửi gặp timeout | Kết quả bên ngoài chưa rõ |
-| 5 | Nhận callback tiếp nhận đến muộn | Provider khai báo thời điểm tiếp nhận sớm hơn lúc callback đến |
-| 6 | Áp dụng kết quả đối soát | Operation được xác nhận đã tiếp nhận, không phát lệnh mới |
+| Sequence | System Recorded | Meaning |
+|---|---|---|
+| 1 | Received dispute-opened notification | Preserves source and initial context |
+| 2 | Approved snapshot v3 | Shows exact content the approver reviewed |
+| 3 | Accepted submission command | Creates operation and reserves submission turn |
+| 4 | Submission timed out | External outcome unknown |
+| 5 | Received late acceptance callback | Provider reports acceptance timestamp earlier than callback arrival |
+| 6 | Applied reconciliation result | Operation confirmed accepted; no new command issued |
 
-Không đưa sự kiện sequence 5 lên trước sequence 4 rồi xóa dấu đã từng `UNKNOWN`. Có thể hiển thị thêm trục thời gian nguồn, nhưng cần giữ lịch sử hệ thống đã biết gì ở thời điểm quyết định.
+Do not reorder sequence 5 ahead of sequence 4 and erase the record of having been `UNKNOWN`. A secondary source timeline may be displayed, but history must preserve what the system knew at decision time.
 
-`caseSequence` là thứ tự trong một stream, không tự chứng minh thứ tự tuyệt đối giữa mọi case hoặc giữa các hệ thống độc lập. Nếu một quyết định liên quan nhiều đối tượng, lưu các phiên bản và quan hệ cần thiết thay vì suy từ timestamp gần nhau.
+`caseSequence` orders events within a single stream and does not establish total ordering across all cases or independent systems. If a decision spans multiple objects, record necessary versions and relationships rather than inferring order from nearby timestamps.

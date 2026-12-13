@@ -1,48 +1,48 @@
-# Hủy thực hiện đơn hàng (Fulfillment cancellation)
+# Fulfillment cancellation
 
-Hủy fulfillment là quá trình dừng một phần hoặc toàn bộ cam kết chuẩn bị và giao hàng. Đây không chỉ là thao tác đổi một cột `status`: hàng có thể đã được lấy khỏi kệ, đóng gói, đưa vào chuyến vận chuyển hoặc bàn giao cho đơn vị giao nhận; tiền có thể mới được giữ hạn mức hoặc đã thu.
+Fulfillment cancellation is the process of stopping part or all of a preparation and delivery commitment. This is not merely an operation that updates a `status` column: goods may already have been picked from shelves, packed, placed into a shipping run, or handed over to a carrier; funds may only have an authorization hold or may already have been captured.
 
-Trong chương **Fulfillment Rules**, việc hủy cần bảo vệ một số quy tắc nghiệp vụ đồng thời: không vừa hủy vừa xuất cùng phần hàng, không nhả giữ hàng hai lần, không hoàn tiền vượt phần được phép và không cho người dùng tác động lên đơn ngoài quyền. Chủ đề này kết nối business invariants, state machine, quyền theo đối tượng, transaction, idempotency và kiểm thử tình huống tấn công logic.
+In the **Fulfillment Rules** chapter, cancellation needs to protect several business rules simultaneously: do not both cancel and dispatch the same portion of goods, do not release inventory holds twice, do not refund more than the allowed portion, and do not let users act on orders beyond their authorization. This topic connects business invariants, state machines, object-level authorization, transactions, idempotency, and logic-attack testing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định khi nào một yêu cầu hủy còn hợp lệ và ai có quyền gửi hoặc phê duyệt.
-- Phân biệt việc tiếp nhận yêu cầu, xác nhận dừng giao, thu hồi hàng và xử lý tiền.
-- Thiết kế chuyển trạng thái an toàn khi hủy cạnh tranh với lấy hàng hoặc xuất kho.
-- Xử lý hủy từng phần, retry và sự kiện lặp mà không tạo tác động nghiệp vụ trùng.
-- Xây dựng audit và kiểm thử cho các trường hợp lỗi giữa nhiều dịch vụ.
+- Determine when a cancellation request is still valid and who is authorized to submit or approve it.
+- Distinguish between accepting a request, confirming a delivery stop, recovering stock, and processing funds.
+- Design safe state transitions when cancellation races against picking or dispatch.
+- Handle partial cancellations, retries, and duplicate events without creating duplicate business effects.
+- Build auditing and testing for failure scenarios across multiple services.
 
-## 1. Hủy cái gì và hủy đến đâu?
+## 1. What is being cancelled and how far does it go?
 
-### 1.1. Phân biệt các đối tượng nghiệp vụ
+### 1.1. Distinguishing business objects
 
-Một đơn hàng có thể sinh nhiều fulfillment, mỗi fulfillment chứa một phần số lượng của một hoặc nhiều dòng đơn. Một fulfillment cũng có thể liên quan nhiều kiện hoặc nhiều lần bàn giao tùy mô hình.
+An order may generate multiple fulfillments, with each fulfillment containing a portion of the quantity of one or more order lines. A fulfillment may also involve multiple packages or multiple handovers depending on the model.
 
-| Đối tượng | Vai trò | Ví dụ |
+| Object | Role | Example |
 | --- | --- | --- |
-| Order | Cam kết mua bán ở cấp đơn | Đơn O-100 mua 10 sản phẩm |
-| Order line | Mặt hàng và số lượng được đặt | Dòng L1 gồm 10 đơn vị SKU-A |
-| Allocation/reservation | Phần tồn kho được dành cho cam kết | Kho W1 giữ 6, kho W2 giữ 4 |
-| Fulfillment | Kế hoạch thực hiện giao một phần hàng | F1 giao 4, F2 giao 6 |
-| Shipment/package | Kiện hoặc lần vận chuyển | Kiện P1 đã được bàn giao |
-| Cancellation request | Ý định hủy một phạm vi cụ thể | Hủy 3 đơn vị thuộc F2 |
-| Refund obligation | Nghĩa vụ hoàn tiền phát sinh hợp lệ | Hoàn phần tiền của 3 đơn vị đã xác nhận hủy |
+| Order | Order-level purchase commitment | Order O-100 purchases 10 items |
+| Order line | Ordered item and quantity | Line L1 consists of 10 units of SKU-A |
+| Allocation/reservation | Inventory portion reserved for the commitment | Warehouse W1 holds 6, warehouse W2 holds 4 |
+| Fulfillment | Execution plan for delivering a portion of goods | F1 delivers 4, F2 delivers 6 |
+| Shipment/package | Package or shipping leg | Package P1 has been handed over |
+| Cancellation request | Intent to cancel a specific scope | Cancel 3 units belonging to F2 |
+| Refund obligation | Validly incurred refund obligation | Refund the amount for the 3 confirmed-cancelled units |
 
-Không suy ra rằng hủy F2 đồng nghĩa hủy cả đơn O-100 hoặc được phép hoàn toàn bộ tiền của đơn. Ngược lại, một API “hủy đơn” phải phân rã ý định thành các phần fulfillment còn đủ điều kiện và báo rõ phần không thể hủy.
+Do not infer that cancelling F2 means cancelling the entire order O-100 or being allowed to refund the entire order amount. Conversely, an "order cancellation" API must decompose the intent into the fulfillment parts that remain eligible and clearly report the portion that cannot be cancelled.
 
-### 1.2. Hủy, chặn giao và trả hàng là các quy trình khác nhau
+### 1.2. Cancellation, delivery interception, and return are different workflows
 
-- **Hủy fulfillment:** dừng cam kết giao cho phần hàng còn có thể dừng an toàn.
-- **Chặn hoặc thu hồi chuyến giao:** cố gắng ngăn phần hàng đã vượt cổng xuất; cần xác nhận từ bên đang kiểm soát hàng.
-- **Trả hàng:** xử lý hàng đã giao hoặc đã đi vào quy trình giao không còn hủy được theo chính sách thông thường.
+- **Fulfillment cancellation:** stops the delivery commitment for the portion of goods that can still be safely stopped.
+- **Shipment interception or recall:** attempts to stop the portion of goods that has passed the dispatch gate; requires confirmation from the party currently controlling the goods.
+- **Return:** handles goods that have already been delivered or have entered a delivery workflow that can no longer be cancelled under standard policy.
 
-Một request mang tên `cancel` không được tự biến hàng đã giao thành tồn kho có thể bán. Nếu đã vượt ngưỡng hủy, hệ thống phải từ chối theo chính sách hoặc mở quy trình ngoại lệ phù hợp, có trạng thái và bằng chứng riêng.
+A request named `cancel` must not automatically turn already-delivered goods into sellable inventory. If the cancellation threshold has passed, the system must reject according to policy or open the appropriate exception workflow with its own state and evidence.
 
-### 1.3. Tiếp nhận yêu cầu chưa có nghĩa là hủy thành công
+### 1.3. Accepting a request does not mean cancellation succeeded
 
-Ví dụ, HTTP `202 Accepted` có thể chỉ cho biết yêu cầu đã được lưu để xử lý. Kết quả đó không chứng minh kho đã dừng đóng gói, carrier đã ngừng nhận kiện hoặc tiền đã được hoàn.
+For example, HTTP `202 Accepted` may only indicate that the request has been persisted for processing. That result does not prove that the warehouse has stopped packing, the carrier has stopped accepting the package, or the funds have been refunded.
 
-Một phản hồi hữu ích cần có:
+A useful response should contain:
 
 ```json
 {
@@ -54,19 +54,19 @@ Một phản hồi hữu ích cần có:
 }
 ```
 
-Client phải đọc kết quả theo hợp đồng API, không coi mọi mã `2xx` là hủy hoàn tất. API tra cứu trạng thái cũng cần kiểm tra quyền trên cancellation và đơn liên quan.
+Clients must interpret the result according to the API contract and not treat every `2xx` status code as a completed cancellation. The status lookup API must also enforce authorization checks on the cancellation and the associated order.
 
-## 2. Mô hình trạng thái và ranh giới không thể bỏ qua
+## 2. State model and non-bypassable boundaries
 
-### 2.1. Trạng thái fulfillment và trạng thái hủy nên được phân biệt
+### 2.1. Fulfillment state and cancellation state should be separated
 
-Một luồng thực hiện hàng minh họa:
+An illustrative fulfillment flow:
 
 ```text
 READY -> PICKING -> PACKED -> DISPATCH_COMMITTED -> SHIPPED -> DELIVERED
 ```
 
-Một luồng quyết định hủy minh họa:
+An illustrative cancellation decision flow:
 
 ```text
 PENDING -> STOPPING -> CONFIRMED
@@ -76,31 +76,31 @@ PENDING -> STOPPING -> CONFIRMED
    +---------------> NEEDS_REVIEW
 ```
 
-Ý nghĩa các trạng thái:
+Meaning of the states:
 
-| Trạng thái hủy | Ý nghĩa |
+| Cancellation state | Meaning |
 | --- | --- |
-| `PENDING` | Đã lưu yêu cầu, chưa có bằng chứng đủ để khẳng định hàng sẽ không được xuất |
-| `STOPPING` | Bên có thẩm quyền đã chặn tiến trình xuất mới cho phần hàng, đang hoàn tất việc dừng |
-| `CONFIRMED` | Đã xác nhận phần hàng không tiếp tục được giao theo fulfillment đó |
-| `REJECTED` | Không chấp nhận hủy phạm vi được yêu cầu; có lý do nghiệp vụ rõ ràng |
-| `NEEDS_REVIEW` | Chưa đủ thông tin hoặc có xung đột cần xử lý có kiểm soát |
+| `PENDING` | Request has been stored; there is not yet sufficient evidence to assert that the goods will not be dispatched |
+| `STOPPING` | The authoritative party has blocked new dispatch progression for the portion of goods and is completing the stop |
+| `CONFIRMED` | Confirmed that the portion of goods will no longer continue to be delivered under that fulfillment |
+| `REJECTED` | Cancellation of the requested scope is not accepted; has a clear business reason |
+| `NEEDS_REVIEW` | Insufficient information or conflict requiring controlled handling |
 
-Đây là mô hình gợi ý, không phải danh sách trạng thái bắt buộc cho mọi hệ thống. Cần quy định chuyển trạng thái cho từng loại fulfillment và không cho client tùy ý gửi trạng thái đích.
+This is a suggested model, not a mandatory list of states for every system. State transitions must be defined per fulfillment type, and clients must not be allowed to arbitrarily submit a target state.
 
-Với luồng kho cần xác nhận vật lý, `STOPPING` chỉ chuyển sang `CONFIRMED` sau khi đã có bằng chứng dừng theo quy trình. Nếu phát hiện một tác vụ xuất đã được chốt trước khi cổng dừng có hiệu lực, phải giải quyết theo kết quả có thẩm quyền; không xác nhận hủy chỉ vì lệnh dừng đã được gửi.
+For warehouse workflows requiring physical confirmation, `STOPPING` only transitions to `CONFIRMED` after stop evidence has been obtained according to procedure. If a dispatch task is found to have been committed before the stop gate took effect, it must be resolved according to the authoritative outcome; do not confirm cancellation merely because a stop command was sent.
 
-### 2.2. Xác định cổng chốt xuất
+### 2.2. Defining the dispatch commit gate
 
-Trong bài học, `DISPATCH_COMMITTED` là điểm hệ thống có thẩm quyền chốt quyền xuất của một phần hàng. Sau điểm này, chính sách minh họa không cho hủy thông thường; muốn chặn tiếp phải dùng quy trình ngoại lệ.
+In this lesson, `DISPATCH_COMMITTED` is the point at which the authoritative system commits the dispatch authority for a portion of goods. Beyond this point, the illustrative policy does not allow standard cancellation; further interception must go through an exception workflow.
 
-Cổng này cần được định nghĩa bằng một sự kiện có thể kiểm chứng, gắn với thao tác kho và quyền bàn giao. Việc tạo nhãn vận chuyển hoặc in phiếu lấy hàng không mặc nhiên có nghĩa hàng đã rời kho.
+This gate must be defined by a verifiable event tied to warehouse operations and handover authority. Generating a shipping label or printing a pick slip does not automatically mean the goods have left the warehouse.
 
-Ngược lại, nếu thực tế kiện đã được bàn giao nhưng hệ thống vẫn cho hủy vì chưa nhận webhook, ranh giới bảo vệ đã được đặt sai hoặc chưa được thực thi đầy đủ.
+Conversely, if in reality a package has already been handed over yet the system still allows cancellation because a webhook has not arrived, the protection boundary has been misplaced or insufficiently enforced.
 
-### 2.3. Hủy đã xác nhận vẫn có thể còn công việc tiếp theo
+### 2.3. A confirmed cancellation may still have follow-up work
 
-Cần theo dõi riêng:
+The following should be tracked separately:
 
 ```text
 cancellation_decision = CONFIRMED
@@ -108,15 +108,15 @@ inventory_recovery   = PENDING
 refund_status        = PROCESSING
 ```
 
-Trạng thái trên có thể hợp lệ: kho đã bảo đảm không giao tiếp nhưng hàng đang được đưa về vị trí phù hợp, còn dịch vụ thanh toán đang xử lý hoàn tiền.
+The state above can be valid: the warehouse has guaranteed it will not continue delivery, while the goods are being moved back to an appropriate location and the payment service is processing the refund.
 
-Không báo “hoàn tiền thành công” khi mới tạo tác vụ hoàn. Cũng không chuyển đơn trở lại giao hàng chỉ vì một tác vụ hoàn tiền bị lỗi; hủy cam kết giao và hoàn thành nghĩa vụ tiền là hai quyết định khác nhau.
+Do not report "refund succeeded" when only a refund task has been created. Likewise, do not revert an order back to delivery simply because a refund task failed; cancelling the delivery commitment and fulfilling the monetary obligation are two separate decisions.
 
-## 3. Các bất biến cần bảo vệ
+## 3. Invariants to protect
 
-### 3.1. Bảo toàn số lượng của từng dòng đơn
+### 3.1. Quantity conservation for each order line
 
-Với một dòng có số lượng đã xác nhận `N`, mô hình minh họa phân chia lượng đó thành bốn nhóm:
+For a line with confirmed quantity `N`, the illustrative model partitions that quantity into four buckets:
 
 ```text
 N = Q_open + Q_cancel_pending + Q_cancelled + Q_dispatch_committed
@@ -127,96 +127,96 @@ Q_cancelled >= 0
 Q_dispatch_committed >= 0
 ```
 
-Trong đó:
+Where:
 
-- `Q_open`: chưa chốt xuất, chưa thuộc một yêu cầu hủy đang chiếm giữ phần lượng đó.
-- `Q_cancel_pending`: phần đang được xử lý hủy, chưa có kết luận cuối cùng.
-- `Q_cancelled`: phần đã xác nhận hủy cam kết giao.
-- `Q_dispatch_committed`: phần đã vượt cổng chốt xuất, bao gồm hàng có thể đã giao.
+- `Q_open`: not yet dispatch-committed and not claimed by an active cancellation request.
+- `Q_cancel_pending`: portion currently undergoing cancellation processing, without a final conclusion.
+- `Q_cancelled`: portion whose delivery commitment cancellation has been confirmed.
+- `Q_dispatch_committed`: portion that has passed the dispatch commit gate, including goods that may already have been delivered.
 
-Không phải mọi lượng `Q_open` đều đủ điều kiện hủy: còn phải xét loại hàng, thời hạn, quyền và trạng thái quy trình. Trả hàng và đặt lại hàng là các nghiệp vụ riêng, không tự giảm `Q_dispatch_committed` để mở lại quyền hủy cũ.
+Not all `Q_open` quantity is eligible for cancellation: item type, cutoff time, authorization, and workflow state must also be evaluated. Returns and reorders are separate business workflows and must not automatically decrease `Q_dispatch_committed` to reopen old cancellation rights.
 
-Mỗi đơn vị hoặc phần allocation phải thuộc đúng một nhóm trong mô hình có thẩm quyền. Trong hệ thống phân tán, bản sao tại dịch vụ đơn hàng có thể chậm hơn kho; phải phân biệt trạng thái đã xác nhận với suy đoán từ projection.
+Each unit or allocation part must belong to exactly one bucket in the authoritative model. In a distributed system, the replica in the order service may lag behind the warehouse; confirmed state must be distinguished from speculation based on a projection.
 
-### 3.2. Một phần hàng không được vừa hủy vừa chốt xuất
+### 3.2. A portion of goods must not be both cancelled and dispatch-committed
 
-Quy tắc quan trọng là tính loại trừ trên **cùng phần allocation**, không chỉ trên tổng lượng của đơn:
+The key rule is mutual exclusion on the **same allocation part**, not merely on the order's total quantity:
 
 ```text
-cancel(part) và commitDispatch(part)
-không thể cùng được chấp nhận như hai kết quả cuối hợp lệ
+cancel(part) and commitDispatch(part)
+cannot both be accepted as valid final outcomes
 ```
 
-Một fulfillment có thể được tách để hủy 3 và xuất 3. Nhưng không thể hủy đúng 3 đơn vị đó rồi vẫn cho tác vụ xuất cũ giao chúng đi.
+A fulfillment may be split to cancel 3 and dispatch 3. However, it is impossible to cancel those exact 3 units and still let the old dispatch task deliver them.
 
-Cần định danh phần allocation hoặc phần fulfillment sau khi tách. Chỉ lưu một bộ đếm `cancelledQuantity` trên order mà không biết tác động lên phần hàng nào sẽ làm việc phân xử và đối soát khó hơn.
+The allocation part or split fulfillment part must be uniquely identified after splitting. Storing only a `cancelledQuantity` counter on the order without knowing which portion of goods is affected makes arbitration and reconciliation much harder.
 
-### 3.3. Mỗi hiệu ứng chỉ được thực hiện một lần
+### 3.3. Each effect must be executed only once
 
-Một cancellation đã được xác nhận có thể sinh nhiều hiệu ứng:
+A confirmed cancellation may produce multiple effects:
 
 ```text
 STOP_FULFILLMENT
 RELEASE_RESERVATION
 RECOVER_PICKED_STOCK
-VOID_AUTHORIZATION hoặc CREATE_REFUND_OBLIGATION
+VOID_AUTHORIZATION or CREATE_REFUND_OBLIGATION
 NOTIFY_CUSTOMER
 ```
 
-Mỗi hiệu ứng cần định danh bền vững, ví dụ:
+Each effect requires a durable identifier, for example:
 
 ```text
 (tenant_id, cancellation_id, allocation_part_id, effect_type)
 ```
 
-Retry hoặc sự kiện lặp không được nhả reservation, đưa hàng về tồn hoặc tạo nghĩa vụ hoàn tiền lần nữa.
+Retries or duplicate events must not release the reservation, return stock to sellable inventory, or create a refund obligation a second time.
 
-Không đặt unique trên toàn bộ `order_id` vì một đơn có thể có nhiều yêu cầu hủy từng phần hợp lệ. Cũng không kết luận rằng hai yêu cầu có cùng số lượng là một: cần biết chúng đang chỉ tới cùng ý định và cùng phần hàng hay tới những phần còn lại khác nhau.
+Do not place a unique constraint across the entire `order_id`, because an order can have multiple valid partial cancellation requests. Also do not conclude that two requests with the same quantity are the same request: you must know whether they target the same intent and the same portion of goods or different remaining portions.
 
-### 3.4. Không vượt quyền và không tự tính tiền từ dữ liệu không tin cậy
+### 3.4. No privilege escalation and no computing money from untrusted data
 
-Mỗi quyết định hủy phải gắn với tenant, người sở hữu hoặc vai trò được cấp quyền, đối tượng fulfillment và lý do nghiệp vụ hợp lệ.
+Each cancellation decision must be bound to the tenant, owner or authorized role, fulfillment object, and valid business reason.
 
-Số tiền hoàn phải được server tính từ chứng từ giá và thanh toán gốc, phần lượng đã xác nhận hủy cùng chính sách áp dụng. Client không được quyết định số tiền bằng cách gửi `refundAmount` hoặc tự chỉ định tài khoản nhận tiền ngoài quy trình cho phép.
+The refund amount must be computed by the server from the original pricing and payment documents, the confirmed-cancelled quantity, and the applicable policy. The client must not decide the amount by sending `refundAmount` or arbitrarily specifying a destination payout account outside allowed workflows.
 
-## 4. Chính sách đủ điều kiện hủy và quyền theo đối tượng
+## 4. Cancellation eligibility policy and object-level authorization
 
-### 4.1. Điều kiện phải là một quyết định nghiệp vụ rõ ràng
+### 4.1. Eligibility must be an explicit business decision
 
-| Khía cạnh | Ví dụ kiểm tra |
+| Dimension | Example check |
 | --- | --- |
-| Danh tính | Người dùng đã xác thực hoặc có cơ chế truy cập đơn khách vãng lai hợp lệ |
-| Phạm vi | Đúng tenant, đơn, dòng đơn, fulfillment và phần allocation |
-| Vai trò | Chủ đơn được hủy trong phạm vi cho phép; nhân viên hỗ trợ có quyền tương ứng |
-| Tiến độ | Chưa vượt cổng chốt xuất của chính sách |
-| Số lượng | Dương, không vượt phần còn có thể yêu cầu hủy |
-| Loại hàng | Hàng đặt riêng hoặc dịch vụ đang thực hiện có thể cần quy tắc riêng |
-| Phê duyệt | Ngoại lệ hoặc vượt ngưỡng cần đúng cấp duyệt |
-| Nội dung đã duyệt | Kho, phần hàng, số lượng và căn cứ chưa bị thay đổi sau approval |
+| Identity | Authenticated user or valid guest-order access mechanism |
+| Scope | Correct tenant, order, order line, fulfillment, and allocation part |
+| Role | Order owner may cancel within allowed scope; support staff hold corresponding permissions |
+| Progress | Has not passed the policy's dispatch commit gate |
+| Quantity | Positive, does not exceed the remaining quantity eligible for cancellation request |
+| Item type | Custom-made goods or in-progress services may require separate rules |
+| Approval | Exceptions or threshold overrides require the proper approval level |
+| Approved contents | Warehouse, goods portion, quantity, and basis have not changed after approval |
 
-Các quy tắc về thời hạn hoặc loại hàng phải được quyết định ở server. Không dựa vào nút hủy đang hiện trên giao diện hay một field `isCancellable` được client gửi lại.
+Rules regarding deadlines or item types must be decided on the server. Do not rely on the cancel button being visible in the UI or an `isCancellable` field sent back by the client.
 
-Nếu cần giải thích quyết định theo thời gian, lưu phiên bản chính sách được dùng. Không để cùng một cancellation thay đổi căn cứ tùy vào cấu hình mới mà không có quy tắc xử lý rõ ràng.
+If decisions need to be explained over time, store the policy version used. Do not let the same cancellation change its basis depending on newly updated configuration without explicit handling rules.
 
-### 4.2. Mỗi đường vào đều phải giữ cùng bất biến
+### 4.2. Every entry point must uphold the same invariants
 
-Không chỉ API của khách hàng mới cần kiểm tra. Portal hỗ trợ, tác vụ quản trị, consumer sự kiện, batch xử lý và tích hợp kho đều có thể trở thành đường vòng.
+It is not only the customer-facing API that needs checks. Support portals, admin jobs, event consumers, batch processors, and warehouse integrations can all become bypass paths.
 
-Một nhân viên hỗ trợ có quyền xem đơn chưa chắc có quyền hủy sau khi chốt xuất. Một service có quyền xử lý message chưa chắc được phép thay tenant hoặc xác nhận hủy mọi kho.
+A support agent who has permission to view orders does not necessarily have permission to cancel after dispatch commit. A service authorized to process messages does not necessarily have permission to switch tenants or confirm cancellations across all warehouses.
 
-Nếu có quyền ngoại lệ, cần giới hạn phạm vi, lý do và phê duyệt theo chính sách. Không dùng một cờ `force=true` để bỏ qua mọi điều kiện về hàng, tiền và dấu chống trùng.
+If exception privileges exist, scope, reason, and approval must be restricted by policy. Do not use a `force=true` flag to bypass all checks on inventory, money, and deduplication markers.
 
-### 4.3. Replay cũng phải được kiểm tra quyền
+### 4.3. Replays must also undergo authorization checks
 
-Khi nhận lại cùng idempotency key, hệ thống có thể trả lại kết quả cũ nhưng vẫn phải xác thực người gọi và kiểm tra họ được đọc kết quả đó. Một key đoán được không được trở thành cách lấy thông tin đơn hàng của người khác.
+When receiving the same idempotency key again, the system may return the previous result, but it must still authenticate the caller and verify they are allowed to read that result. A guessable key must not become a way to retrieve someone else's order information.
 
-Thông tin lỗi cũng phải tuân theo phạm vi truy cập. Không cần tiết lộ đơn có tồn tại hay đang giao đến đâu cho người không có quyền trên đơn.
+Error details must also respect access boundaries. There is no need to disclose whether an order exists or its delivery progress to someone who has no rights on the order.
 
-## 5. Luồng tiếp nhận yêu cầu hủy an toàn
+## 5. Safe cancellation request intake flow
 
-### 5.1. Dữ liệu đầu vào nên thể hiện ý định
+### 5.1. Input data should express intent
 
-Một command minh họa:
+An illustrative command:
 
 ```json
 {
@@ -229,13 +229,13 @@ Một command minh họa:
 }
 ```
 
-Idempotency key có thể truyền qua header theo hợp đồng API. Các ID vẫn cần được tra cứu và kiểm tra quan hệ: F-2 phải thuộc O-100, L-1 phải nằm trong phạm vi fulfillment phù hợp và mọi đối tượng phải thuộc tenant được phép.
+The idempotency key may be passed via a header according to the API contract. IDs still need to be looked up and checked for relationships: F-2 must belong to O-100, L-1 must fall within the appropriate fulfillment scope, and all objects must belong to the authorized tenant.
 
-Danh tính người thao tác, tenant thực thi, lượng đã xuất, lượng còn giữ và số tiền hoàn được lấy từ nguồn server có thẩm quyền. Cần chuẩn hóa dòng trùng trong request hoặc từ chối chúng; không để hai dòng cùng `orderLineId` vượt kiểm tra giới hạn nếu mỗi dòng được xét độc lập.
+The actor identity, execution tenant, dispatched quantity, reserved quantity, and refund amount are retrieved from authoritative server sources. Duplicate lines in a request must be normalized or rejected; do not allow two lines with the same `orderLineId` to bypass limit checks if each line is evaluated independently.
 
-### 5.2. Transaction tiếp nhận không nên tạo tác động cuối quá sớm
+### 5.2. The intake transaction should not produce final effects prematurely
 
-Đoạn dưới là **mã giả** cho trường hợp cần kho xác nhận bất đồng bộ:
+The following is **pseudocode** for the case where asynchronous warehouse confirmation is required:
 
 ```text
 requestCancellation(context, command, idempotencyKey):
@@ -279,168 +279,168 @@ requestCancellation(context, command, idempotencyKey):
     return response after successful commit
 ```
 
-Transaction này chưa nhả hàng và chưa hoàn tiền. Nó lưu ý định, quyền chiếm giữ lượng đang yêu cầu và thông điệp cần gửi một cách bền vững.
+This transaction neither releases inventory nor refunds money yet. It durably records the intent, the claim on the requested quantity, and the message to be sent.
 
-Nếu kho là hệ thống độc lập, claim tại dịch vụ đơn hàng chưa bảo đảm đã thắng cuộc đua với chốt xuất tại kho. Trạng thái vẫn là `PENDING` cho tới khi nguồn có thẩm quyền phân xử và phản hồi.
+If the warehouse is an independent system, a claim in the order service does not guarantee winning the race against dispatch commit at the warehouse. The state remains `PENDING` until the authoritative source arbitrates and responds.
 
-Khi toàn bộ quyết định và dữ liệu kho cùng nằm trong một database, có thể xác nhận hủy ngay trong transaction nếu đã thỏa đủ điều kiện. Không cần bắt buộc mọi mô hình đi qua message broker; điều quan trọng là ranh giới nhất quán bao phủ được quyết định loại trừ.
+When the entire decision and warehouse data reside in the same database, cancellation can be confirmed directly within the transaction if all conditions are satisfied. Not every model must go through a message broker; what matters is that the consistency boundary encompasses the mutual-exclusion decision.
 
-### 5.3. Idempotency có hai lớp trách nhiệm
+### 5.3. Idempotency has two layers of responsibility
 
-**Lớp request:** unique theo phạm vi phù hợp, chẳng hạn `(tenant_id, caller_id, idempotency_key)`; fingerprint gắn key với đúng nội dung chuẩn hóa.
+**Request layer:** unique within an appropriate scope, such as `(tenant_id, caller_id, idempotency_key)`; the fingerprint binds the key to the exact normalized payload.
 
-**Lớp nghiệp vụ:** cancellation và từng hiệu ứng có định danh riêng, còn lượng trên allocation được kiểm soát theo trạng thái và transaction.
+**Business layer:** the cancellation and each effect have their own identifiers, while quantities on allocations are controlled through state and transactions.
 
-Cùng key khác payload phải báo xung đột. Cùng cancellation được gửi lại bằng key khác không được sinh lại hiệu ứng đã hoàn thành. Một ý định mới muốn hủy phần khác vẫn phải kiểm tra lượng và quyền còn lại.
+The same key with a different payload must report a conflict. The same cancellation resubmitted with a different key must not regenerate effects that have already completed. A new intent to cancel a different portion must still check remaining quantities and permissions.
 
-Kết quả tiếp nhận có thể giữ nguyên cancellation ID khi replay; endpoint trạng thái cung cấp tiến độ mới nhất. Không tạo một cancellation mới chỉ vì phản hồi đầu tiên bị mất.
+The intake response can preserve the same cancellation ID on replay; the status endpoint provides the latest progress. Do not create a new cancellation merely because the first response was lost.
 
-## 6. Cuộc đua giữa hủy và xuất: chọn đúng nơi phân xử
+## 6. The race between cancel and dispatch: choosing the right arbitration point
 
-### 6.1. Khóa phải bảo vệ cùng phần dữ liệu
+### 6.1. Locks must protect the same piece of data
 
-Nếu cùng một database quản lý cổng xuất và quyền hủy:
+If the same database manages the dispatch gate and cancellation rights:
 
 ```text
-Transaction hủy                    Transaction xuất
+Cancellation transaction          Dispatch transaction
 -------------------------------   -------------------------------
-Khóa allocation part              Khóa cùng allocation part
-Kiểm tra chưa chốt xuất           Kiểm tra chưa bị chặn/hủy
-Chuyển sang STOPPING              Chuyển sang DISPATCH_COMMITTED
-Tăng version                      Tăng version
+Lock allocation part              Lock same allocation part
+Verify not dispatch-committed     Verify not blocked/cancelled
+Transition to STOPPING            Transition to DISPATCH_COMMITTED
+Increment version                 Increment version
 Commit                            Commit
 ```
 
-Một bên phải đợi hoặc nhận conflict. Bên đến sau đọc trạng thái mới và quyết định theo state machine; không tiếp tục sử dụng dữ liệu đã đọc trước khi khóa.
+One side must wait or receive a conflict. The later side reads the new state and decides according to the state machine; it must not continue using data read prior to locking.
 
-Có thể dùng optimistic locking hoặc cập nhật có điều kiện thay khóa tường minh. Khi đó phải kiểm tra số hàng bị ảnh hưởng và xử lý conflict bằng cách đọc lại quyết định; không coi update ảnh hưởng 0 hàng là thành công.
+Optimistic locking or conditional updates may be used instead of explicit locks. In that case, the affected row count must be checked and conflicts handled by re-reading the decision; do not treat an update affecting 0 rows as a success.
 
-### 6.2. Khóa tại dịch vụ đơn hàng không khóa được kho độc lập
+### 6.2. Locking in the order service cannot lock an independent warehouse
 
-Một tình huống nguy hiểm:
+A dangerous scenario:
 
 ```text
-T1: Dịch vụ đơn hàng đọc fulfillment = PACKED.
-T2: Kho chốt xuất và bắt đầu bàn giao kiện.
-T3: Dịch vụ đơn hàng đổi trạng thái thành CANCELLED.
-T4: Dịch vụ tồn kho nhả giữ; dịch vụ tiền tạo refund.
-T5: Khách vừa được giao hàng, vừa được hoàn tiền.
+T1: Order service reads fulfillment = PACKED.
+T2: Warehouse commits dispatch and begins package handover.
+T3: Order service changes state to CANCELLED.
+T4: Inventory service releases hold; payment service creates refund.
+T5: Customer receives both the delivered goods and the refund.
 ```
 
-Giải pháp cần một bên có quyền quyết định cổng xuất của chính phần hàng đó. Nếu WMS quản lý cổng này, lệnh hủy phải được WMS phân xử với lệnh xuất, thay vì chỉ sửa bản sao trạng thái ở dịch vụ đơn hàng.
+The solution requires a party with authority to decide the dispatch gate for that exact portion of goods. If the WMS manages this gate, the cancellation command must be arbitrated by the WMS against the dispatch command, rather than merely updating a replicated state in the order service.
 
-Khi WMS xác nhận dừng, nó phải bảo đảm tác vụ xuất mới không tiếp tục được nhận và các tác vụ đã phát ra được xử lý theo quy trình. Chỉ gửi một message “stop” rồi lập tức xác nhận hủy ở dịch vụ khác không tạo bảo đảm đó.
+When the WMS confirms a stop, it must ensure new dispatch tasks will no longer be accepted and already-issued tasks are handled per procedure. Simply sending a "stop" message and immediately confirming cancellation in another service does not provide that guarantee.
 
-### 6.3. Version và fencing token phải được kiểm tra tại nơi thực thi
+### 6.3. Versions and fencing tokens must be checked at the point of execution
 
-Một thiết kế có thể dùng revision hoặc fencing token để ngăn tác vụ cũ tiếp tục:
+A design can use a revision or fencing token to prevent stale tasks from continuing:
 
 ```text
 Allocation part A:
     version = 8
     state = PACKED
 
-WMS chấp nhận dừng:
+WMS accepts stop:
     state = STOPPING
     version = 9
 
-Tác vụ xuất cũ mang token/version 8:
-    bị từ chối tại cổng thực thi
+Stale dispatch task carrying token/version 8:
+    rejected at the execution gate
 ```
 
-Tăng version chỉ trong database của coordinator không đủ nếu scanner, worker kho hoặc hệ thống bàn giao vẫn chấp nhận token cũ.
+Incrementing the version only in the coordinator's database is insufficient if scanners, warehouse workers, or handover systems still accept the old token.
 
-Nếu một lệnh xuất cũ đã được cổng có thẩm quyền chấp nhận trước khi dừng, không thể suy ra nó chưa xảy ra chỉ vì chưa có phản hồi. Nếu thiết bị làm việc offline, hệ thống phải có quy trình dừng và xác nhận đủ mạnh; khi chưa biết kết quả, giữ trạng thái chờ hoặc xử lý ngoại lệ thay vì tự kết luận hủy thành công.
+If an old dispatch command was already accepted by the authoritative gate before the stop, one cannot infer it did not happen simply because no response has arrived yet. If devices operate offline, the system must have a sufficiently strong stop-and-confirmation procedure; when the outcome is unknown, keep a pending state or handle as an exception instead of concluding cancellation succeeded.
 
-Cơ chế lease hoặc lock có thời hạn cũng không tự thu hồi công việc đã được bên ngoài chấp nhận. Cần thiết kế để bên thực thi thực sự kiểm tra quyền xuất còn hiệu lực.
+Timed leases or locks also do not automatically revoke work already accepted externally. The execution side must be designed to genuinely verify that dispatch authority is still valid.
 
-### 6.4. Timeout là chưa biết kết quả
+### 6.4. Timeout means unknown outcome
 
-Lệnh dừng timeout có thể xảy ra trước khi kho nhận lệnh, sau khi đã dừng nhưng trước khi trả lời, hoặc khi kết quả chưa được đồng bộ.
+A stop command timeout can occur before the warehouse receives the command, after it has stopped but before replying, or while the result has not yet been synchronized.
 
-Do đó:
+Therefore:
 
-- Retry cùng định danh yêu cầu và hiệu ứng.
-- Tra cứu kết quả ở nguồn có thẩm quyền.
-- Duy trì việc chặn các quyết định mâu thuẫn trong phạm vi đã được xác nhận.
-- Chuyển sang `NEEDS_REVIEW` nếu không thể tự xác định kết quả an toàn trong thời gian cho phép.
+- Retry with the same request and effect identifiers.
+- Query the outcome from the authoritative source.
+- Maintain the block on conflicting decisions within the confirmed scope.
+- Transition to `NEEDS_REVIEW` if the outcome cannot be safely determined within the allowed timeframe.
 
-Không tự xác nhận hủy, nhả hàng hoặc tạo một lệnh xuất mới chỉ dựa trên việc đồng hồ chờ đã hết.
+Do not automatically confirm cancellation, release inventory, or create a new dispatch command solely because a timer expired.
 
-## 7. Tồn kho: dừng giao không đồng nghĩa hàng đã có thể bán lại
+## 7. Inventory: stopping delivery does not mean goods are immediately sellable again
 
-### 7.1. Nhả đúng reservation, đúng phần còn hiệu lực
+### 7.1. Releasing the exact reservation and remaining valid quantity
 
-Khi cancellation được xác nhận, cần tìm phần reservation hoặc allocation tương ứng. Không nhả bằng cách giảm một bộ đếm chung mà không biết reservation nào đang được giải phóng.
+When a cancellation is confirmed, the corresponding reservation or allocation portion must be located. Do not release by decrementing a global counter without knowing which reservation is being freed.
 
-Nếu một phần đã được xuất hoặc nhả trước đó, lượng được nhả thêm phải dựa trên lượng còn lại. Retry của `RELEASE_RESERVATION` sử dụng cùng định danh hiệu ứng và không tạo movement lần hai.
+If a portion has already been dispatched or released earlier, the additional quantity released must be based on the remaining amount. Retries of `RELEASE_RESERVATION` use the same effect identifier and do not create a second movement.
 
-Với mô hình tồn kho phổ biến:
+Under a common inventory model:
 
 ```text
 available = on_hand - reserved
 
-Nhả reservation q chưa xuất:
+Release un-dispatched reservation q:
     delta_on_hand = 0
     delta_reserved = -q
 ```
 
-Nhả giữ không phải nhập hàng mới. Nếu cộng thêm `on_hand` khi hủy phần hàng vẫn còn trong kho, hệ thống sẽ tự tạo tồn kho ảo.
+Releasing a hold is not receiving new stock. Adding to `on_hand` when cancelling goods still inside the warehouse will create phantom inventory.
 
-### 7.2. Hàng đã lấy khỏi kệ cần luồng thu hồi phù hợp
+### 7.2. Goods already picked from shelves need a proper recovery workflow
 
-Một kiện bị hủy có thể đang ở khu đóng gói, cần tháo nhãn hoặc kiểm tra chất lượng trước khi được phân bổ lại.
+A cancelled package may be sitting in the packing area, needing label removal or quality inspection before being reallocated.
 
-Nếu trạng thái hàng và vị trí là các chiều tồn kho, có thể cần chuyển từ ngăn đã lấy sang ngăn chờ kiểm tra rồi mới về ngăn có thể bán. Trong thời gian đó, việc giảm reservation không được làm lượng chưa đủ điều kiện xuất hiện như hàng có thể bán ngay.
+If item condition and location are inventory dimensions, items may need to move from a picked bin to an inspection bin before returning to a sellable bin. During that time, reducing the reservation must not cause ineligible quantity to appear as immediately sellable stock.
 
-Thiết kế có thể duy trì hold phục hồi, chuyển bucket trạng thái hoặc chỉ giải phóng khi đủ bằng chứng. Phải chọn cách phù hợp với công thức available thực tế; không giả định việc nhả reservation luôn an toàn ở mọi vị trí.
+The design may maintain a recovery hold, move between status buckets, or release only upon sufficient evidence. Choose an approach aligned with the actual `available` formula; do not assume releasing a reservation is always safe in every location.
 
-Các movement phục hồi phải liên kết tới cancellation và thao tác vật lý liên quan. Không dùng một adjustment tùy ý để làm số dư khớp mà bỏ mất căn cứ.
+Recovery movements must link to the cancellation and the relevant physical operation. Do not use an arbitrary adjustment to make balances match while losing the audit basis.
 
-### 7.3. Hủy sau khi đã ghi xuất không được đảo tồn tùy tiện
+### 7.3. Cancelling after dispatch has been recorded must not arbitrarily reverse inventory
 
-Nếu hàng đã chốt xuất hoặc đã rời kho, muốn đưa lại tồn cần chứng minh hàng thực sự đã quay về hoặc quyền kiểm soát đã được phục hồi theo mô hình nghiệp vụ.
+If goods have already been dispatch-committed or have left the warehouse, returning them to stock requires proof that the goods actually came back or that control was recovered under the business model.
 
-Đảo dấu movement xuất mà không có xác nhận đó có thể làm hệ thống bán tiếp cùng một món hàng đang trên đường giao. Quy trình thu hồi hoặc trả hàng phải quản lý được sự kiện nhận lại, tình trạng hàng và phần lượng đủ điều kiện nhập lại.
+Reversing the sign of a dispatch movement without that confirmation can cause the system to resell the exact same item that is in transit. The recall or return workflow must manage the receipt event, item condition, and the quantity eligible for restocking.
 
-## 8. Thanh toán: hủy quyền giao và xử lý tiền phải liên kết đúng
+## 8. Payments: revoking delivery authority and handling money must be properly linked
 
-### 8.1. Phân biệt authorization, capture và refund
+### 8.1. Distinguishing authorization, capture, and refund
 
-| Trạng thái tiền | Hành động có thể phù hợp sau khi hủy được xác nhận |
+| Payment state | Potentially appropriate action after cancellation is confirmed |
 | --- | --- |
-| Chưa giữ hoặc thu tiền | Không tạo refund cho khoản chưa thu |
-| Chỉ có authorization | Giảm hoặc hủy phần authorization theo khả năng và chính sách tích hợp |
-| Đã capture | Tạo nghĩa vụ hoàn cho phần tiền đủ điều kiện |
-| Capture hoặc refund chưa rõ kết quả | Đối soát kết quả; không đoán rồi thực hiện thêm một lần |
-| Có nhiều khoản thu hoặc nhiều phương thức | Phân bổ nghĩa vụ vào đúng nguồn thanh toán theo quy tắc |
+| Not yet authorized or captured | Do not create a refund for uncollected funds |
+| Authorization only | Reduce or void the authorization portion per integration capability and policy |
+| Captured | Create a refund obligation for the eligible amount |
+| Capture or refund outcome unknown | Reconcile the outcome; do not guess and execute another attempt |
+| Multiple captures or multiple payment methods | Allocate the obligation to the right payment sources according to rules |
 
-Capture có thể cạnh tranh với hủy authorization. Dịch vụ thanh toán cần phân xử dựa trên trạng thái có thẩm quyền và kết quả từ nhà cung cấp; một bản sao `paymentStatus` cũ ở order không đủ để quyết định.
+Capture can race against authorization voiding. The payment service must arbitrate based on authoritative state and provider results; a stale `paymentStatus` copy in the order is insufficient to decide.
 
-### 8.2. Tính từ chứng từ gốc và phần được hủy
+### 8.2. Computing from original documents and confirmed-cancelled portion
 
-Giá gốc, giảm giá được phân bổ, thuế, phí vận chuyển, số tiền đã thu và các lần hoàn trước ảnh hưởng đến số tiền cần xử lý.
+Original price, allocated discounts, taxes, shipping fees, captured amount, and prior refunds all affect the amount to process.
 
-Ví dụ chính sách minh họa:
+Illustrative policy example:
 
 ```text
-Dòng đơn: 10 sản phẩm, giá 100.000 đồng/sản phẩm.
-Giảm giá dòng: 100.000 đồng, phân bổ đều.
-Giá trị hàng thuần của dòng: 900.000 đồng.
-Đã thu đủ; chưa hoàn lần nào.
-Xác nhận hủy 3 sản phẩm.
-Phần tiền hàng tương ứng: 3 x 90.000 = 270.000 đồng.
+Order line: 10 items, price 100,000 VND/item.
+Line discount: 100,000 VND, evenly allocated.
+Net item value of line: 900,000 VND.
+Fully captured; no prior refunds.
+Confirmed cancellation of 3 items.
+Corresponding item amount: 3 x 90,000 = 270,000 VND.
 ```
 
-Ví dụ chỉ tính phần tiền hàng của dòng. Quy tắc về thuế, phí giao hàng, ưu đãi và làm tròn cần được định nghĩa riêng từ chứng từ và chính sách áp dụng. Không lấy giá catalog hiện tại để hoàn một giao dịch đã chốt theo giá khác.
+The example calculates only the item portion of the line. Rules for taxes, shipping fees, promotions, and rounding must be defined separately from the original documents and applicable policy. Do not use the current catalog price to refund a transaction finalized at a different price.
 
-Tiền cần dùng đơn vị nhỏ nhất hoặc kiểu thập phân chính xác theo hệ tiền tệ. Quy tắc phân bổ phải bảo đảm các phần cộng lại khớp tổng chứng từ, kể cả khi không thể chia đều tuyệt đối.
+Monetary amounts must use the smallest currency unit or an exact decimal type per the currency system. Allocation rules must ensure the parts sum up to the document total, even when exact even division is not possible.
 
-### 8.3. Một nghĩa vụ hoàn có thể có nhiều lần thử kỹ thuật
+### 8.3. One refund obligation may have multiple technical attempts
 
-Nên có `refund_obligation_id` gắn với cancellation và thành phần tiền. Nhiều lần retry kỹ thuật vẫn thực hiện cùng nghĩa vụ, không tạo khoản hoàn nghiệp vụ mới.
+There should be a `refund_obligation_id` bound to the cancellation and monetary component. Multiple technical retries still execute the same obligation rather than creating a new business refund.
 
-Một giới hạn quan trọng tại phần tiền được phân bổ:
+An important bound on the allocated monetary portion:
 
 ```text
 available_to_claim_for_refund
@@ -449,172 +449,172 @@ available_to_claim_for_refund
     - amount_reserved_by_other_unresolved_refund_obligations
 ```
 
-Phải claim ngân sách hoàn trong transaction của dịch vụ thanh toán để hai worker không cùng sử dụng phần tiền còn lại. Nghĩa vụ đang chờ hoặc chưa biết kết quả vẫn phải được tính giữ chỗ; không giải phóng chỉ vì timeout.
+The refund budget must be claimed inside a transaction of the payment service so two workers do not concurrently consume the remaining funds. Pending or unknown-outcome obligations must still count as reserved; do not release them merely due to a timeout.
 
-Khi gọi nhà cung cấp, dùng cơ chế chống trùng phù hợp của tích hợp và giữ liên kết giữa obligation, lần thử và transaction bên ngoài. Nếu chưa rõ kết quả, tra cứu hoặc đối soát trước khi cấp một khóa mới có thể tạo thêm khoản hoàn.
+When calling the provider, use the integration's appropriate deduplication mechanism and preserve the link between the obligation, attempt, and external transaction. If the outcome is unknown, query or reconcile before issuing a new key that could create an additional refund.
 
-### 8.4. Lỗi hoàn tiền không tự mở lại fulfillment
+### 8.4. Refund failure does not automatically reopen fulfillment
 
-Khi cancellation đã được xác nhận và hàng đã dừng, một lỗi payment cần tạo retry hoặc công việc vận hành. Không tự bỏ chặn xuất để “bù” cho lỗi hoàn tiền.
+Once cancellation is confirmed and the goods have been stopped, a payment failure should trigger retries or operational work. Do not automatically lift the dispatch block to "compensate" for a refund error.
 
-Nếu khách muốn mua lại, đó là ý định mới cần kiểm tra quyền, giá, tồn kho và thanh toán theo quy trình phù hợp. Việc sửa một cột `status` trở lại `READY` có thể làm lệnh cũ chạy lại, mất dấu căn cứ hoặc tạo nghĩa vụ tiền mâu thuẫn.
+If the customer wants to buy again, that is a new intent requiring authorization, pricing, inventory, and payment checks under the proper workflow. Resetting a `status` column back to `READY` can cause old commands to rerun, lose the audit basis, or create conflicting monetary obligations.
 
-## 9. Điều phối nhiều dịch vụ và phục hồi sau lỗi
+## 9. Multi-service orchestration and failure recovery
 
-### 9.1. Dùng outbox/inbox để chống mất và chống lặp
+### 9.1. Using outbox/inbox to prevent loss and duplication
 
-Trong mỗi dịch vụ, thay đổi trạng thái cục bộ và ghi outbox phải nằm cùng transaction. Consumer cần ghi dấu đã xử lý và tác động cục bộ trong cùng transaction của mình.
+Within each service, local state changes and writing to the outbox must occur in the same transaction. Consumers must record that they have processed the message and apply local effects within their own transaction.
 
 ```text
 Order service:
-    lưu cancellation + claim lượng + outbox TRY_STOP
+    save cancellation + quantity claim + outbox TRY_STOP
 
 WMS:
-    phân xử dừng/xuất + lưu quyết định + outbox STOP_RESULT
+    arbitrate stop/dispatch + save decision + outbox STOP_RESULT
 
 Order/coordinator:
-    áp dụng kết quả + outbox các tác vụ tiếp theo
+    apply result + outbox follow-up tasks
 
 Inventory / Payment:
-    áp dụng hiệu ứng theo định danh riêng + lưu kết quả + outbox
+    apply effect by distinct identifier + save result + outbox
 ```
 
-Outbox giúp thông điệp không bị mất giữa commit và publish, nhưng message vẫn có thể được gửi lặp. Consumer phải chống trùng theo hiệu ứng nghiệp vụ, không chỉ kỳ vọng broker giao đúng một lần.
+The outbox prevents messages from being lost between commit and publish, yet messages can still be delivered multiple times. Consumers must deduplicate by business effect rather than merely expecting the broker to deliver exactly once.
 
-Inbox theo `event_id` hữu ích, nhưng nếu cùng hiệu ứng bị phát thành hai event khác ID, ràng buộc theo cancellation và loại hiệu ứng vẫn cần ngăn tác động trùng.
+An inbox keyed by `event_id` is helpful, but if the same effect is emitted as two events with different IDs, constraints on the cancellation and effect type are still needed to prevent duplicate impact.
 
-### 9.2. Không lùi trạng thái theo sự kiện cũ
+### 9.2. Do not regress state on stale events
 
-Sự kiện có thể đến sai thứ tự. Một sự kiện `PACKED` đến muộn không được đưa phần hàng đã `CANCELLED` trở lại chuẩn bị giao.
+Events can arrive out of order. A late `PACKED` event must not move an already `CANCELLED` portion of goods back into delivery preparation.
 
-Version hoặc sequence theo aggregate giúp nhận diện dữ liệu cũ và khoảng thiếu. Cách xử lý cần phù hợp loại sự kiện: event chứa delta có thể không được bỏ qua tùy tiện chỉ vì đã nhìn thấy version lớn hơn. Có thể cần đệm, nạp lại trạng thái từ nguồn có thẩm quyền hoặc phục hồi các event còn thiếu.
+Per-aggregate versions or sequences help detect stale data and gaps. Handling must fit the event type: an event carrying a delta may not be safely ignored just because a higher version has already been seen. It may be necessary to buffer, reload state from the authoritative source, or recover missing events.
 
-Kết quả hủy phải gắn với đúng allocation part, lần yêu cầu và revision hoặc quyết định có liên quan. Không nhận một xác nhận cũ rồi dùng nó cho phần hàng đã được tái phân bổ trong một nghiệp vụ mới.
+Cancellation outcomes must be bound to the exact allocation part, request attempt, and relevant revision or decision. Do not accept an old confirmation and apply it to a portion of goods that has already been reallocated in a new workflow.
 
-### 9.3. Bù trừ không phải lúc nào cũng là thao tác ngược
+### 9.3. Compensation is not always the inverse operation
 
-Nếu mới claim lượng trong order nhưng kho từ chối hủy, có thể cần trả lượng đang chờ về nhóm phù hợp với trạng thái thật. Nếu kho đã chốt xuất, phần đó phải phản ánh trạng thái chốt xuất; không mù quáng đưa về `Q_open`.
+If quantities were only claimed in the order service but the warehouse rejects the cancellation, the pending quantities may need to return to the bucket matching the actual state. If the warehouse already committed dispatch, that portion must reflect the dispatch-committed state; do not blindly return it to `Q_open`.
 
-Nếu đã xác nhận hủy, việc hoàn tiền thất bại tạo nghĩa vụ cần xử lý tiếp. Nếu hàng đã về khu phục hồi, không tự chuyển nó lại kiện cũ chỉ vì một message kế tiếp lỗi.
+If cancellation was confirmed, a failed refund creates an obligation requiring continued handling. If goods have already returned to the recovery area, do not automatically move them back to the old package just because a downstream message failed.
 
-Mỗi bước bù trừ phải có tiền điều kiện, định danh hiệu ứng và audit riêng. Không chạy ngược một danh sách API một cách máy móc.
+Each compensation step must have its own preconditions, effect identifier, and audit record. Do not mechanically run a list of APIs in reverse.
 
-### 9.4. Lưu dữ liệu chống trùng đủ lâu
+### 9.4. Retain deduplication data long enough
 
-Thời gian retry, sự kiện trễ, khôi phục backup và xử lý thủ công có thể dài hơn thời gian tồn tại của một cache idempotency.
+Retry durations, delayed events, backup restores, and manual handling can outlast the TTL of an idempotency cache.
 
-Key request có thể có chính sách lưu giữ riêng, nhưng định danh cancellation, trạng thái allocation và hiệu ứng đã áp dụng phải tồn tại đủ cho vòng đời nghiệp vụ. Không để xóa cache làm một cancellation cũ có thể nhả hàng hoặc hoàn tiền lại.
+Request keys may have their own retention policy, but cancellation identifiers, allocation states, and applied effects must persist throughout the business lifecycle. Do not let cache eviction allow an old cancellation to release stock or issue a refund again.
 
-Cần có tác vụ đối soát cancellation treo, kết quả WMS chưa về, nghĩa vụ hoàn chưa xong và outbox lỗi. Các tác vụ này tiếp tục cùng định danh nghiệp vụ, không tạo ý định mới cho mỗi lần chạy.
+Reconciliation jobs are needed for stuck cancellations, missing WMS results, unfinished refund obligations, and failed outbox records. These jobs continue using the same business identifiers rather than creating a new intent on every run.
 
-## 10. Ví dụ hủy từng phần và kết quả cần báo
+## 10. Partial cancellation example and required reporting
 
-Dòng L1 có 10 đơn vị. Đã chốt xuất 4; còn 6 chưa chốt. Khách yêu cầu hủy 3 trong phần còn lại.
+Line L1 has 10 units. 4 are already dispatch-committed; 6 remain uncommitted. The customer requests to cancel 3 of the remaining units.
 
-| Bước | Q_open | Q_cancel_pending | Q_cancelled | Q_dispatch_committed |
+| Step | Q_open | Q_cancel_pending | Q_cancelled | Q_dispatch_committed |
 | --- | ---: | ---: | ---: | ---: |
-| Trước yêu cầu | 6 | 0 | 0 | 4 |
-| Đã claim 3 để yêu cầu hủy | 3 | 3 | 0 | 4 |
-| Kho xác nhận hủy đúng 3 đã claim | 3 | 0 | 3 | 4 |
-| 3 còn lại được chốt xuất hợp lệ | 0 | 0 | 3 | 7 |
+| Before request | 6 | 0 | 0 | 4 |
+| Claimed 3 for cancellation request | 3 | 3 | 0 | 4 |
+| Warehouse confirms cancelling the exact 3 claimed | 3 | 0 | 3 | 4 |
+| Remaining 3 are validly dispatch-committed | 0 | 0 | 3 | 7 |
 
-Tổng mỗi hàng vẫn bằng 10. Ba đơn vị bị hủy phải có định danh phần allocation riêng với ba đơn vị tiếp tục xuất.
+Each row still sums to 10. The 3 cancelled units must have a separate allocation part identifier from the 3 units that continue to dispatch.
 
-Sau cùng, đơn có thể có kết quả tổng hợp là đã hủy một phần và tiếp tục giao phần còn lại. Không gán cả đơn thành `CANCELLED` trong khi 7 đơn vị vẫn thuộc nhánh thực hiện.
+In the end, the order can have an aggregate result of partially cancelled while continuing delivery for the remainder. Do not mark the entire order `CANCELLED` while 7 units remain on the fulfillment branch.
 
-Nếu chính sách giá của ví dụ ở phần thanh toán áp dụng, phần tiền hàng tương ứng 3 đơn vị là 270.000 đồng. Việc tạo refund phải dựa trên 3 đã xác nhận hủy, không dựa trên 6 từng còn mở hoặc 10 của toàn dòng.
+If the pricing policy from the payment example applies, the item amount corresponding to 3 units is 270,000 VND. Creating the refund must be based on the 3 confirmed-cancelled units, not on the 6 that were open or the 10 of the entire line.
 
-### Trường hợp kho đã chốt xuất trước
+### Case where the warehouse already committed dispatch earlier
 
-Nếu kho đã chốt xuất đúng phần 3 đang được yêu cầu trước khi nhận lệnh dừng, nguồn có thẩm quyền có thể từ chối hủy phần đó. Dịch vụ điều phối phải cập nhật theo quyết định thật, giải quyết claim chờ và báo rõ lý do.
+If the warehouse had already dispatch-committed the exact 3 units requested before receiving the stop command, the authoritative source may reject cancelling that portion. The orchestration service must update according to the real decision, resolve the pending claim, and clearly report the reason.
 
-Khi chưa nhận được quyết định, response vẫn thể hiện pending. Không nhả reservation hoặc tạo refund cho phần yêu cầu chưa được xác nhận chỉ vì người dùng đã bấm hủy.
+While no decision has been received, the response still reflects pending. Do not release the reservation or create a refund for the requested portion that has not been confirmed merely because the user clicked cancel.
 
-### Trường hợp chỉ một phần của yêu cầu hủy được chấp nhận
+### Case where only part of a cancellation request is accepted
 
-Nếu request yêu cầu nhiều phần allocation, hợp đồng API cần nêu rõ:
+If a request targets multiple allocation parts, the API contract must clearly specify:
 
-- **Tất cả hoặc không:** chỉ xác nhận khi toàn bộ phạm vi được bảo đảm dừng theo cơ chế hỗ trợ.
-- **Chấp nhận từng phần:** trả kết quả riêng cho từng phần, lượng đã hủy và lượng bị từ chối.
+- **All or nothing:** only confirm when the entire scope is guaranteed to be stopped under a supported mechanism.
+- **Partial acceptance:** return separate outcomes per part, cancelled quantity, and rejected quantity.
 
-Không hứa tính nguyên tử toàn bộ trên nhiều kho độc lập nếu hệ thống chưa có giao thức bảo đảm điều đó. Khi dừng tạm nhiều phần để phối hợp, phải xử lý rõ trường hợp một phần thất bại; việc mở lại những phần đã dừng cũng cần tuân thủ trạng thái thật và điều kiện nghiệp vụ.
+Do not promise full atomicity across multiple independent warehouses if the system lacks a protocol guaranteeing it. When temporarily pausing multiple parts for coordination, partial failures must be handled explicitly; reopening already-paused parts must also obey actual state and business conditions.
 
-## 11. Audit và khả năng giải trình
+## 11. Audit and accountability
 
-Một audit hữu ích phải nối được ý định ban đầu, quyết định của kho và tác động tồn kho, thanh toán.
+A useful audit must link the initial intent, the warehouse decision, and the inventory and payment effects.
 
-| Nhóm dữ liệu | Nội dung gợi ý |
+| Data group | Suggested contents |
 | --- | --- |
-| Định danh | Tenant, order, fulfillment, allocation part, cancellation |
-| Chủ thể | Người khởi tạo, service thực thi, người phê duyệt ngoại lệ |
-| Phạm vi | Dòng đơn, lượng yêu cầu, lượng xác nhận và lượng từ chối |
-| Căn cứ | Reason code, chính sách áp dụng, approval gắn đúng nội dung |
-| Chuyển trạng thái | Trước/sau, version, bên đưa ra quyết định |
-| Quan hệ nhân quả | Command/event ID, correlation ID, causation ID |
-| Tác động | Movement ID, reservation effect, refund obligation và kết quả |
-| Thời điểm | Lúc yêu cầu, lúc bên có thẩm quyền quyết định, lúc ghi nhận |
+| Identifiers | Tenant, order, fulfillment, allocation part, cancellation |
+| Actors | Initiator, executing service, exception approver |
+| Scope | Order line, requested quantity, confirmed quantity, and rejected quantity |
+| Basis | Reason code, applied policy, approval bound to exact contents |
+| State transition | Before/after, version, decision-making party |
+| Causality | Command/event ID, correlation ID, causation ID |
+| Effects | Movement ID, reservation effect, refund obligation, and outcome |
+| Timestamps | Request time, authoritative decision time, recording time |
 
-Phân biệt audit của **lần thử** với audit của **quyết định đã commit**. Một request bị từ chối không phải một cancellation thành công và không được xuất hiện như một hiệu ứng nhả hàng.
+Distinguish the audit of an **attempt** from the audit of a **committed decision**. A rejected request is not a successful cancellation and must not appear as an inventory-release effect.
 
-Không ghi token hoặc dữ liệu thanh toán nhạy cảm vào audit. Các trường ghi chú cần giới hạn độ dài và được xử lý như dữ liệu khi hiển thị. Quyền đọc lịch sử, export và liên kết payment cũng phải theo phạm vi tenant và đối tượng.
+Do not log tokens or sensitive payment data in the audit. Free-text note fields must be length-limited and treated as data when displayed. Read permissions for history, exports, and payment links must also follow tenant and object scope.
 
-Các dấu hiệu cần theo dõi gồm:
+Signals to monitor include:
 
-- Cancellation đã `CONFIRMED` nhưng cùng phần allocation vẫn phát sinh chốt xuất.
-- Lượng nhả vượt reservation còn lại hoặc một hiệu ứng xuất hiện nhiều lần.
-- Nghĩa vụ hoàn vượt phần tiền được phép hoặc bị tạo lại với ID mới.
-- Yêu cầu `PENDING`/`STOPPING` quá lâu, thiếu kết quả kho hoặc thiếu công việc phục hồi.
-- Thao tác hỗ trợ thường xuyên dùng quyền ngoại lệ, sửa phạm vi sau phê duyệt hoặc chia nhỏ để né ngưỡng.
-- Trạng thái giữa order, WMS, inventory và payment mâu thuẫn tại cùng mốc đối soát.
+- A cancellation is `CONFIRMED` yet dispatch commit still occurs for the same allocation part.
+- Released quantity exceeds remaining reservation, or an effect appears multiple times.
+- Refund obligation exceeds the allowed monetary portion or is recreated with a new ID.
+- Requests stuck in `PENDING`/`STOPPING` too long, missing warehouse results, or missing recovery tasks.
+- Support actions frequently using exception privileges, altering scope after approval, or splitting requests to evade thresholds.
+- Conflicting states across order, WMS, inventory, and payment at the same reconciliation point.
 
-Không giải quyết cảnh báo bằng cách sửa lịch sử hoặc gán trạng thái cuối cho đẹp báo cáo. Giữ bằng chứng và thực hiện quy trình sửa sai có căn cứ.
+Do not resolve alerts by editing history or setting final states just to make reports look clean. Preserve the evidence and execute a documented remediation process.
 
-## 12. Kiểm thử lạm dụng logic và điểm lỗi
+## 12. Testing logic abuse and failure points
 
-Mỗi ca cần kiểm tra response, state machine, số lượng, reservation/movement, nghĩa vụ tiền và audit. Chỉ kiểm tra mã HTTP sẽ bỏ sót nhiều lỗi.
+Each test case must verify the response, state machine, quantities, reservations/movements, monetary obligations, and audit. Checking only the HTTP status code will miss many bugs.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Đổi order hoặc fulfillment sang đối tượng của người/tenant khác | Từ chối trong phạm vi quyền; không lộ kết quả qua replay |
-| Trộn order hợp lệ với fulfillment hoặc dòng đơn không thuộc order đó | Từ chối quan hệ đối tượng không hợp lệ |
-| Số lượng âm, 0, quá lớn hoặc lặp dòng trong request | Không vượt kiểm tra tổng lượng; không có hiệu ứng trái quy tắc |
-| Cùng key và payload được gửi nhiều lần, kể cả đồng thời | Cùng cancellation, không claim hoặc tạo hiệu ứng lần hai |
-| Cùng key nhưng sửa phần hàng hoặc số lượng | Xung đột nội dung, không áp dụng ý định mới |
-| Gửi lại cùng cancellation/effect bằng event ID hoặc key khác | Không nhả hàng hoặc tạo refund obligation lần nữa |
-| Hai yêu cầu hủy cùng tranh phần lượng còn lại | Tổng lượng claim và hủy không vượt phần được phép |
-| Hủy cạnh tranh với chốt xuất cùng allocation part | Chỉ một quyết định cuối được chấp nhận ở nguồn có thẩm quyền |
-| Tác vụ xuất dùng token cũ sau khi WMS đã chặn hủy | Bị chặn tại nơi thực thi, không chỉ tại API order |
-| Kho đã chốt xuất nhưng projection order còn `PACKED` | Không xác nhận hủy dựa riêng vào projection cũ |
-| Timeout trước khi kho trả kết quả | Giữ trạng thái chưa biết, retry cùng định danh và đối soát |
-| Lỗi ghi outbox trong transaction tiếp nhận | Rollback cả request mới và claim tương ứng |
-| Commit thành công rồi mất response | Retry tìm lại cancellation cũ |
-| Consumer chết sau khi áp dụng hiệu ứng nhưng trước khi ack | Delivery lại không áp dụng thêm lần nữa |
-| Webhook/sự kiện đến lặp hoặc sai thứ tự | Không lùi trạng thái, không tăng/giảm lượng sai hoặc hoàn trùng |
-| Hàng ở khu đóng gói chưa đủ điều kiện bán lại | Không tăng available một cách thiếu căn cứ |
-| Hoàn tiền timeout hoặc callback đến muộn | Không tạo obligation mới để thử lại một khoản chưa rõ kết quả |
-| Sửa lượng sau phê duyệt hoặc dùng `force=true` trái quyền | Không vượt chính sách và không tái sử dụng approval sai nội dung |
-| Refund lỗi sau khi hủy đã xác nhận | Fulfillment vẫn bị dừng; nghĩa vụ tiền được xử lý tiếp có kiểm soát |
+| Switch order or fulfillment to another user's/tenant's object | Rejected within authorization scope; no result leaked via replay |
+| Mix a valid order with a fulfillment or order line not belonging to that order | Reject invalid object relationship |
+| Negative, zero, oversized quantities, or duplicate lines in request | Does not bypass total quantity checks; no rule-violating effects |
+| Same key and payload sent multiple times, including concurrently | Same cancellation, no duplicate claim or second effect |
+| Same key but modified goods portion or quantity | Payload conflict, new intent is not applied |
+| Resend same cancellation/effect with a different event ID or key | Does not release inventory or create a refund obligation again |
+| Two cancellation requests competing for remaining quantity | Total claimed and cancelled quantities do not exceed allowed portion |
+| Cancellation racing with dispatch commit on the same allocation part | Only one final decision accepted at the authoritative source |
+| Dispatch task using stale token after WMS blocked for cancellation | Blocked at execution gate, not just at the order API |
+| Warehouse already dispatch-committed while order projection still shows `PACKED` | Does not confirm cancellation based solely on stale projection |
+| Timeout before warehouse returns result | Keeps unknown state, retries with same identifiers, and reconciles |
+| Outbox write failure inside intake transaction | Rolls back both the new request and its corresponding claim |
+| Commit succeeds then response is lost | Retry retrieves the old cancellation |
+| Consumer crashes after applying effect but before ack | Redelivery does not apply the effect again |
+| Duplicate or out-of-order webhooks/events | Does not regress state, miscount quantities, or double-refund |
+| Goods in packing area not yet eligible for resale | Does not increase available stock without justification |
+| Refund timeout or late callback | Does not create a new obligation to retry an unknown-outcome payout |
+| Modify quantity after approval or use `force=true` without authority | Does not bypass policy and does not reuse approval on altered contents |
+| Refund fails after cancellation is confirmed | Fulfillment remains stopped; monetary obligation continues under controlled handling |
 
-Các ca race cần điều phối để hai tác vụ chạm cùng điểm kiểm tra; chạy tuần tự không chứng minh được tính an toàn đồng thời. Cần chèn lỗi trước commit, sau commit nhưng trước response và giữa các bước dịch vụ.
+Race cases must be coordinated so two tasks hit the same check point; sequential execution does not prove concurrency safety. Faults must be injected before commit, after commit but before response, and between service steps.
 
-Cũng cần kiểm tra đường hợp lệ: hủy một phần, nhiều fulfillment, nhiều kho, đơn khách vãng lai và nhân viên hỗ trợ đúng quyền. Chống trùng quá rộng có thể làm người vận hành không thực hiện được những lần hủy từng phần hợp lệ.
+Valid paths must also be tested: partial cancellation, multiple fulfillments, multiple warehouses, guest orders, and properly authorized support agents. Overly broad deduplication can prevent operators from performing valid partial cancellations.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercises
 
-### Bài tập 1: Trạng thái hiển thị không phải bằng chứng dừng giao
+### Exercise 1: Displayed state is not proof that delivery stopped
 
-Order service đang thấy F1 ở `PACKED`. Nó nhận request hủy, đổi F1 thành `CANCELLED` và gửi hai message nhả hàng, hoàn tiền. Cùng lúc đó, WMS đã chốt xuất kiện nhưng sự kiện chưa đến order service.
+The order service currently sees F1 as `PACKED`. It receives a cancellation request, changes F1 to `CANCELLED`, and sends two messages to release inventory and refund money. At the same time, the WMS has already dispatch-committed the package, though the event has not reached the order service yet.
 
-Hãy chỉ ra bất biến bị đe dọa và đề xuất cách đổi luồng.
+Identify the threatened invariant and propose how to change the flow.
 
-**Gợi ý giải:** Cùng phần hàng có thể vừa được xuất vừa được hủy và hoàn tiền. Order service đã dùng bản sao trễ làm bằng chứng quyết định cuối. Cần lưu cancellation ở trạng thái pending, để WMS phân xử tại cổng xuất, rồi mới kích hoạt tác động phù hợp theo kết quả. Nếu chưa biết kết quả, tiếp tục đối soát; không coi timeout hoặc việc gửi message thành bằng chứng hủy thành công.
+**Solution hint:** The same portion of goods can be both dispatched and cancelled with a refund. The order service used a stale replica as proof of a final decision. Store the cancellation in a pending state, let the WMS arbitrate at the dispatch gate, and only trigger appropriate effects according to the outcome. While the outcome is unknown, continue reconciliation; do not treat a timeout or sending a message as proof of successful cancellation.
 
-### Bài tập 2: Đếm lượng và chống hoàn trùng
+### Exercise 2: Quantity accounting and preventing duplicate refunds
 
-Một dòng có `N = 8`, `Q_dispatch_committed = 3`, `Q_cancelled = 2`, `Q_cancel_pending = 1`. Một request mới xin hủy thêm 3. Đồng thời, consumer nhận lại sự kiện xác nhận hủy cho phần 2 đã hủy và định tạo một refund obligation mới.
+A line has `N = 8`, `Q_dispatch_committed = 3`, `Q_cancelled = 2`, `Q_cancel_pending = 1`. A new request asks to cancel 3 more. At the same time, a consumer receives a duplicate cancellation confirmation event for the already-cancelled 2 and attempts to create a new refund obligation.
 
-Hãy xác định lượng chưa thuộc các nhóm trên và hai điểm cần chặn.
+Determine the quantity not in the above buckets and the two points that must be blocked.
 
-**Gợi ý giải:** `Q_open = 8 - 3 - 2 - 1 = 2`. Request mới xin 3 không được chấp nhận nguyên vẹn; tùy hợp đồng, từ chối hoặc trả đề nghị/phần được phép, không tự âm bộ đếm. Consumer phải tìm hiệu ứng/nghĩa vụ đã gắn với cancellation cũ và không tạo thêm khoản hoàn cho cùng phần 2. Đổi event ID hoặc retry không làm tăng lượng được hủy hay ngân sách được hoàn.
+**Solution hint:** `Q_open = 8 - 3 - 2 - 1 = 2`. The new request asking for 3 cannot be accepted in full; depending on the contract, reject it or return the allowed portion/offer without letting counters go negative. The consumer must look up the effect/obligation already bound to the old cancellation and must not create an additional refund for the same portion of 2. Changing the event ID or retrying must not increase the cancelled quantity or the refundable budget.
 
-Thiết kế hủy fulfillment an toàn cần giữ được chuỗi căn cứ từ yêu cầu được cấp quyền, qua quyết định dừng tại nơi kiểm soát xuất hàng, đến các hiệu ứng tồn kho và tiền được áp dụng đúng một lần. Những phần chưa biết kết quả phải tiếp tục được thể hiện và xử lý như công việc chưa hoàn tất.
+A safe fulfillment cancellation design must preserve the chain of basis from an authorized request, through the stop decision at the dispatch-control boundary, to inventory and monetary effects applied exactly once. Parts with unknown outcomes must continue to be represented and handled as unfinished work.

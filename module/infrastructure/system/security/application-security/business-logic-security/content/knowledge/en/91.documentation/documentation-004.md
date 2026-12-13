@@ -1,110 +1,110 @@
-# Tài liệu hóa chính sách phê duyệt nghiệp vụ (Approval policy documentation)
+# Approval policy documentation
 
-“Đơn giá trị lớn phải được quản lý duyệt” nghe rõ ràng với người viết nhưng vẫn để lại nhiều cách hiểu: lớn là từ bao nhiêu, quản lý của tenant nào, duyệt trước hay sau khi thu tiền, và người tạo yêu cầu có được tự duyệt bằng tài khoản khác không? Nếu tài liệu không trả lời, từng API, worker và công cụ vận hành có thể thực thi một chính sách khác nhau.
+"High-value orders must be approved by a manager" sounds clear to the author, yet leaves room for many interpretations: how much counts as high-value, a manager of which tenant, approved before or after payment capture, and can the requester self-approve using another account? If documentation does not answer, each API, worker, and operational tool may enforce a different policy.
 
-Trong chương **Documentation** của module Business Logic Security, approval policy documentation là việc mô tả chính sách phê duyệt nghiệp vụ đủ chính xác để người vận hành hiểu, developer triển khai và tester kiểm chứng. Nó phải liên kết quyền trên đối tượng, business invariants, state machine, nội dung được duyệt, transaction và idempotency.
+In the **Documentation** chapter of the Business Logic Security module, approval policy documentation means describing a business approval policy precisely enough for operators to understand, developers to implement, and testers to verify. It must link object-level permissions, business invariants, state machine, approved content, transactions, and idempotency.
 
-Bài học tập trung vào tài liệu cho việc duyệt **thao tác nghiệp vụ**, chẳng hạn hoàn tiền, sửa giá hoặc phát hành đơn. Việc ai phê duyệt chính tài liệu/chính sách là một quy trình quản trị khác, cũng cần được ghi rõ nhưng không thay thế approval của từng giao dịch.
+This lesson focuses on documenting the approval of **business operations**, such as refunds, price changes, or order releases. Who approves the policy document itself is a separate governance process, which must also be documented but does not substitute for per-transaction approvals.
 
-## 1. Một chính sách tốt phải tạo ra quyết định kiểm chứng được
+## 1. A good policy must produce verifiable decisions
 
-### 1.1. Viết đủ để hai người độc lập có cùng kết luận
+### 1.1. Write clearly enough that two independent people reach the same conclusion
 
-Với cùng actor, object, trạng thái, dữ liệu và phiên bản policy, người đọc phải xác định được hành động có được phép không, còn thiếu approval nào và dữ liệu nào khiến quyết định thay đổi.
+Given the same actor, object, state, data, and policy version, a reader must be able to determine whether the action is allowed, which approvals are still missing, and which data changes alter the decision.
 
-| Câu mơ hồ | Điều chưa rõ | Cách viết có thể kiểm chứng |
+| Vague statement | What is unclear | Verifiable formulation |
 |---|---|---|
-| Quản lý được duyệt hoàn tiền | Quản lý nào, quyền trên đơn nào? | Principal có FINANCE_MANAGER trong tenant của refund và đáp ứng điều kiện độc lập mới được tính cho slot manager |
-| Giao dịch lớn cần hai lần duyệt | Hai lần hay hai người? | Hai principal độc lập theo identity key, khác maker; mỗi người chỉ lấp một slot |
-| Đã duyệt thì được chạy | Duyệt phiên bản nào, còn hiệu lực không? | Chỉ dispatch khi approval gắn đúng protected revision, còn hạn và đủ điều kiện tại execution gate |
-| Sửa dữ liệu phải duyệt lại | Field nào, sửa comment có tính không? | Thay amount, currency, payment reference hoặc nội dung lý do bắt buộc làm tăng approval revision và vô hiệu approval cũ |
-| Có lỗi thì thử lại | Retry approval hay refund? | Retry cùng ý định tìm lại cùng decision/operation theo scope; timeout provider không cho tạo nghĩa vụ refund mới |
-| Quá hạn sẽ tự xử lý | Quá hạn chờ ai, có tự duyệt không? | Hết hạn trước dispatch chuyển EXPIRED; quá SLA chỉ cảnh báo/escalate, không tự tạo approval |
+| Managers may approve refunds | Which manager, permission on which order? | Principal with `FINANCE_MANAGER` in the refund's tenant satisfying independence counts toward the manager slot |
+| Large transactions need two approvals | Two clicks or two people? | Two independent principals by identity key, distinct from maker; each fills at most one slot |
+| Once approved, it may run | Which version approved, still valid? | Dispatch only when approval binds the exact protected revision, is unexpired, and satisfies all execution-gate conditions |
+| Editing data requires re-approval | Which fields, do comments count? | Changing amount, currency, payment reference, or mandatory reason increments approval revision and invalidates prior approvals |
+| Retry on error | Retry approval or refund? | Retrying same intent looks up same decision/operation per scope; provider timeout must not create a new refund obligation |
+| Overdue items auto-handle | Overdue waiting on whom, auto-approved? | Expiring before dispatch transitions to `EXPIRED`; exceeding SLA only alerts/escalates, never self-creates approval |
 
-Những con số và role cụ thể trong bài là **policy giả định dùng để học**, không phải yêu cầu chung cho mọi tổ chức hoặc ngành.
+The specific numbers and roles in this lesson are **hypothetical policies for learning**, not universal requirements for every organization or industry.
 
-### 1.2. Tài liệu cần nêu cả điều được phép và điều bị cấm
+### 1.2. Documentation must state both permitted and forbidden conditions
 
-Một approval matrix chỉ liệt kê role được phép chưa thể hiện hết quy tắc. Phải ghi cả các điều kiện phủ định: khác tenant, tự duyệt, approval hết hạn, đối tượng sai version, tổng tiền vượt nghĩa vụ hoặc operation đã dispatch.
+An approval matrix listing only allowed roles does not express the full rule. Negative conditions must also be recorded: different tenant, self-approval, expired approval, wrong object version, total amount exceeding obligation, or already dispatched operation.
 
-Theo [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html), quyền cần được kiểm tra nhất quán, theo nguyên tắc đặc quyền tối thiểu và mặc định từ chối. Khi chuyển thành tài liệu nghiệp vụ, cần mô tả rõ subject, resource, action và điều kiện; chỉ ghi tên role hoặc chỉ ẩn nút giao diện là chưa đủ.
+According to the [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html), permissions must be checked consistently, following least privilege and deny-by-default. When translated into business documentation, subject, resource, action, and conditions must be described clearly; listing role names or hiding UI buttons alone is insufficient.
 
-## 2. Chuẩn hóa thuật ngữ trước khi lập bảng duyệt
+## 2. Standardizing terminology before creating the approval table
 
-| Thuật ngữ | Định nghĩa sử dụng trong bài |
+| Term | Definition used in this lesson |
 |---|---|
-| Maker/requester | Người tạo hoặc gửi ý định nghiệp vụ cần phê duyệt |
-| Approver | Người có quyền đưa ra quyết định cho đúng scope và đáp ứng điều kiện độc lập |
-| Quorum | Tập slot/quyết định cần đủ, gồm role và số người độc lập, không chỉ số lần click |
-| Protected revision | Phiên bản của các trường mà approval bảo vệ; khác với mọi lần cập nhật kỹ thuật của row |
-| Approval snapshot | Nội dung và ngữ cảnh được đưa cho approver xác nhận |
-| Decision | Một lần approve/reject có actor, object, revision, policy và outcome cụ thể |
-| Execution gate | Kiểm tra cuối trước khi chấp nhận thực thi nghĩa vụ được duyệt |
-| Operation | Định danh durable của ý định thực thi, tồn tại qua retry và restart |
-| Delegation | Ủy quyền có phạm vi và thời gian; phải được policy cho phép rõ ràng |
-| Break-glass | Quy trình ngoại lệ khẩn cấp được kiểm soát riêng, nếu tổ chức cho phép |
+| Maker/requester | Person who creates or submits a business intent requiring approval |
+| Approver | Person authorized to make decisions for the right scope who meets independence conditions |
+| Quorum | Required set of slots/decisions, comprising roles and independent people, not click counts |
+| Protected revision | Version of fields protected by approval; distinct from every technical row update |
+| Approval snapshot | Content and context presented to the approver for confirmation |
+| Decision | One approve/reject action with specific actor, object, revision, policy, and outcome |
+| Execution gate | Final check before accepting an approved obligation for execution |
+| Operation | Durable identifier of an execution intent, surviving retries and restarts |
+| Delegation | Scoped and time-bounded delegation; must be explicitly permitted by policy |
+| Break-glass | Separately controlled emergency exception workflow, if permitted by the organization |
 
-Authentication xác định danh tính; authorization xác định quyền; approval là quyết định nghiệp vụ trong workflow. Đăng nhập lại hoặc hoàn thành MFA không tự thay cho một quyết định approve gắn với đúng nội dung.
+Authentication establishes identity; authorization determines permissions; approval is a business decision inside a workflow. Re-authenticating or completing MFA does not automatically substitute for an approve decision bound to the right content.
 
-Nếu policy yêu cầu hai người, định nghĩa “người độc lập” theo identity key được tổ chức quản lý. Hai account khác nhau của cùng một người không mặc nhiên đáp ứng quorum. Tài khoản dùng chung làm suy yếu khả năng chứng minh độc lập và quy trách nhiệm; tài liệu cần ghi giới hạn hoặc cấm sử dụng theo mô hình đã chọn.
+If policy requires two people, define "independent person" by organization-managed identity key. Two different accounts belonging to the same person do not by default satisfy quorum. Shared accounts weaken the ability to prove independence and accountability; documentation must specify limits or prohibitions per the chosen model.
 
-## 3. Cấu trúc một tài liệu approval policy
+## 3. Structure of an approval policy document
 
-### 3.1. Metadata quản trị
+### 3.1. Governance metadata
 
-Tài liệu nên có policy ID, version, trạng thái quản trị, owner, người phê duyệt policy, ngày hiệu lực, phạm vi và các phiên bản bị thay thế. Ghi rõ đây là chính sách chuẩn tắc đã được chấp nhận hay bản draft chưa áp dụng.
+The document should include policy ID, version, governance status, owner, policy approver, effective date, scope, and superseded versions. State clearly whether this is an accepted normative policy or an unapplied draft.
 
-Trạng thái của tài liệu không phải trạng thái của giao dịch. Một file mang nhãn “published” không làm refund trở thành APPROVED; một refund APPROVED cũng không chứng minh policy hiện hành đã được triển khai đúng ở mọi entry point.
+Document status is not transaction state. A file labeled "published" does not make a refund `APPROVED`; an `APPROVED` refund also does not prove the current policy is deployed properly across all entry points.
 
-### 3.2. Các nội dung phải tra được
+### 3.2. Items that must be discoverable
 
-1. Mục đích, thao tác và đối tượng nằm trong scope; các trường hợp không hỗ trợ.
-2. Business invariants và hậu quả cần ngăn chặn.
-3. Nguồn dữ liệu tin cậy, đơn vị tiền, cách tính ngưỡng và quy tắc tổng hợp.
-4. Actor/role/relationship, scope tenant/object và điều kiện độc lập.
-5. Approval matrix với ngưỡng và biên rõ ràng.
-6. State machine, guard, side effect và điểm approval bị tiêu thụ hoặc vô hiệu.
-7. Protected fields, thời hạn, thu hồi, thay đổi quyền và policy migration.
-8. Hợp đồng transaction, concurrency, idempotency và xử lý kết quả unknown.
-9. Ngoại lệ, delegation, timeout/SLA và escalation.
-10. Audit/evidence, dữ liệu nhạy cảm và liên kết rule → implementation → test.
+1. Purpose, operations, and objects in scope; unsupported cases.
+2. Business invariants and consequences to prevent.
+3. Trusted data sources, monetary units, threshold calculation, and aggregation rules.
+4. Actors/roles/relationships, tenant/object scope, and independence conditions.
+5. Approval matrix with clear thresholds and boundaries.
+6. State machine, guards, side effects, and where approvals are consumed or invalidated.
+7. Protected fields, expiration, revocation, permission changes, and policy migration.
+8. Transaction, concurrency, idempotency, and unknown-outcome handling contracts.
+9. Exceptions, delegation, timeout/SLA, and escalation.
+10. Audit/evidence, sensitive data, and links from rule → implementation → test.
 
-Nếu một mục chưa được giải quyết, ghi câu hỏi mở, owner và ảnh hưởng. Không ngầm dùng “admin xử lý được” làm câu trả lời cho mọi trường hợp thiếu rule.
+If an item remains unresolved, record the open question, owner, and impact. Never implicitly use "admin can handle it" as the answer for missing rules.
 
-## 4. Ví dụ xuyên suốt: chính sách duyệt hoàn tiền
+## 4. Running example: refund approval policy
 
-### 4.1. Fixture và phạm vi
+### 4.1. Fixture and scope
 
-Policy giả định REFUND-APPROVAL version 3 áp dụng cho refund bằng VND về phương thức thanh toán gốc, trong cùng tenant. Hoàn khác currency hoặc chuyển sang người nhận/phương thức khác bị từ chối trong scope này; nếu nghiệp vụ cần, phải có policy riêng.
+Hypothetical policy `REFUND-APPROVAL` version 3 applies to refunds in VND back to the original payment method within the same tenant. Refunding in another currency or transferring to a different recipient/method is denied in this scope; if business needs it, a separate policy is required.
 
-Fixture có:
+The fixture has:
 
-- Order ORD-900 thuộc tenant T1, khoản thu đã xác minh là 5.000.000 VND.
-- Các refund đã xác nhận tổng cộng 500.000 VND; ban đầu không có reservation refund khác.
-- Maker A tạo refund RF-63 số tiền 1.500.000 VND.
-- B có FINANCE_REVIEWER, C có FINANCE_MANAGER trong T1; A, B, C là ba identity key khác nhau.
-- Approver phải được hiển thị order/payment reference, amount, currency, phương thức hoàn, lý do và revision đang duyệt.
+- Order `ORD-900` belongs to tenant `T1`, verified captured payment is 5,000,000 VND.
+- Confirmed refunds total 500,000 VND; initially there are no other refund reservations.
+- Maker `A` creates refund `RF-63` for 1,500,000 VND.
+- `B` holds `FINANCE_REVIEWER`, `C` holds `FINANCE_MANAGER` in `T1`; `A`, `B`, `C` are three distinct identity keys.
+- Approvers must be shown order/payment reference, amount, currency, refund method, reason, and revision under review.
 
-Các role và số tiền chỉ dành cho fixture. Không suy từ tên role rằng B hoặc C có quyền trên mọi tenant hay mọi chức năng hoàn tiền.
+Roles and amounts are for the fixture only. Do not infer from role names that `B` or `C` has permission across all tenants or all refund functions.
 
-### 4.2. Invariant của policy mẫu
+### 4.2. Invariants of the sample policy
 
 ```text
-AP-01: Maker không được tự approve ý định do mình tạo/gửi.
-AP-02: Mọi decision và execution phải thuộc đúng tenant/object scope.
-AP-03: Quorum phải đủ slot bằng những identity key độc lập được phép.
-AP-04: Approval chỉ có hiệu lực cho protected revision và policy đã ghi nhận.
-AP-05: Tiền đã hoàn + tiền đang reserve không vượt khoản thu có thể hoàn.
-AP-06: Một refund operation có tối đa một hiệu lực hoàn tiền được phép.
-AP-07: Không dispatch từ trạng thái chưa được duyệt hợp lệ hoặc đã hết hạn.
-AP-08: Không đổi nghĩa của retry để tạo operation/decision mới ngoài ý định gốc.
+AP-01: Maker must not self-approve an intent they created/submitted.
+AP-02: Every decision and execution must belong to the exact tenant/object scope.
+AP-03: Quorum must fill all slots with permitted independent identity keys.
+AP-04: Approval is valid only for the recorded protected revision and policy.
+AP-05: Refunded amount + reserved amount must not exceed refundable captured amount.
+AP-06: One refund operation has at most one permitted refund effect.
+AP-07: Do not dispatch from a state not validly approved or already expired.
+AP-08: Do not change the meaning of retries to create new operations/decisions beyond the original intent.
 ```
 
-### 4.3. Định nghĩa số tiền và tổng hợp chống chia nhỏ
+### 4.3. Amount definitions and anti-splitting aggregation
 
-Trong fixture, amount là số nguyên VND dương do server kiểm tra; không nhận số âm, phần thập phân hoặc currency khác rồi âm thầm ép kiểu. Dữ liệu khoản thu/refund/reservation đến từ trạng thái durable đã đối soát, không lấy tổng do client gửi.
+In the fixture, `amount` is a positive integer in VND validated by the server; negative numbers, decimals, or other currencies must not be accepted or silently cast. Payment/refund/reservation data comes from reconciled durable state, never totals sent by the client.
 
-Hai công thức phục vụ hai mục đích khác nhau:
+Two formulas serve two distinct purposes:
 
 ```text
 availableRefund = capturedRefundableAmount
@@ -116,167 +116,167 @@ approvalBasis = confirmedRefundAmount
               + requestedRefundAmount
 ```
 
-`availableRefund` kiểm tra còn đủ nghĩa vụ để hoàn; `approvalBasis` chọn cấp duyệt theo tổng tích lũy của order trong policy mẫu. Các reservation khác gồm yêu cầu đã submit, đã approve, đã dispatch hoặc đang unknown mà chưa được kết thúc/giải phóng hợp lệ. Draft chưa submit không chiếm reservation trong mô hình này.
+`availableRefund` checks whether enough refundable balance remains; `approvalBasis` selects the approval tier based on cumulative order total in the sample policy. Other reservations include submitted, approved, dispatched, or unknown requests not yet validly finalized/released. Unsubmitted drafts do not hold reservations in this model.
 
-Tại submit, server kiểm tra số dư và tạo reservation cùng việc ghi basis/quorum requirement. Việc tính tổng và reserve phải được bảo vệ khỏi concurrency. Nếu tính cả reservation của request hiện tại thêm lần nữa, hệ thống sẽ đếm trùng; tài liệu và test phải nêu rõ loại trừ nó khi đánh giá lại.
+At submission, the server checks balance and creates the reservation alongside recording basis/quorum requirements. Summing and reserving must be concurrency-protected. Including the current request's own reservation a second time would double-count; documentation and tests must explicitly exclude it during re-evaluation.
 
-Với RF-63:
+For `RF-63`:
 
 ```text
-availableRefund = 5.000.000 - 500.000 - 0 = 4.500.000 VND
-approvalBasis   = 500.000 + 0 + 1.500.000 = 2.000.000 VND
+availableRefund = 5,000,000 - 500,000 - 0 = 4,500,000 VND
+approvalBasis   = 500,000 + 0 + 1,500,000 = 2,000,000 VND
 ```
 
-Policy mẫu vì vậy cần tier cao ở mục 5. Việc “giao dịch lớn” được tính theo tổng tích lũy của order là một lựa chọn nghiệp vụ của fixture; tài liệu thực tế phải ghi nếu dùng cách khác như mỗi request, mỗi khách hàng hoặc cửa sổ thời gian.
+The sample policy therefore requires the high tier in Section 5. Defining "large transaction" by cumulative order total is a business choice of the fixture; real documentation must state if another basis is used, such as per request, per customer, or per time window.
 
-## 5. Viết approval matrix và quyền theo đối tượng
+## 5. Writing the approval matrix and object-level permissions
 
-### 5.1. Điều kiện chung áp dụng trước mọi hàng của matrix
+### 5.1. Common conditions evaluated before every matrix row
 
-Decision chỉ được chấp nhận nếu actor đang hoạt động, có quyền trong tenant của refund, có scope trên object, khác maker và chưa lấp slot khác của cùng protected revision. Caller không được tự gửi role, approver ID hoặc policy version để buộc server chấp nhận.
+A decision is accepted only if the actor is active, authorized in the refund's tenant, scoped on the object, distinct from the maker, and has not already filled another slot of the same protected revision. Callers must not send role, approver ID, or policy version to force server acceptance.
 
-Nếu điều kiện chung không đạt, kết quả là từ chối; không tìm một hàng matrix khác để lách điều kiện. System account gọi provider không được tính vào số người phê duyệt trong fixture.
+If common conditions fail, the outcome is denial; do not look for another matrix row to bypass the conditions. System accounts calling the provider do not count toward approver quorum in the fixture.
 
-### 5.2. Ma trận giả định
+### 5.2. Hypothetical matrix
 
-| Điều kiện do server xác định | Quorum tối thiểu | Điều không được phép |
+| Server-determined condition | Minimum quorum | What is prohibited |
 |---|---|---|
-| `0 < approvalBasis <= 1.000.000 VND` và đủ số dư | Một FINANCE_REVIEWER hợp lệ | Maker tự duyệt hoặc dùng service account thay approver |
-| `approvalBasis > 1.000.000 VND` và đủ số dư | Một FINANCE_REVIEWER và một FINANCE_MANAGER, là hai identity key khác nhau | Một người có cả hai role tự lấp hai slot |
-| Amount không hợp lệ, vượt availableRefund, sai currency hoặc khác phương thức gốc | Không có đường approve trong policy này | Quản lý dùng quyền approve để bỏ qua invariant số tiền |
-| Thiếu thông tin quyền/policy/đối tượng cần kiểm chứng | Chặn approve/dispatch và ghi lỗi/đường xử lý | Tự giảm quorum hoặc mặc định cho qua khi service quyền bị lỗi |
+| `0 < approvalBasis <= 1,000,000 VND` and sufficient balance | One valid `FINANCE_REVIEWER` | Maker self-approving or using a service account instead of an approver |
+| `approvalBasis > 1,000,000 VND` and sufficient balance | One `FINANCE_REVIEWER` and one `FINANCE_MANAGER`, being two distinct identity keys | One person holding both roles filling both slots |
+| Invalid amount, exceeds `availableRefund`, wrong currency, or non-original method | No approval path in this policy | Manager using approve permission to override amount invariants |
+| Missing permission/policy/object verification info | Block approve/dispatch and record error/handling path | Lowering quorum or allowing by default when permission service fails |
 
-Đúng 1.000.000 VND thuộc tier thấp; 1.000.001 VND thuộc tier cao. Với tier cao, fixture cho phép reviewer và manager đưa quyết định theo bất kỳ thứ tự nào, nhưng chỉ APPROVED khi đã có đủ hai slot hợp lệ.
+Exactly 1,000,000 VND belongs to the low tier; 1,000,001 VND belongs to the high tier. For the high tier, the fixture allows reviewer and manager to decide in any order, yet becomes `APPROVED` only once both valid slots are filled.
 
-Người có cả hai role có thể được tính cho **một slot được ghi nhận rõ**, không cho cả hai. Điều kiện đủ quorum là tồn tại cách gán các approver độc lập vào các slot yêu cầu; đếm số row approval hoặc số role trong token là chưa đủ.
+Someone holding both roles may count for **one explicitly recorded slot**, never both. Quorum sufficiency requires an assignment of independent approvers to required slots; counting approval rows or token roles is insufficient.
 
-### 5.3. Chống chia nhỏ và thay đổi basis
+### 5.3. Anti-splitting and basis changes
 
-Hai yêu cầu mỗi cái 800.000 VND trên một order chưa có refund có thể rơi vào tier khác nhau: request đầu reserve 800.000; request sau có basis 1.600.000. Request sau không được coi là tier thấp chỉ vì amount riêng nhỏ hơn ngưỡng.
+Two 800,000 VND requests on an order with no prior refunds can fall into different tiers: the first reserves 800,000; the second has a basis of 1,600,000. The second request must not be treated as low tier merely because its individual amount is below the threshold.
 
-Policy mẫu quy định mức yêu cầu của mỗi request **không tự hạ** sau khi submit. Tại execution gate, server tính lại basis hiện hành và yêu cầu tier ít nhất bằng mức cao hơn giữa tier đã ghi nhận và tier hiện tại. Nếu tier tăng, request chưa dispatch chuyển NEEDS_REAPPROVAL và chưa được thực thi cho tới khi đủ điều kiện mới.
+The sample policy stipulates that each request's required tier **does not automatically drop** after submission. At the execution gate, the server recomputes the current basis and requires a tier at least as high as the higher of the recorded tier and the current tier. If the tier increases, an undispatched request transitions to `NEEDS_REAPPROVAL` and cannot execute until new requirements are met.
 
-Vì vậy một request đã có một approval có thể cần bổ sung quorum khi reservation khác làm tổng tăng. Các approval có thể được giữ làm lịch sử, nhưng việc chúng có được tính cho requirement revision mới phải được quy định; trong fixture này, tăng requirement revision vô hiệu bộ approval cũ và yêu cầu duyệt lại toàn bộ.
+Thus, a request that already has one approval may need additional quorum when another reservation raises the total. Existing approvals may be retained as history, yet whether they count toward the new requirement revision must be specified; in this fixture, incrementing requirement revision invalidates the old approval set and requires full re-approval.
 
-### 5.4. Tách quyền duyệt và quyền thực thi
+### 5.4. Separating approval permission from execution permission
 
-| Hành động | Actor trong fixture | Guard bổ sung |
+| Action | Actor in fixture | Additional guards |
 |---|---|---|
-| Tạo/sửa draft | Maker có quyền tạo refund trên order | Chưa tạo hiệu lực ngoài hoặc approval |
-| Submit | Maker được phép trong tenant/object scope | Amount hợp lệ, đủ số dư, tạo reservation và snapshot |
-| Approve/reject | Reviewer/manager hợp lệ theo slot | Đúng revision, độc lập, còn thời hạn |
-| Dispatch | Worker được cấp quyền thực thi đúng operation | Execution gate kiểm tra quorum, snapshot, policy và invariant |
-| Hủy trước dispatch | Maker hoặc người được cấp quyền hủy | Chưa qua ranh giới chấp nhận thực thi; giải phóng reservation nguyên tử |
-| Retry/reconcile operation | Worker/vận hành đúng scope | Giữ nguyên định danh và nội dung; không tạo approval giả |
-| Sửa policy/delegation/exception | Chủ thể có quyền quản trị tương ứng | Quy trình thay đổi policy riêng, có version và audit |
+| Create/edit draft | Maker permitted to create refund on order | No external effect or approval created yet |
+| Submit | Maker permitted in tenant/object scope | Valid amount, sufficient balance, create reservation and snapshot |
+| Approve/reject | Eligible reviewer/manager per slot | Right revision, independent, unexpired |
+| Dispatch | Worker authorized to execute the exact operation | Execution gate checks quorum, snapshot, policy, and invariants |
+| Cancel before dispatch | Maker or actor permitted to cancel | Before execution acceptance boundary; release reservation atomically |
+| Retry/reconcile operation | Scoped worker/ops | Preserve identity and content; create no fake approvals |
+| Edit policy/delegation/exception | Corresponding admin principal | Separate policy change workflow with versioning and audit |
 
-Role manager không tự có quyền đổi người nhận tiền, sửa amount đã duyệt hoặc bỏ qua execution gate. Tài liệu phải nêu rõ các quyền độc lập thay vì dựa vào suy đoán từ cấp bậc.
+A manager role does not implicitly include permission to change recipients, edit approved amounts, or skip the execution gate. Documentation must state independent permissions explicitly rather than relying on seniority assumptions.
 
-## 6. Tài liệu hóa state machine và dữ liệu được duyệt
+## 6. Documenting the state machine and approved data
 
-### 6.1. Trạng thái và điều kiện chuyển
+### 6.1. States and transition conditions
 
-| Từ trạng thái | Hành động/sự kiện | Sang trạng thái | Guard và hiệu lực cần ghi |
+| From state | Action/event | To state | Guards and effects to document |
 |---|---|---|---|
-| DRAFT | Submit | PENDING_APPROVAL | Kiểm tra quyền/số dư, tạo reservation, chốt snapshot và requirement revision |
-| PENDING_APPROVAL | Approve một slot | PENDING_APPROVAL hoặc APPROVED | Decision đúng scope/revision; chỉ APPROVED nếu đủ quorum hợp lệ |
-| PENDING_APPROVAL hoặc APPROVED | Reject hợp lệ trước dispatch | REJECTED | Trong fixture, một quyết định reject kết thúc revision; giải phóng reservation khi chắc chắn chưa có hiệu lực ngoài |
-| PENDING_APPROVAL hoặc APPROVED | Hủy hợp lệ trước dispatch | CANCELLED | Cạnh tranh với dispatch phải có điểm phân định; không hủy giả sau khi operation đã được chấp nhận |
-| PENDING_APPROVAL hoặc APPROVED | Hết thời hạn trước dispatch | EXPIRED | Không dispatch; xử lý reservation trong transaction thích hợp |
-| PENDING_APPROVAL hoặc APPROVED | Protected data/requirement thay đổi | NEEDS_REAPPROVAL | Tăng revision tương ứng, approval cũ không được tính cho bộ mới |
-| NEEDS_REAPPROVAL | Submit lại hợp lệ | PENDING_APPROVAL | Kiểm tra lại policy/basis/số dư, snapshot và thời hạn mới có audit |
-| APPROVED | Dispatch được chấp nhận | DISPATCHED | Execution gate đạt; tạo/claim operation và outbox theo ranh giới đã xác định |
-| DISPATCHED | Có bằng chứng refund thành công | SUCCEEDED | Xác minh đúng operation/amount/currency, cập nhật ledger và reservation |
-| DISPATCHED | Kết quả chưa rõ | EFFECT_UNKNOWN | Giữ đường đối soát, không tạo refund mới hoặc giải phóng nghĩa vụ tùy tiện |
-| DISPATCHED hoặc EFFECT_UNKNOWN | Xác nhận thất bại không có hiệu lực | FAILED_NO_EFFECT | Có căn cứ theo hợp đồng provider; kết thúc operation và xử lý reservation |
-| EFFECT_UNKNOWN | Có bằng chứng thành công | SUCCEEDED | Ghi nhận cùng effect, không chạy lại bước duyệt như một refund mới |
+| `DRAFT` | Submit | `PENDING_APPROVAL` | Check permission/balance, create reservation, lock snapshot and requirement revision |
+| `PENDING_APPROVAL` | Approve one slot | `PENDING_APPROVAL` or `APPROVED` | Scoped/revision-matched decision; `APPROVED` only when valid quorum is complete |
+| `PENDING_APPROVAL` or `APPROVED` | Valid reject before dispatch | `REJECTED` | In fixture, one reject ends the revision; release reservation when certain no external effect occurred |
+| `PENDING_APPROVAL` or `APPROVED` | Valid cancel before dispatch | `CANCELLED` | Contention with dispatch needs a tie-breaker; no fake cancel after operation accepted |
+| `PENDING_APPROVAL` or `APPROVED` | Expired before dispatch | `EXPIRED` | Do not dispatch; handle reservation in an appropriate transaction |
+| `PENDING_APPROVAL` or `APPROVED` | Protected data/requirement changes | `NEEDS_REAPPROVAL` | Increment corresponding revision, old approvals do not count for new set |
+| `NEEDS_REAPPROVAL` | Valid resubmit | `PENDING_APPROVAL` | Re-check policy/basis/balance, new snapshot and deadline with audit |
+| `APPROVED` | Dispatch accepted | `DISPATCHED` | Execution gate passes; create/claim operation and outbox per defined boundary |
+| `DISPATCHED` | Verified refund success evidence | `SUCCEEDED` | Verify exact operation/amount/currency, update ledger and reservation |
+| `DISPATCHED` | Uncertain outcome | `EFFECT_UNKNOWN` | Keep reconciliation path, create no new refund or arbitrarily release obligation |
+| `DISPATCHED` or `EFFECT_UNKNOWN` | Confirmed failure with no effect | `FAILED_NO_EFFECT` | Grounded per provider contract; finalize operation and handle reservation |
+| `EFFECT_UNKNOWN` | Verified success evidence | `SUCCEEDED` | Record same effect, do not rerun approval as a new refund |
 
-Các chuyển trạng thái không được liệt kê phải có rule bổ sung hoặc bị từ chối. Fixture không cho sửa protected data trong DISPATCHED/EFFECT_UNKNOWN; nếu cần thay đổi, phải giải quyết operation hiện tại và dùng workflow mới được xác định.
+Unlisted state transitions require an additional rule or must be rejected. The fixture disallows editing protected data in `DISPATCHED`/`EFFECT_UNKNOWN`; if changes are needed, resolve the current operation and use a defined new workflow.
 
-### 6.2. Protected fields và revision
+### 6.2. Protected fields and revisions
 
-Approval snapshot trong fixture bao gồm tenant, order/payment reference, requested amount, currency, phương thức hoàn gốc, lý do nghiệp vụ bắt buộc, policy version và requirement/basis đã chấp nhận. Tài liệu phải phân biệt version của snapshot với version kỹ thuật của row.
+The approval snapshot in the fixture includes tenant, order/payment reference, requested amount, currency, original refund method, mandatory business reason, policy version, and accepted requirement/basis. Documentation must distinguish snapshot version from technical row version.
 
-Sửa amount từ 1.500.000 xuống 900.000 không được mặc định giữ approval cũ chỉ vì “giảm rủi ro”. Đó vẫn là ý định khác; policy mẫu yêu cầu revision mới. Thêm một ghi chú nội bộ không ảnh hưởng quyết định có thể không tăng protected revision nếu được định nghĩa như vậy và được audit riêng.
+Reducing an amount from 1,500,000 to 900,000 must not by default preserve the old approval just because it "reduces risk." It is still a different intent; the sample policy requires a new revision. Adding an internal note that does not affect decisions might not increment protected revision if so defined and separately audited.
 
-Digest có thể giúp liên kết snapshot nhưng cần schema/canonicalization version và nội dung nguồn có thể kiểm chứng. Băm dữ liệu client tự gửi rồi gọi nó là “đã được server duyệt” không giải quyết việc xác thực nguồn hoặc quyền.
+Digests can help bind snapshots yet need schema/canonicalization versioning and verifiable source content. Hashing client-submitted data and calling it "server-approved" does not solve source or permission verification.
 
-Nguyên tắc gắn quyền thực thi với dữ liệu quan trọng và kiểm tra cuối trước khi chạy được trình bày trong [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html). Trong mô hình nhiều approver ở đây, mỗi decision phải ràng buộc cùng ý định và execution gate phải kiểm chứng lại bộ quyết định đó.
+Principles of binding execution rights to critical data and performing a final check before execution are covered in the [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html). In the multi-approver model here, each decision must bind the same intent and the execution gate must re-verify that decision set.
 
-### 6.3. Hạn hiệu lực, thu hồi và thay đổi quyền
+### 6.3. Expiration, withdrawal, and permission changes
 
-Fixture quy định bộ approval chỉ có hiệu lực trong 30 phút từ lần submit hiện hành, với điều kiện `now < approval_valid_until` tại thời điểm dispatch được chấp nhận. Đúng thời điểm hết hạn không được dispatch. Retry không tự gia hạn; submit lại hợp lệ tạo revision/thời hạn mới có lịch sử.
+The fixture specifies that an approval set is valid for 30 minutes from the current submission, provided `now < approval_valid_until` at the time dispatch is accepted. At the exact expiration time, dispatch is not allowed. Retries do not auto-extend; valid resubmission creates a new revision/deadline with history.
 
-Trước dispatch, actor có thể rút quyết định theo quyền được quy định; một withdrawal làm mất quorum phải đưa request ra khỏi APPROVED. Quyền approver trong fixture được kiểm tra khi quyết định và kiểm tra lại tại execution gate; approver đã bị thu hồi quyền trước gate không còn được tính.
+Before dispatch, an actor may withdraw a decision per defined permissions; a withdrawal that breaks quorum must move the request out of `APPROVED`. Approver permissions in the fixture are checked at decision time and re-checked at the execution gate; an approver whose permission was revoked before the gate no longer counts.
 
-Sau khi dispatch đã được chấp nhận nguyên tử, hết hạn approval hoặc thay đổi role không tự hủy hiệu lực ngoài đang chạy. Hệ thống tiếp tục đối soát cùng operation theo rule phục hồi. Nếu cần chặn cả operation đã dispatch trong tình huống khẩn cấp, phải tài liệu hóa cơ chế dừng/void/compensation riêng và giới hạn của nó.
+Once dispatch is atomically accepted, approval expiration or role changes do not automatically cancel the in-flight external effect. The system continues reconciling the same operation per recovery rules. If stopping an already dispatched operation in an emergency is needed, a separate stop/void/compensation mechanism and its limits must be documented.
 
-## 7. Ghi hợp đồng transaction, concurrency và retry
+## 7. Documenting transaction, concurrency, and retry contracts
 
-### 7.1. Tài liệu phải chỉ ra ranh giới chấp nhận quyết định
+### 7.1. Documentation must point out decision acceptance boundaries
 
-Một câu “kiểm tra rồi approve” chưa nói được điều gì xảy ra nếu dữ liệu đổi giữa hai bước. Hợp đồng cần mô tả việc kiểm tra revision/quyền/slot, ghi decision và cập nhật trạng thái nằm trong ranh giới nhất quán nào.
+Saying "check then approve" does not specify what happens if data changes between the two steps. The contract must describe which consistency boundary covers checking revision/permission/slot, writing the decision, and updating state.
 
-Các cập nhật cục bộ liên quan phải cùng đạt điều kiện hoặc cùng thất bại theo mô hình transaction. Ví dụ, không commit decision cho revision 5 rồi cập nhật request revision 6 thành APPROVED. Cơ chế có thể là conditional update, khóa, constraint hoặc phương án tương đương; policy nêu kết quả bắt buộc, tài liệu thiết kế chỉ ra cách thực hiện và bằng chứng test.
+Related local updates must succeed or fail together per the transaction model. For instance, never commit a decision for revision 5 while updating request revision 6 to `APPROVED`. Mechanisms may include conditional updates, locks, constraints, or equivalents; policy states mandatory outcomes, while design docs specify implementation and test evidence.
 
-Những lịch cạnh tranh cần mô tả:
+Concurrency schedules to document:
 
-- Hai approver cùng gửi quyết định cho các slot khác nhau.
-- Cùng một approver gửi lặp hoặc hai account cùng identity key gửi song song.
-- Maker sửa protected data trong lúc approver đang xem snapshot cũ.
-- Một request mới làm basis tăng trong lúc request khác sắp dispatch.
-- Reject, cancel, withdrawal hoặc expiry cạnh tranh với dispatch.
-- Quyền approver bị thu hồi trong lúc worker đang đánh giá điều kiện.
+- Two approvers simultaneously submitting decisions for different slots.
+- Same approver submitting twice or two accounts sharing an identity key submitting in parallel.
+- Maker editing protected data while approver views a stale snapshot.
+- A new request raising basis while another request is about to dispatch.
+- Reject, cancel, withdrawal, or expiry racing with dispatch.
+- Approver permission revoked while the worker evaluates conditions.
 
-Với rule kiểm tra quyền hiện hành tại gate, tài liệu kiến trúc phải giải thích nguồn quyền, version/freshness và cơ chế phối hợp với thu hồi. Một kết quả từ cache hoặc service quyền được đọc từ trước không tự bảo đảm semantics tức thời. Nếu hệ thống chỉ hỗ trợ độ trễ thu hồi có giới hạn, cần ghi và đánh giá sự khác biệt, không âm thầm tuyên bố đã đáp ứng rule mạnh hơn.
+For the rule checking active permissions at the gate, architecture documentation must explain permission sources, version/freshness, and coordination with revocation. Reading from a prior cache or permission service does not automatically guarantee immediate semantics. If the system only supports bounded revocation lag, document and evaluate the gap rather than silently claiming a stronger rule is met.
 
-### 7.2. Điểm dispatch phải có kết quả rõ
+### 7.2. The dispatch point must have clear outcomes
 
-Trong fixture, một transaction cục bộ chấp nhận dispatch sẽ:
+In the fixture, a local transaction accepting dispatch will:
 
 ```text
-kiểm tra request còn APPROVED, đúng protected/requirement revision
-kiểm tra quorum, scope, quyền hiện hành và approval deadline
-kiểm tra tier/basis, số dư và reservation theo cơ chế concurrency
+check request is still APPROVED, matching protected/requirement revision
+check quorum, scope, active permissions, and approval deadline
+check tier/basis, balance, and reservation under concurrency control
 
-ghi/claim refund operation với định danh ổn định
-chuyển request sang DISPATCHED
-ghi outbox yêu cầu refund gắn operation và snapshot
-ghi decision/execution audit cần thiết
+write/claim refund operation with stable identifier
+transition request to DISPATCHED
+write outbox refund request bound to operation and snapshot
+write required decision/execution audit
 COMMIT
 ```
 
-Nếu gate phát hiện tier tăng, transaction không dispatch; nó ghi trạng thái/yêu cầu duyệt lại theo nhánh đã thiết kế. Không vừa vô hiệu approval vừa gửi refund từ snapshot cũ.
+If the gate detects a tier increase, the transaction does not dispatch; it records state/re-approval requirements per the designed branch. Never simultaneously invalidate approval and send a refund from the stale snapshot.
 
-Outbox worker gọi provider ngoài transaction này. Việc commit DISPATCHED chỉ xác nhận hệ thống đã chấp nhận thực thi, không chứng minh provider đã hoàn tiền. Approval policy cần ghi sự khác biệt để API và người vận hành không diễn giải nhầm.
+The outbox worker calls the provider outside this transaction. Committing `DISPATCHED` only confirms the system accepted execution, not that the provider completed the refund. The approval policy must note this distinction so APIs and operators do not misinterpret it.
 
-### 7.3. Phân biệt idempotency của decision và của hiệu lực
+### 7.3. Distinguishing decision idempotency from effect idempotency
 
-| Thao tác | Định danh/scope cần mô tả | Replay hợp lệ không được tạo thêm |
+| Action | Identifier/scope to document | Valid replay must not create additional |
 |---|---|---|
-| Submit request | Tenant, maker, action, key và fingerprint | Request/reservation mới cho cùng ý định |
-| Approve/reject | Tenant, approver identity, request, revision, loại decision và key | Decision mới được tính thêm vào quorum |
-| Dispatch | Business operation và execution claim tương ứng | Refund operation hoặc outbox logic mới cho cùng lần thực thi |
-| Gọi provider | Provider account, operation/action và external key ổn định | Hiệu lực refund thứ hai |
-| Callback/reconcile | Provider event/effect ID cùng scope | Payment/refund record hoặc chuyển trạng thái logic trùng |
+| Submit request | Tenant, maker, action, key, and fingerprint | New request/reservation for the same intent |
+| Approve/reject | Tenant, approver identity, request, revision, decision type, and key | New decision counted toward quorum |
+| Dispatch | Business operation and corresponding execution claim | New refund operation or logical outbox for the same execution |
+| Call provider | Provider account, operation/action, and stable external key | Second refund effect |
+| Callback/reconcile | Provider event/effect ID with scope | Duplicate payment/refund record or logical state transition |
 
-Cùng key nhưng đổi request, revision, amount hoặc loại quyết định phải bị xử lý xung đột theo hợp đồng, không sửa ý định cũ. Replay cached response vẫn cần kiểm tra quyền xem/kết quả theo policy; key không phải bằng chứng sở hữu.
+Same key with changed request, revision, amount, or decision type must be handled as a conflict per contract, without altering the old intent. Replaying cached responses still requires checking result-view permissions per policy; a key is not proof of ownership.
 
-Khác key cũng không được cho phép một người tự lấp hai slot hoặc một operation hoàn tiền hai lần. State machine, uniqueness và ràng buộc theo đối tượng là lớp độc lập với chống trùng theo key.
+Different keys also must not allow one person to fill two slots or one operation to refund twice. State machine, uniqueness, and object constraints are an independent layer from key-based deduplication.
 
-### 7.4. Timeout, unknown và lỗi nguồn quyết định
+### 7.4. Timeouts, unknowns, and decision-source failures
 
-Nếu decision đã commit nhưng API mất response, caller phải có cách tra cứu hoặc replay cùng ý định. Không yêu cầu người dùng bấm approve lần nữa rồi tính đó là một người độc lập khác.
+If a decision committed yet the API lost the response, the caller must have a way to look up or replay the same intent. Do not ask the user to click approve again and count it as a different independent person.
 
-Nếu provider đã hoàn tiền rồi mất response, giữ EFFECT_UNKNOWN và đối soát cùng operation. Không trả reservation về khả dụng chỉ vì HTTP timeout; nếu làm vậy, yêu cầu khác có thể được phép hoàn vượt nghĩa vụ.
+If the provider already refunded and lost the response, keep `EFFECT_UNKNOWN` and reconcile the same operation. Do not return the reservation to available merely because of an HTTP timeout; doing so could allow another request to refund beyond the obligation.
 
-Khi policy/quyền không xác minh được, chặn decision/dispatch mới trong phạm vi đó và ghi đường phục hồi. Đừng trộn việc này với phục hồi operation đã dispatch hợp lệ: nghĩa vụ cũ vẫn cần được đối soát, không được bỏ quên chỉ vì service policy tạm lỗi.
+When policy/permissions cannot be verified, block new decisions/dispatches within that scope and document the recovery path. Do not mix this with recovering already validly dispatched operations: old obligations still need reconciliation rather than being abandoned just because the policy service temporarily errored.
 
-## 8. Ghi bằng chứng của đúng quyết định
+## 8. Recording evidence of the exact decision
 
-### 8.1. Decision record phải đủ ngữ cảnh
+### 8.1. Decision records must carry sufficient context
 
-Ví dụ dưới là dữ liệu giả cho decision của B trên RF-63. Đây là một approval cho slot reviewer, chưa đủ để tier cao trở thành APPROVED.
+The example below is synthetic data for B's decision on `RF-63`. It is one approval for the reviewer slot, insufficient by itself for the high tier to become `APPROVED`.
 
 ```json
 {
@@ -314,193 +314,193 @@ Ví dụ dưới là dữ liệu giả cho decision của B trên RF-63. Đây l
 }
 ```
 
-Trong fixture này, lần submit hiện hành lúc 03:00Z nên hạn 03:30Z không được kéo thành 03:35Z chỉ vì B duyệt lúc 03:05Z. Decision của C phải gắn cùng protected/requirement revision và còn hợp lệ khi execution gate chấp nhận dispatch.
+In this fixture, the current submission happened at 03:00Z so the 03:30Z deadline is not extended to 03:35Z merely because B approved at 03:05Z. C's decision must bind the same protected/requirement revision and still be valid when the execution gate accepts dispatch.
 
-Schema, policy version và identity key trong ví dụ cần được định nghĩa và bảo vệ tương ứng. Không lưu mật khẩu, OTP, bearer token hoặc dữ liệu tài khoản/thẻ đầy đủ trong decision record chỉ để “chứng minh đã duyệt”.
+Schemas, policy versions, and identity keys in the example need corresponding definitions and protection. Never store passwords, OTPs, bearer tokens, or full account/card data in decision records just to "prove approval."
 
-### 8.2. Audit phải phân biệt attempt, commit và effect
+### 8.2. Audit must distinguish attempt, commit, and effect
 
-Tài liệu cần quy định ít nhất các event:
+Documentation should specify at least these events:
 
-- Approve/reject/withdraw được yêu cầu và kết quả chấp nhận/từ chối.
-- Protected/requirement revision thay đổi, approval cũ bị vô hiệu và lý do.
-- Policy/version được áp dụng, actor/scope và nguồn quyết định quyền.
-- Quorum đủ, mất quorum hoặc hết hạn.
-- Dispatch được chấp nhận, operation được tạo/claim và kết quả gọi ngoài.
-- Retry, conflict, callback trùng, compensation và can thiệp vận hành.
+- Approve/reject/withdraw requested and accept/deny outcome.
+- Protected/requirement revision changed, old approvals invalidated, and reason.
+- Applied policy/version, actor/scope, and authorization decision source.
+- Quorum satisfied, quorum lost, or expired.
+- Dispatch accepted, operation created/claimed, and external call outcome.
+- Retries, conflicts, duplicate callbacks, compensation, and operational interventions.
 
-Log “approver clicked Approve” chỉ là dấu vết tương tác; không chứng minh decision đã commit hoặc refund đã có hiệu lực. Audit cho phép tái dựng phải liên kết tới dữ liệu durable và chỉ ra outcome có thể xác minh.
+An "approver clicked Approve" log is only an interaction trace; it does not prove a decision committed or a refund took effect. Reconstructible audits must link to durable data and indicate verifiable outcomes.
 
-Lịch lưu, quyền truy cập và dữ liệu tối thiểu của decision/audit phải được xác định theo chính sách áp dụng. Tránh giữ chỉ tên role hiện tại mà làm mất policy/decision context cần để hiểu một quyết định trong quá khứ.
+Retention schedules, access permissions, and minimum data for decisions/audits must follow applicable policy. Avoid keeping only current role names while losing the policy/decision context needed to understand a historical decision.
 
-## 9. Tài liệu hóa ngoại lệ, ủy quyền và escalation
+## 9. Documenting exceptions, delegation, and escalation
 
-### 9.1. Chọn rõ hỗ trợ hay không hỗ trợ
+### 9.1. Explicitly choose whether supported or unsupported
 
-Policy mẫu không hỗ trợ delegation hoặc break-glass cho refund; thiếu người duyệt phải chờ người đủ quyền hoặc đi qua quy trình thay đổi chính sách được phê duyệt. Đây là lựa chọn của fixture, không phải quy tắc chung cho mọi hệ thống.
+The sample policy does not support delegation or break-glass for refunds; missing an approver requires waiting for an authorized person or going through an approved policy change workflow. This is a fixture choice, not a universal rule for every system.
 
-Nếu một hệ thống thực tế hỗ trợ delegation, tài liệu cần chỉ rõ:
+If a real system supports delegation, documentation must specify:
 
-- Ai được cấp/thu hồi ủy quyền và người nhận phải có điều kiện nền nào.
-- Tenant/object/action, hạn mức, thời gian bắt đầu/kết thúc và khả năng ủy quyền tiếp.
-- Quyết định được ghi dưới danh tính ai, ai trực tiếp thực hiện và ai được đại diện.
-- Maker có bị loại khỏi cả đường đại diện không; một người đại diện nhiều role có được tính nhiều slot không.
-- Thu hồi/expiry tác động thế nào lên decision chưa dispatch và operation đã dispatch.
+- Who may grant/revoke delegation and what baseline qualifications the delegate must hold.
+- Tenant/object/action, limits, start/end times, and whether sub-delegation is allowed.
+- Under whose identity the decision is recorded, who directly acted, and who was represented.
+- Whether makers are excluded from delegation paths too; whether one person representing multiple roles counts for multiple slots.
+- How revocation/expiry affects undispatched decisions and already dispatched operations.
 
-Delegation không được tự tạo thêm số người độc lập. Nếu cùng một người duyệt trực tiếp rồi đại diện manager, vẫn phải áp dụng định nghĩa identity/quorum của policy.
+Delegation must not create extra independent people out of thin air. If the same person approves directly and then acts as a manager's delegate, the policy's identity/quorum definition still applies.
 
-### 9.2. Không biến SLA thành auto-approve
+### 9.2. Do not turn SLA into auto-approve
 
-SLA xác định thời điểm cảnh báo, chuyển hàng chờ hoặc gọi người phụ trách. Approval rule xác định ai được quyết định. Quá SLA không tự cấp quyền cho requester, bot hoặc operator tự đánh dấu APPROVED.
+SLA defines when to alert, reroute queues, or page responsible staff. Approval rules define who may decide. Exceeding an SLA does not grant permission for a requester, bot, or operator to mark `APPROVED`.
 
-Nếu có auto-approval cho trường hợp rủi ro thấp, phải là một nhánh policy có scope, guard, ngưỡng, actor service, audit và test riêng. Không mô tả bằng câu “hệ thống tự xử lý khi không có người phản hồi”.
+If auto-approval exists for low-risk cases, it must be its own policy branch with explicit scope, guards, thresholds, service actor, audit, and tests. Never describe it as "system handles automatically when no one responds."
 
-### 9.3. Break-glass cần giữ invariant còn bắt buộc
+### 9.3. Break-glass must keep remaining mandatory invariants
 
-Khi được phép trong chính sách thực tế, ngoại lệ phải nêu reason/case, người yêu cầu, người cho phép, scope, thời hạn, các điều kiện được thay thế và các invariant vẫn không được bỏ qua. Ví dụ, giảm yêu cầu chờ manager không mặc nhiên cho hoàn quá số tiền có thể hoàn hoặc thực hiện lại cùng operation.
+When permitted in real policy, exceptions must state the reason/case, requester, authorizer, scope, duration, substituted conditions, and invariants that remain unwaivable. For example, waiving waiting for a manager does not implicitly allow refunding past refundable amounts or re-executing the same operation.
 
-Cần ghi cách ngừng ngoại lệ, giám sát và hậu kiểm; hậu kiểm không phải bằng chứng rằng giao dịch trước đó đã được phê duyệt theo policy thông thường. Tránh các tham số client như `skipApproval=true` hoặc đường admin/batch không qua guard được xác định.
+Document how exceptions end, monitoring, and post-review; post-review is not proof that the earlier transaction was approved under normal policy. Avoid client parameters such as `skipApproval=true` or admin/batch paths skipping defined guards.
 
-## 10. Mẫu tài liệu có thể dùng để bắt đầu
+## 10. Starter template for documentation
 
-Mẫu sau là cấu trúc để điền và rà soát, chưa phải policy được phép chạy. Các mục có dấu `<...>` cần được giải quyết theo nghiệp vụ thực tế.
+The following template is a structure to fill and review, not a runnable policy. Items in `<...>` must be resolved per real business needs.
 
 ```text
-Policy ID / version / trạng thái quản trị:
-    <định danh, phiên bản, draft hay có hiệu lực>
-Owner / người phê duyệt policy / ngày hiệu lực:
-    <trách nhiệm và mốc triển khai>
-Scope / ngoài scope:
+Policy ID / version / governance status:
+    <identifier, version, draft or effective>
+Owner / policy approver / effective date:
+    <responsibilities and rollout milestone>
+Scope / out of scope:
     <tenant, object, action, currency, channel, batch/admin/worker>
 
 Invariants:
-    <rule ID, nội dung bắt buộc và lý do>
-Nguồn dữ liệu và phép tính:
+    <rule ID, mandatory content and rationale>
+Data sources and calculations:
     <amount unit, authoritative source, aggregation, boundary>
 Matrix:
-    <điều kiện chung, tier, slot, distinct identity, điều kiện từ chối>
-Snapshot và revision:
+    <common conditions, tier, slot, distinct identity, denial conditions>
+Snapshot and revision:
     <protected fields, schema, invalidation, safe metadata changes>
 State machine:
     <from, action, actor, guard, to, side effect, terminal/unknown>
-Thời hạn và thu hồi:
-    <clock, biên, reset, quyền bị thu hồi, policy mới>
-Thực thi và retry:
+Expiration and revocation:
+    <clock, boundary, reset, revoked permission, new policy>
+Execution and retry:
     <transaction boundary, execution gate, operation, idempotency>
-Ngoại lệ:
-    <delegation, break-glass, SLA, escalation hoặc không hỗ trợ>
+Exceptions:
+    <delegation, break-glass, SLA, escalation or unsupported>
 Evidence:
-    <decision/event schema, nguồn chứng minh, quyền xem, lịch lưu>
+    <decision/event schema, proof source, read access, retention>
 Traceability:
-    <rule -> nơi thực thi -> test -> bằng chứng version triển khai>
+    <rule -> enforcement point -> test -> deployed version evidence>
 Rollout/migration:
-    <request cũ, approval cũ, mixed version, rollback>
-Câu hỏi mở và giới hạn:
-    <owner, thời điểm cần giải quyết, ảnh hưởng nếu chưa giải quyết>
+    <old requests, old approvals, mixed versions, rollback>
+Open questions and limitations:
+    <owner, target resolution time, impact if unresolved>
 ```
 
-Không cần nhồi mọi chi tiết implementation vào policy chính. Có thể liên kết tài liệu thiết kế và runbook, nhưng mỗi rule chuẩn tắc phải truy được tới guard, kiểm thử và người chịu trách nhiệm. Một link tới source code không thay cho việc giải thích nghĩa nghiệp vụ của rule.
+Do not cram every implementation detail into the main policy. Design docs and runbooks can be linked, yet every normative rule must trace to guards, tests, and accountable owners. A link to source code does not replace explaining a rule's business meaning.
 
-## 11. Nối từng rule với kiểm thử và tình huống lạm dụng
+## 11. Linking each rule to tests and abuse scenarios
 
-### 11.1. Ma trận traceability
+### 11.1. Traceability matrix
 
-Tên API/component và test ID dưới đây là tham chiếu minh họa, không phải kết quả kiểm thử đã chạy cho một ứng dụng thực tế.
+API/component names and test IDs below are illustrative references, not executed test results for a real application.
 
-| Rule | Điểm thực thi cần có | Test đại diện | Bằng chứng mong đợi |
+| Rule | Required enforcement points | Representative tests | Expected evidence |
 |---|---|---|---|
-| AP-01 cấm tự duyệt | Approve service và mọi entry point tương đương | A approve yêu cầu của A; A dùng account khác cùng identity | Từ chối, không tăng quorum; audit reason rõ |
-| AP-02 đúng scope | Lookup, authorization và decision/dispatch gate | Đổi tenant/object/approval ID của T1 khi caller thuộc T2 | Không đọc lộ snapshot, không ghi decision hoặc refund |
-| AP-03 quorum độc lập | Slot assignment và uniqueness theo revision | B có cả hai role, click hai lần hoặc dùng key khác | Tối đa một slot cho identity B |
-| AP-04 đúng revision | Decision commit và execution gate | Duyệt revision 5, đổi amount sang revision 6 rồi dispatch | Decision cũ không có hiệu lực cho revision mới |
-| AP-05 bảo toàn tiền | Submit reservation, basis và gate | Hai refund đồng thời vượt số dư hoặc chia nhỏ ngưỡng | Không vượt tiền; không dùng tier thấp sai tổng |
-| AP-06 không refund trùng | Operation ledger/provider adapter | Provider refund thành công rồi response bị mất | Cùng operation/effect, không có lần hoàn thứ hai |
-| AP-07 đúng state/hạn | State machine và dispatch transaction | Gọi dispatch từ draft, thiếu manager, expired hoặc rejected | Không tạo outbox/operation có quyền thực hiện |
-| AP-08 replay đúng ý định | Idempotency và fingerprint check | Cùng key đổi revision/action; replay bằng người khác | Conflict hoặc deny đúng hợp đồng; không thêm decision/effect |
+| AP-01 no self-approval | Approve service and all equivalent entry points | A approves A's request; A uses another account with same identity | Denied, quorum not incremented; clear audit reason |
+| AP-02 right scope | Lookup, authorization, and decision/dispatch gates | Swap T1 tenant/object/approval ID when caller belongs to T2 | No snapshot read leak, no decision or refund written |
+| AP-03 independent quorum | Slot assignment and per-revision uniqueness | B holds both roles, clicks twice or uses different keys | At most one slot for identity B |
+| AP-04 right revision | Decision commit and execution gate | Approve revision 5, change amount to revision 6 then dispatch | Old decision ineffective for new revision |
+| AP-05 conserve money | Submit reservation, basis, and gate | Two concurrent refunds exceeding balance or splitting threshold | No over-refund; no wrong-total low tier |
+| AP-06 no duplicate refund | Operation ledger/provider adapter | Provider refund succeeds then response lost | Same operation/effect, no second refund |
+| AP-07 valid state/deadline | State machine and dispatch transaction | Dispatch from draft, missing manager, expired, or rejected | No execution-authorized outbox/operation created |
+| AP-08 intent-preserving replay | Idempotency and fingerprint check | Same key changing revision/action; replay by another person | Conflict or deny per contract; no added decision/effect |
 
-### 11.2. Các case biên phải ghi cụ thể
+### 11.2. Boundary cases that must be explicitly documented
 
-- Basis 999.999, 1.000.000 và 1.000.001 VND, với fixture đủ tiền và không có điều kiện chặn khác.
-- Amount 0, âm, vượt số dư, khác currency và dữ liệu số không được hỗ trợ.
-- Đúng thời điểm hết hạn, ngay trước hết hạn và khi worker chậm sau dispatch.
-- Hai decision cho hai slot tới đồng thời; hai decision cùng identity tới đồng thời.
-- Maker đổi protected field khi approver đang mở màn hình cũ.
-- Role approver bị thu hồi trước gate và sau khi dispatch đã được chấp nhận.
-- Reservation khác làm tier tăng; reservation bị hủy không tự giảm requirement đã chốt.
-- Reject/cancel/withdraw cạnh tranh với dispatch.
-- Retry sau restart, callback trùng và provider effect unknown.
-- Đường bulk import, admin, API cũ và background worker có cùng guard nghiệp vụ.
+- Basis of 999,999, 1,000,000, and 1,000,001 VND, with sufficient-balance fixtures and no other blocking conditions.
+- Amount of 0, negative, exceeding balance, different currency, and unsupported numeric inputs.
+- At exact expiration time, right before expiration, and when worker lags after dispatch.
+- Two decisions for two slots arriving concurrently; two decisions from the same identity arriving concurrently.
+- Maker editing a protected field while an approver has an old screen open.
+- Approver role revoked before the gate and after dispatch was accepted.
+- Another reservation raising the tier; a cancelled reservation not automatically lowering locked requirements.
+- Reject/cancel/withdraw racing with dispatch.
+- Retries after restart, duplicate callbacks, and `EFFECT_UNKNOWN` provider outcomes.
+- Bulk imports, admin tools, legacy APIs, and background workers enforcing the same business guards.
 
-Một test phải assert dữ liệu durable và hiệu lực, không chỉ HTTP status. “403” nhưng decision đã commit hoặc outbox đã được phát vẫn là vi phạm; “timeout” không chứng minh provider chưa hoàn tiền.
+A test must assert durable data and effects, not just HTTP status. "403" while a decision committed or an outbox was emitted is still a violation; "timeout" does not prove the provider did not refund.
 
-### 11.3. Ví dụ acceptance scenario
+### 11.3. Example acceptance scenario
 
 ```text
 Given:
-    RF-63 thuộc T1, maker A, protectedRevision=5, requirementRevision=2
-    amount=1.500.000 VND, basis=2.000.000 VND
-    có decision hợp lệ của B cho reviewer, chưa có manager
+    RF-63 belongs to T1, maker A, protectedRevision=5, requirementRevision=2
+    amount=1,500,000 VND, basis=2,000,000 VND
+    valid decision from B exists for reviewer, no manager yet
 
 When:
-    worker yêu cầu dispatch
+    worker requests dispatch
 
 Then:
-    RF-63 chưa được chuyển DISPATCHED
-    không tạo refund effect hoặc outbox có quyền gọi provider
-    decision của B vẫn là bằng chứng một slot, không tự thành đủ quorum
+    RF-63 is not transitioned to DISPATCHED
+    no refund effect or provider-authorized outbox is created
+    B's decision remains evidence of one slot, does not itself complete quorum
 
 When:
-    C độc lập với A và B approve cùng revision, còn hạn
-    execution gate kiểm tra lại và chấp nhận dispatch
+    C independent from A and B approves same revision, unexpired
+    execution gate re-checks and accepts dispatch
 
 Then:
-    có một operation và một ý định outbox logic theo thiết kế
-    retry cùng ý định tìm lại operation đó
-    provider effect được theo dõi riêng tới kết quả cuối
+    one operation and one logical outbox intent exist per design
+    retrying same intent finds that operation
+    provider effect is tracked separately to final outcome
 ```
 
-Scenario này cần được bổ sung bằng test revision và concurrency. Một happy path có B rồi C không chứng minh hai slot luôn độc lập hoặc gate không thể bị bỏ qua.
+This scenario needs to be supplemented with revision and concurrency tests. A happy path with B then C does not prove two slots are always independent or that the gate cannot be bypassed.
 
-## 12. Quản lý phiên bản policy và giữ tài liệu khớp hệ thống
+## 12. Policy versioning and keeping docs aligned with the system
 
-### 12.1. Ghi hành vi của request đang chờ khi đổi policy
+### 12.1. Documenting behavior of pending requests on policy change
 
-Thay threshold, role, protected field hoặc aggregation là thay đổi có thể làm approval cũ mất ý nghĩa. Tài liệu phát hành cần chọn rõ cách xử lý từng cohort: request chưa submit, đang pending, đã approved nhưng chưa dispatch, và operation đã dispatch/unknown.
+Changing thresholds, roles, protected fields, or aggregation can strip old approvals of their meaning. Release documentation must explicitly choose handling for each cohort: unsubmitted requests, pending requests, approved-but-undispatched requests, and dispatched/unknown operations.
 
-Một lựa chọn có thể là giữ version cũ cho request đang chờ trong phạm vi được chấp nhận; lựa chọn khác là chuyển sang NEEDS_REAPPROVAL dưới version mới. Không có mặc định phù hợp mọi hệ thống. Quyết định phải có căn cứ, audit, quy tắc chuyển đổi và test.
+One option may be keeping the old version for pending requests within an accepted scope; another is moving them to `NEEDS_REAPPROVAL` under the new version. No single default fits every system. Decisions must have rationale, audit, migration rules, and tests.
 
-Operation đã dispatch cần tiếp tục được đối soát theo ý định đã chấp nhận. Không tạo operation mới chỉ vì policy version hiện hành thay đổi; nếu cần dừng hoặc bù, dùng workflow riêng đã định nghĩa.
+Already dispatched operations should continue being reconciled under the accepted intent. Do not create a new operation merely because the current policy version changed; if stopping or compensating is needed, use a separately defined workflow.
 
-### 12.2. Đừng để mixed version tạo đường bypass
+### 12.2. Do not let mixed versions create bypass paths
 
-API node, worker, policy engine và công cụ admin có thể chạy khác version trong rollout. Ghi version/generation được truyền theo request/operation, hành vi khi node không hiểu schema mới và điều kiện phải chặn thực thi.
+API nodes, workers, policy engines, and admin tools may run different versions during rollout. Document the version/generation passed along with requests/operations, behavior when a node does not understand a new schema, and conditions that must block execution.
 
-Đổi tài liệu trước hoặc sau deploy đều cần trạng thái hiệu lực rõ. Báo cáo rollout nên phân biệt policy đã được duyệt, implementation đã deploy ở scope nào và kiểm thử nào xác minh hành vi đó. Không dùng ngày sửa file làm bằng chứng hệ thống đã thực thi policy mới.
+Updating docs before or after deployment both require clear effective statuses. Rollout reports should distinguish approved policy, deployed implementation per scope, and tests verifying that behavior. Never use file modification dates as proof the system enforces the new policy.
 
-Rollback code cũng không tự hoàn tác decision/refund đã commit. Cần kiểm tra code cũ đọc được revision/schema/policy mới và không quay lại rule yếu hơn cho request đã được nâng yêu cầu.
+Code rollbacks also do not undo committed decisions/refunds. Verify whether old code can read new revisions/schemas/policies and does not revert to weaker rules for requests whose requirements were already raised.
 
-### 12.3. Review tài liệu bằng câu hỏi có thể trả lời
+### 12.3. Reviewing docs with answerable questions
 
-Trước khi đưa policy vào sử dụng, người review nên xác định được:
+Before putting a policy into use, reviewers should be able to determine:
 
-1. Một caller cụ thể có quyền đọc, submit, approve, reject, cancel hoặc dispatch object nào?
-2. Quorum được tính theo người và slot thế nào, có đường tự duyệt hoặc đại diện lách độc lập không?
-3. Amount/basis lấy từ đâu, tính biên và chống chia nhỏ như thế nào?
-4. Những thay đổi nào làm approval hết hiệu lực, và gate nào bảo đảm không chạy snapshot cũ?
-5. Reject/expiry/revocation/cancel cạnh tranh với dispatch được giải quyết ở ranh giới nào?
-6. Retry tạo lại response/decision/operation hay tìm về ý định cũ; unknown được đối soát thế nào?
-7. Ngoại lệ có thay thế điều kiện nào, invariant nào vẫn bắt buộc và ai có thẩm quyền?
-8. Có thể tìm rule ID, nơi thực thi, test và bằng chứng version đã triển khai mà không suy đoán không?
+1. Which objects can a specific caller read, submit, approve, reject, cancel, or dispatch?
+2. How is quorum counted by person and slot; are there self-approval or delegation paths bypassing independence?
+3. Where do amount/basis come from, how are boundaries evaluated, and how is splitting prevented?
+4. Which changes invalidate approvals, and which gate prevents running stale snapshots?
+5. At which boundary are races between reject/expiry/revocation/cancel and dispatch resolved?
+6. Do retries recreate responses/decisions/operations or look up old intents; how are unknowns reconciled?
+7. Which conditions do exceptions substitute, which invariants remain mandatory, and who holds authority?
+8. Can rule IDs, enforcement points, tests, and deployed version evidence be found without guessing?
 
-Những câu chưa trả lời được cần trở thành hạng mục có owner và ảnh hưởng cụ thể. Không thay bằng các từ “an toàn”, “đủ quyền” hoặc “hợp lệ” mà không định nghĩa điều kiện tương ứng.
+Unanswerable questions must become tracked items with owners and concrete impacts. Do not replace them with words like "secure," "authorized," or "valid" without defining the corresponding conditions.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercises
 
-1. Viết lại câu “đơn lớn cần quản lý duyệt” thành rule có scope, công thức số tiền, ngưỡng, slot, distinct identity, hạn và outcome khi thiếu dữ liệu.
-2. Với RF-63 trong fixture, giải thích vì sao decision của B chưa đủ. Nếu C cũng là maker A dưới account khác, hệ thống phải xử lý thế nào?
-3. Thiết kế protected field list cho luồng sửa giá. Phân biệt thay đổi phải duyệt lại với ghi chú không ảnh hưởng snapshot.
-4. Viết hai lịch chạy cho cancel và dispatch cạnh tranh; chỉ ra transaction/guard quyết định bên nào thắng và nghĩa vụ ngoài còn lại.
-5. Mô tả việc nâng policy từ version 3 lên version 4 khi còn request APPROVED và operation EFFECT_UNKNOWN. Nêu cohort, migration và test cần có.
-6. Chọn một rule, lập liên kết rule → entry points → guard → test âm tính/concurrency → evidence. Chỉ ra dữ liệu nào cần giữ để giải thích quyết định sau này.
+1. Rewrite "large orders need manager approval" into a rule with scope, amount formula, threshold, slots, distinct identity, deadline, and outcome when data is missing.
+2. For `RF-63` in the fixture, explain why B's decision is insufficient. If C is actually maker A under another account, how must the system handle it?
+3. Design a protected field list for a price-modification flow. Distinguish changes requiring re-approval from notes that do not affect the snapshot.
+4. Write two execution schedules for racing cancel and dispatch; indicate the transaction/guard deciding the winner and remaining external obligations.
+5. Describe upgrading policy from version 3 to version 4 while `APPROVED` requests and `EFFECT_UNKNOWN` operations exist. List cohorts, migration, and required tests.
+6. Choose one rule and build the chain rule → entry points → guards → negative/concurrency tests → evidence. State which data must be retained to explain the decision later.
 
-Một tài liệu đạt mục tiêu phải cho phép trả lời **ai được quyết định, trên ý định nào, với điều kiện gì, có hiệu lực tới đâu và bằng chứng nào chứng minh hệ thống đã thực thi đúng quyết định đó**.
+An effective document must make it possible to answer **who may decide, on which intent, under which conditions, until when it remains valid, and what evidence proves the system executed that exact decision**.
