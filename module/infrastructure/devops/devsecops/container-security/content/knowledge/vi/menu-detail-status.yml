@@ -4,7 +4,7 @@ menu:
   childs:
   - slug: overview-001
     title: Container là gì và bảo mật container giải quyết vấn đề nào
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -13,7 +13,7 @@ menu:
     summary: ''
   - slug: overview-002
     title: Phân biệt image, container, registry, runtime và orchestrator
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -22,7 +22,7 @@ menu:
     summary: ''
   - slug: overview-003
     title: Container chia sẻ kernel như thế nào so với máy ảo
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -31,7 +31,7 @@ menu:
     summary: ''
   - slug: overview-004
     title: Vòng đời từ mã nguồn đến container đang chạy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -40,7 +40,7 @@ menu:
     summary: ''
   - slug: overview-005
     title: Quan hệ giữa bảo mật ứng dụng, container, host và cụm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -49,7 +49,7 @@ menu:
     summary: ''
   - slug: overview-006
     title: Trách nhiệm của lập trình viên, nhóm nền tảng và nhóm bảo mật
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -58,7 +58,7 @@ menu:
     summary: ''
   - slug: overview-007
     title: Phòng thủ nhiều lớp và nguyên tắc đặc quyền tối thiểu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -67,7 +67,7 @@ menu:
     summary: ''
   - slug: overview-008
     title: Giới hạn của công cụ quét và cấu hình mặc định
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -76,7 +76,7 @@ menu:
     summary: ''
   - slug: overview-009
     title: Lộ trình học và kiến thức Linux, mạng, Docker cần chuẩn bị
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -88,7 +88,7 @@ menu:
   childs:
   - slug: threat-modeling-001
     title: Xác định tài sản cần bảo vệ và dữ liệu nhạy cảm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -97,7 +97,7 @@ menu:
     summary: ''
   - slug: threat-modeling-002
     title: Vẽ luồng dữ liệu cùng ranh giới tin cậy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -106,7 +106,7 @@ menu:
     summary: ''
   - slug: threat-modeling-003
     title: Nhận diện đối tượng tấn công và quyền truy cập ban đầu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -115,7 +115,7 @@ menu:
     summary: ''
   - slug: threat-modeling-004
     title: Bề mặt tấn công của image, registry, runtime và host
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -124,7 +124,7 @@ menu:
     summary: ''
   - slug: threat-modeling-005
     title: Kịch bản image độc hại và chiếm quyền tài khoản registry
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -133,7 +133,7 @@ menu:
     summary: ''
   - slug: threat-modeling-006
     title: Kịch bản khai thác ứng dụng, nâng quyền và thoát container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -142,7 +142,7 @@ menu:
     summary: ''
   - slug: threat-modeling-007
     title: Kịch bản di chuyển ngang và đánh cắp danh tính workload
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -151,7 +151,7 @@ menu:
     summary: ''
   - slug: threat-modeling-008
     title: Kịch bản chiếm tài nguyên, đào tiền mã hóa và từ chối dịch vụ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -160,7 +160,7 @@ menu:
     summary: ''
   - slug: threat-modeling-009
     title: Chuyển mô hình đe dọa thành yêu cầu và kiểm chứng bảo mật
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -172,7 +172,7 @@ menu:
   childs:
   - slug: process-isolation-001
     title: PID namespace và khả năng nhìn thấy tiến trình
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -181,7 +181,7 @@ menu:
     summary: ''
   - slug: process-isolation-002
     title: Mount namespace và giới hạn của hệ thống tệp riêng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -190,7 +190,7 @@ menu:
     summary: ''
   - slug: process-isolation-003
     title: Network namespace và phạm vi cách ly mạng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -199,7 +199,7 @@ menu:
     summary: ''
   - slug: process-isolation-004
     title: User namespace và ánh xạ UID, GID
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -208,7 +208,7 @@ menu:
     summary: ''
   - slug: process-isolation-005
     title: IPC, UTS và cgroup namespace
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -217,7 +217,7 @@ menu:
     summary: ''
   - slug: process-isolation-006
     title: Cgroups trong giới hạn CPU, bộ nhớ và số tiến trình
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -226,7 +226,7 @@ menu:
     summary: ''
   - slug: process-isolation-007
     title: Rủi ro khi dùng chung namespace với host
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -235,7 +235,7 @@ menu:
     summary: ''
   - slug: process-isolation-008
     title: Kernel dùng chung và ranh giới của cơ chế cách ly
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -244,7 +244,7 @@ menu:
     summary: ''
   - slug: process-isolation-009
     title: Quan sát namespace và cgroups của một container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -256,7 +256,7 @@ menu:
   childs:
   - slug: linux-privileges-001
     title: UID, GID và quyền truy cập tệp trong container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -265,7 +265,7 @@ menu:
     summary: ''
   - slug: linux-privileges-002
     title: Người dùng root trong container và trên host
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -274,7 +274,7 @@ menu:
     summary: ''
   - slug: linux-privileges-003
     title: Linux capabilities và việc phân tách đặc quyền
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -283,7 +283,7 @@ menu:
     summary: ''
   - slug: linux-privileges-004
     title: Loại bỏ capabilities mặc định rồi cấp quyền tối thiểu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -292,7 +292,7 @@ menu:
     summary: ''
   - slug: linux-privileges-005
     title: Rủi ro của chế độ privileged
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -301,7 +301,7 @@ menu:
     summary: ''
   - slug: linux-privileges-006
     title: Setuid, setgid và các đường nâng quyền
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -310,7 +310,7 @@ menu:
     summary: ''
   - slug: linux-privileges-007
     title: No-new-privileges và kiểm soát nâng quyền
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -319,7 +319,7 @@ menu:
     summary: ''
   - slug: linux-privileges-008
     title: Quyền với thiết bị, nhóm người dùng và Docker socket
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -328,7 +328,7 @@ menu:
     summary: ''
   - slug: linux-privileges-009
     title: Kiểm chứng danh tính cùng capabilities của tiến trình
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -340,7 +340,7 @@ menu:
   childs:
   - slug: kernel-security-policies-001
     title: System call và vai trò của seccomp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -349,7 +349,7 @@ menu:
     summary: ''
   - slug: kernel-security-policies-002
     title: Đọc và áp dụng hồ sơ seccomp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -358,7 +358,7 @@ menu:
     summary: ''
   - slug: kernel-security-policies-003
     title: Điều chỉnh seccomp theo hành vi thực tế của ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -367,7 +367,7 @@ menu:
     summary: ''
   - slug: kernel-security-policies-004
     title: AppArmor và hồ sơ kiểm soát truy cập
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -376,7 +376,7 @@ menu:
     summary: ''
   - slug: kernel-security-policies-005
     title: SELinux, nhãn bảo mật và truy cập volume
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -385,7 +385,7 @@ menu:
     summary: ''
   - slug: kernel-security-policies-006
     title: Phối hợp seccomp, AppArmor hoặc SELinux với capabilities
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -394,7 +394,7 @@ menu:
     summary: ''
   - slug: kernel-security-policies-007
     title: Phân tích lỗi bị chính sách chặn qua nhật ký
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -403,7 +403,7 @@ menu:
     summary: ''
   - slug: kernel-security-policies-008
     title: Quản lý ngoại lệ khi ứng dụng cần quyền bổ sung
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -415,7 +415,7 @@ menu:
   childs:
   - slug: host-protection-001
     title: Lựa chọn hệ điều hành host và giảm dịch vụ không cần thiết
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -424,7 +424,7 @@ menu:
     summary: ''
   - slug: host-protection-002
     title: Cập nhật kernel, container runtime và thành phần phụ thuộc
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -433,7 +433,7 @@ menu:
     summary: ''
   - slug: host-protection-003
     title: Bảo vệ Docker daemon cùng API quản trị
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -442,7 +442,7 @@ menu:
     summary: ''
   - slug: host-protection-004
     title: Quyền thành viên nhóm docker và quyền truy cập socket
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -451,7 +451,7 @@ menu:
     summary: ''
   - slug: host-protection-005
     title: Xác thực, mã hóa và giới hạn truy cập daemon từ xa
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -460,7 +460,7 @@ menu:
     summary: ''
   - slug: host-protection-006
     title: Bảo vệ cấu hình, chứng thư và thư mục dữ liệu runtime
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -469,7 +469,7 @@ menu:
     summary: ''
   - slug: host-protection-007
     title: Giới hạn truy cập quản trị, SSH và tài khoản đặc quyền
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -478,7 +478,7 @@ menu:
     summary: ''
   - slug: host-protection-008
     title: Cấu hình nhật ký, đồng bộ thời gian và theo dõi tính toàn vẹn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -487,7 +487,7 @@ menu:
     summary: ''
   - slug: host-protection-009
     title: Rủi ro khi dùng chung host giữa các mức độ tin cậy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -496,7 +496,7 @@ menu:
     summary: ''
   - slug: host-protection-010
     title: Đối chiếu cấu hình host với hướng dẫn gia cố
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -508,7 +508,7 @@ menu:
   childs:
   - slug: rootless-containers-001
     title: Phân biệt rootless runtime với chạy ứng dụng bằng người dùng thường
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -517,7 +517,7 @@ menu:
     summary: ''
   - slug: rootless-containers-002
     title: Điều kiện hệ thống cho rootless và user namespace
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -526,7 +526,7 @@ menu:
     summary: ''
   - slug: rootless-containers-003
     title: Ánh xạ subordinate UID, GID và quyền trên host
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -535,7 +535,7 @@ menu:
     summary: ''
   - slug: rootless-containers-004
     title: Thiết lập rootless Docker hoặc Podman trong phòng thực hành
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -544,7 +544,7 @@ menu:
     summary: ''
   - slug: rootless-containers-005
     title: Hạn chế về mạng, cổng và thiết bị ở chế độ rootless
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -553,7 +553,7 @@ menu:
     summary: ''
   - slug: rootless-containers-006
     title: Quyền volume và dữ liệu khi dùng rootless
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -562,7 +562,7 @@ menu:
     summary: ''
   - slug: rootless-containers-007
     title: Giới hạn tài nguyên và tích hợp dịch vụ hệ thống
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -571,7 +571,7 @@ menu:
     summary: ''
   - slug: rootless-containers-008
     title: Đánh giá rủi ro còn lại trước khi lựa chọn rootless
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -583,7 +583,7 @@ menu:
   childs:
   - slug: image-design-001
     title: Lựa chọn nguồn base image và tiêu chí tin cậy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -592,7 +592,7 @@ menu:
     summary: ''
   - slug: image-design-002
     title: Phân biệt tag có thể thay đổi với digest định danh nội dung
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -601,7 +601,7 @@ menu:
     summary: ''
   - slug: image-design-003
     title: Chu kỳ hỗ trợ và chiến lược cập nhật base image
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -610,7 +610,7 @@ menu:
     summary: ''
   - slug: image-design-004
     title: Image tối giản, distroless và scratch
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -619,7 +619,7 @@ menu:
     summary: ''
   - slug: image-design-005
     title: Đánh đổi giữa kích thước image, khả năng tương thích và vận hành
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -628,7 +628,7 @@ menu:
     summary: ''
   - slug: image-design-006
     title: Loại bỏ gói, công cụ và tài khoản không cần thiết
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -637,7 +637,7 @@ menu:
     summary: ''
   - slug: image-design-007
     title: Quyền sở hữu tệp, thư mục làm việc và người dùng mặc định
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -646,7 +646,7 @@ menu:
     summary: ''
   - slug: image-design-008
     title: Layer, lịch sử image và dữ liệu bị giữ lại
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -655,7 +655,7 @@ menu:
     summary: ''
   - slug: image-design-009
     title: Image nhiều kiến trúc và khác biệt thành phần theo nền tảng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -664,7 +664,7 @@ menu:
     summary: ''
   - slug: image-design-010
     title: Ghi nhận nguồn gốc, chủ sở hữu và mục đích sử dụng image
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -676,7 +676,7 @@ menu:
   childs:
   - slug: secure-dockerfiles-001
     title: Khai báo FROM và cố định đầu vào có thể kiểm chứng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -685,7 +685,7 @@ menu:
     summary: ''
   - slug: secure-dockerfiles-002
     title: Multi-stage build để tách môi trường biên dịch và thực thi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -694,7 +694,7 @@ menu:
     summary: ''
   - slug: secure-dockerfiles-003
     title: Dùng .dockerignore để giới hạn build context
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -703,7 +703,7 @@ menu:
     summary: ''
   - slug: secure-dockerfiles-004
     title: Phân biệt COPY, ADD và rủi ro lấy nội dung từ xa
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -712,7 +712,7 @@ menu:
     summary: ''
   - slug: secure-dockerfiles-005
     title: Kiểm chứng gói hoặc tệp tải về trong quá trình build
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -721,7 +721,7 @@ menu:
     summary: ''
   - slug: secure-dockerfiles-006
     title: Tạo người dùng thường và áp dụng USER đúng thời điểm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -730,7 +730,7 @@ menu:
     summary: ''
   - slug: secure-dockerfiles-007
     title: Thiết lập quyền tệp bằng COPY --chown và --chmod
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -739,7 +739,7 @@ menu:
     summary: ''
   - slug: secure-dockerfiles-008
     title: Quản lý gói, bộ nhớ đệm và dữ liệu tạm trong layer
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -748,7 +748,7 @@ menu:
     summary: ''
   - slug: secure-dockerfiles-009
     title: ENTRYPOINT, CMD và xử lý tín hiệu của tiến trình chính
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -757,7 +757,7 @@ menu:
     summary: ''
   - slug: secure-dockerfiles-010
     title: Tránh đưa bí mật vào ARG, ENV và lệnh build
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -766,7 +766,7 @@ menu:
     summary: ''
   - slug: secure-dockerfiles-011
     title: Rà soát Dockerfile bằng phân tích tĩnh và kiểm thử image
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -778,7 +778,7 @@ menu:
   childs:
   - slug: build-security-001
     title: Ranh giới tin cậy của builder và build context
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -787,7 +787,7 @@ menu:
     summary: ''
   - slug: build-security-002
     title: BuildKit và cơ chế cấp bí mật tạm thời
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -796,7 +796,7 @@ menu:
     summary: ''
   - slug: build-security-003
     title: SSH forwarding khi tải phụ thuộc riêng tư
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -805,7 +805,7 @@ menu:
     summary: ''
   - slug: build-security-004
     title: Đặc quyền của builder và rủi ro Docker-in-Docker
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -814,7 +814,7 @@ menu:
     summary: ''
   - slug: build-security-005
     title: Cách ly công việc build khỏi host và các công việc khác
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -823,7 +823,7 @@ menu:
     summary: ''
   - slug: build-security-006
     title: Kiểm soát truy cập mạng và nguồn phụ thuộc lúc build
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -832,7 +832,7 @@ menu:
     summary: ''
   - slug: build-security-007
     title: Rủi ro nhiễm độc build cache và nguồn cache bên ngoài
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -841,7 +841,7 @@ menu:
     summary: ''
   - slug: build-security-008
     title: Tính tái lập của bản build và đầu vào được cố định
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -850,7 +850,7 @@ menu:
     summary: ''
   - slug: build-security-009
     title: Bảo vệ artifact trung gian cùng nhật ký build
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -859,7 +859,7 @@ menu:
     summary: ''
   - slug: build-security-010
     title: Dọn dẹp builder, cache và thông tin xác thực sau build
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -871,7 +871,7 @@ menu:
   childs:
   - slug: secrets-management-001
     title: Phân loại mật khẩu, token, khóa và chứng thư
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -880,7 +880,7 @@ menu:
     summary: ''
   - slug: secrets-management-002
     title: Bí mật bị lộ qua image layer, metadata và lịch sử
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -889,7 +889,7 @@ menu:
     summary: ''
   - slug: secrets-management-003
     title: Bí mật bị lộ qua biến môi trường, lệnh và nhật ký
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -898,7 +898,7 @@ menu:
     summary: ''
   - slug: secrets-management-004
     title: Cấp bí mật lúc chạy qua tệp và volume
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -907,7 +907,7 @@ menu:
     summary: ''
   - slug: secrets-management-005
     title: Phân quyền truy cập bí mật theo workload
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -916,7 +916,7 @@ menu:
     summary: ''
   - slug: secrets-management-006
     title: Kết nối kho bí mật bên ngoài và danh tính ngắn hạn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -925,7 +925,7 @@ menu:
     summary: ''
   - slug: secrets-management-007
     title: Xoay vòng, thu hồi và thay mới bí mật
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -934,7 +934,7 @@ menu:
     summary: ''
   - slug: secrets-management-008
     title: Phát hiện bí mật bị đóng gói nhầm trong image
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -943,7 +943,7 @@ menu:
     summary: ''
   - slug: secrets-management-009
     title: Ứng phó khi image hoặc container đã chứa bí mật bị lộ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -955,7 +955,7 @@ menu:
   childs:
   - slug: component-inventory-001
     title: SBOM là gì và hỗ trợ bảo mật image ra sao
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -964,7 +964,7 @@ menu:
     summary: ''
   - slug: component-inventory-002
     title: Kiểm kê gói hệ điều hành và thư viện ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -973,7 +973,7 @@ menu:
     summary: ''
   - slug: component-inventory-003
     title: Định dạng SPDX, CycloneDX và khả năng trao đổi dữ liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -982,7 +982,7 @@ menu:
     summary: ''
   - slug: component-inventory-004
     title: Tạo SBOM từ image cùng giai đoạn build
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -991,7 +991,7 @@ menu:
     summary: ''
   - slug: component-inventory-005
     title: Gắn SBOM với đúng digest và kiến trúc image
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1000,7 +1000,7 @@ menu:
     summary: ''
   - slug: component-inventory-006
     title: Đối chiếu SBOM với thành phần thực tế trong image
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1009,7 +1009,7 @@ menu:
     summary: ''
   - slug: component-inventory-007
     title: Giới hạn của SBOM với phần mềm đóng gói hoặc tải động
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1018,7 +1018,7 @@ menu:
     summary: ''
   - slug: component-inventory-008
     title: Lưu trữ, phân quyền và cập nhật SBOM theo phiên bản
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1030,7 +1030,7 @@ menu:
   childs:
   - slug: vulnerability-remediation-001
     title: Phạm vi quét gói hệ điều hành và phụ thuộc ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1039,7 +1039,7 @@ menu:
     summary: ''
   - slug: vulnerability-remediation-002
     title: Thực hành quét image bằng Trivy hoặc Grype
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1048,7 +1048,7 @@ menu:
     summary: ''
   - slug: vulnerability-remediation-003
     title: Cơ sở dữ liệu lỗ hổng và ảnh hưởng của độ mới dữ liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1057,7 +1057,7 @@ menu:
     summary: ''
   - slug: vulnerability-remediation-004
     title: Định danh CVE, mức độ nghiêm trọng và CVSS
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1066,7 +1066,7 @@ menu:
     summary: ''
   - slug: vulnerability-remediation-005
     title: Đánh giá khả năng bị khai thác theo cấu hình và môi trường
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1075,7 +1075,7 @@ menu:
     summary: ''
   - slug: vulnerability-remediation-006
     title: Ưu tiên xử lý theo mức phơi lộ, tác động và khai thác thực tế
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1084,7 +1084,7 @@ menu:
     summary: ''
   - slug: vulnerability-remediation-007
     title: Backport bản vá và khác biệt giữa thông báo của nhà cung cấp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1093,7 +1093,7 @@ menu:
     summary: ''
   - slug: vulnerability-remediation-008
     title: Phân tích cảnh báo sai, trùng lặp và thiếu phát hiện
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1102,7 +1102,7 @@ menu:
     summary: ''
   - slug: vulnerability-remediation-009
     title: VEX và bằng chứng cho trạng thái ảnh hưởng của lỗ hổng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1111,7 +1111,7 @@ menu:
     summary: ''
   - slug: vulnerability-remediation-010
     title: Đặt thời hạn xử lý, chủ sở hữu và ngoại lệ có thời hạn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1120,7 +1120,7 @@ menu:
     summary: ''
   - slug: vulnerability-remediation-011
     title: Xử lý lỗ hổng chưa có bản vá và biện pháp giảm thiểu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1129,7 +1129,7 @@ menu:
     summary: ''
   - slug: vulnerability-remediation-012
     title: Quét lại image đã lưu trữ khi có lỗ hổng mới
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1141,7 +1141,7 @@ menu:
   childs:
   - slug: registry-security-001
     title: Kiến trúc registry và ranh giới tin cậy khi push, pull
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1150,7 +1150,7 @@ menu:
     summary: ''
   - slug: registry-security-002
     title: TLS, xác minh chứng thư và rủi ro registry không an toàn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1159,7 +1159,7 @@ menu:
     summary: ''
   - slug: registry-security-003
     title: Phân quyền repository theo nguyên tắc tối thiểu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1168,7 +1168,7 @@ menu:
     summary: ''
   - slug: registry-security-004
     title: Tài khoản tự động, token ngắn hạn và vòng đời thông tin xác thực
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1177,7 +1177,7 @@ menu:
     summary: ''
   - slug: registry-security-005
     title: Tách image phát triển, thử nghiệm và sản xuất
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1186,7 +1186,7 @@ menu:
     summary: ''
   - slug: registry-security-006
     title: Tag bất biến và kiểm soát thay thế image
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1195,7 +1195,7 @@ menu:
     summary: ''
   - slug: registry-security-007
     title: Quy trình cách ly rồi quảng bá image đã được duyệt
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1204,7 +1204,7 @@ menu:
     summary: ''
   - slug: registry-security-008
     title: Kiểm soát image bên ngoài qua mirror hoặc pull-through cache
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1213,7 +1213,7 @@ menu:
     summary: ''
   - slug: registry-security-009
     title: Chính sách lưu giữ, xóa và thu gom dữ liệu image
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1222,7 +1222,7 @@ menu:
     summary: ''
   - slug: registry-security-010
     title: Nhật ký truy cập, phát hiện bất thường và phục hồi registry
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1234,7 +1234,7 @@ menu:
   childs:
   - slug: image-verification-001
     title: Phân biệt digest, chữ ký số và sự tin cậy của bên phát hành
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1243,7 +1243,7 @@ menu:
     summary: ''
   - slug: image-verification-002
     title: Ký image bằng Cosign và liên kết chữ ký với digest
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1252,7 +1252,7 @@ menu:
     summary: ''
   - slug: image-verification-003
     title: Quản lý khóa ký, quyền sử dụng và bảo vệ khóa
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1261,7 +1261,7 @@ menu:
     summary: ''
   - slug: image-verification-004
     title: Ký không quản lý khóa dài hạn với Sigstore
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1270,7 +1270,7 @@ menu:
     summary: ''
   - slug: image-verification-005
     title: Xác minh danh tính bên ký và nhà cung cấp danh tính
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1279,7 +1279,7 @@ menu:
     summary: ''
   - slug: image-verification-006
     title: Attestation và bằng chứng nguồn gốc bản build
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1288,7 +1288,7 @@ menu:
     summary: ''
   - slug: image-verification-007
     title: Đọc provenance để đối chiếu mã nguồn, builder và đầu vào
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1297,7 +1297,7 @@ menu:
     summary: ''
   - slug: image-verification-008
     title: Liên kết SBOM cùng kết quả kiểm tra với image được ký
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1306,7 +1306,7 @@ menu:
     summary: ''
   - slug: image-verification-009
     title: Xử lý khóa bị lộ, danh tính mất tin cậy và image bị thu hồi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1315,7 +1315,7 @@ menu:
     summary: ''
   - slug: image-verification-010
     title: Giới hạn của chữ ký khi image có cấu hình hoặc nội dung nguy hiểm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1327,7 +1327,7 @@ menu:
   childs:
   - slug: runtime-configuration-001
     title: Chạy bằng UID, GID cụ thể và kiểm tra quyền thực tế
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1336,7 +1336,7 @@ menu:
     summary: ''
   - slug: runtime-configuration-002
     title: Root filesystem chỉ đọc và thư mục ghi cần thiết
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1345,7 +1345,7 @@ menu:
     summary: ''
   - slug: runtime-configuration-003
     title: Loại bỏ capabilities và cấm nâng quyền
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1354,7 +1354,7 @@ menu:
     summary: ''
   - slug: runtime-configuration-004
     title: Áp dụng hồ sơ seccomp và chính sách truy cập bắt buộc
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1363,7 +1363,7 @@ menu:
     summary: ''
   - slug: runtime-configuration-005
     title: Giới hạn CPU, bộ nhớ, số tiến trình và tài nguyên đĩa
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1372,7 +1372,7 @@ menu:
     summary: ''
   - slug: runtime-configuration-006
     title: Rủi ro của host network, host PID và host IPC
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1381,7 +1381,7 @@ menu:
     summary: ''
   - slug: runtime-configuration-007
     title: Giới hạn truy cập thiết bị cùng thao tác mount
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1390,7 +1390,7 @@ menu:
     summary: ''
   - slug: runtime-configuration-008
     title: Tránh mount Docker socket và thư mục nhạy cảm của host
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1399,7 +1399,7 @@ menu:
     summary: ''
   - slug: runtime-configuration-009
     title: Kiểm soát exec, attach, debug và truy cập quản trị
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1408,7 +1408,7 @@ menu:
     summary: ''
   - slug: runtime-configuration-010
     title: Healthcheck, vòng đời tiến trình và hành vi khi vượt giới hạn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1417,7 +1417,7 @@ menu:
     summary: ''
   - slug: runtime-configuration-011
     title: Rà soát cấu hình Docker Compose trước khi triển khai
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1426,7 +1426,7 @@ menu:
     summary: ''
   - slug: runtime-configuration-012
     title: Kiểm chứng cấu hình mong muốn so với container đang chạy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1438,7 +1438,7 @@ menu:
   childs:
   - slug: container-networking-001
     title: Bridge, host, overlay và tác động đến bề mặt tấn công
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1447,7 +1447,7 @@ menu:
     summary: ''
   - slug: container-networking-002
     title: Cổng ứng dụng, EXPOSE và cổng thực sự được công bố
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1456,7 +1456,7 @@ menu:
     summary: ''
   - slug: container-networking-003
     title: Giới hạn địa chỉ lắng nghe và truy cập từ bên ngoài
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1465,7 +1465,7 @@ menu:
     summary: ''
   - slug: container-networking-004
     title: Phân đoạn mạng giữa các nhóm container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1474,7 +1474,7 @@ menu:
     summary: ''
   - slug: container-networking-005
     title: Kiểm soát lưu lượng đi vào và đi ra
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1483,7 +1483,7 @@ menu:
     summary: ''
   - slug: container-networking-006
     title: Bảo vệ DNS và đường phân giải tên trong container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1492,7 +1492,7 @@ menu:
     summary: ''
   - slug: container-networking-007
     title: Mã hóa kết nối cùng xác thực giữa dịch vụ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1501,7 +1501,7 @@ menu:
     summary: ''
   - slug: container-networking-008
     title: Nguy cơ SSRF và truy cập dịch vụ metadata của cloud
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1510,7 +1510,7 @@ menu:
     summary: ''
   - slug: container-networking-009
     title: Giới hạn truy cập dịch vụ nội bộ và điểm quản trị host
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1519,7 +1519,7 @@ menu:
     summary: ''
   - slug: container-networking-010
     title: Kiểm chứng kết nối được phép và kết nối phải bị chặn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1531,7 +1531,7 @@ menu:
   childs:
   - slug: secure-storage-001
     title: Phân biệt writable layer, volume, bind mount và tmpfs
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1540,7 +1540,7 @@ menu:
     summary: ''
   - slug: secure-storage-002
     title: Quyền sở hữu cùng quyền truy cập dữ liệu gắn vào container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1549,7 +1549,7 @@ menu:
     summary: ''
   - slug: secure-storage-003
     title: Bind mount và khả năng sửa dữ liệu trên host
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1558,7 +1558,7 @@ menu:
     summary: ''
   - slug: secure-storage-004
     title: Mount chỉ đọc và giới hạn phạm vi thư mục được chia sẻ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1567,7 +1567,7 @@ menu:
     summary: ''
   - slug: secure-storage-005
     title: Tệp nhạy cảm, symbolic link và đường dẫn không tin cậy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1576,7 +1576,7 @@ menu:
     summary: ''
   - slug: secure-storage-006
     title: Mã hóa dữ liệu lưu trữ và quản lý khóa
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1585,7 +1585,7 @@ menu:
     summary: ''
   - slug: secure-storage-007
     title: Giới hạn dung lượng, dữ liệu tạm và nguy cơ đầy đĩa
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1594,7 +1594,7 @@ menu:
     summary: ''
   - slug: secure-storage-008
     title: Sao lưu, phục hồi và kiểm soát quyền trên bản sao
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1603,7 +1603,7 @@ menu:
     summary: ''
   - slug: secure-storage-009
     title: Dữ liệu còn lại sau khi container hoặc volume bị xóa
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1615,7 +1615,7 @@ menu:
   childs:
   - slug: kubernetes-boundaries-001
     title: Vai trò bảo mật của API server, kubelet, runtime và node
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1624,7 +1624,7 @@ menu:
     summary: ''
   - slug: kubernetes-boundaries-002
     title: Ranh giới giữa container, Pod, namespace và cluster
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1633,7 +1633,7 @@ menu:
     summary: ''
   - slug: kubernetes-boundaries-003
     title: Namespace Kubernetes và giới hạn cách ly giữa nhóm sử dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1642,7 +1642,7 @@ menu:
     summary: ''
   - slug: kubernetes-boundaries-004
     title: Chọn node pool theo độ tin cậy của workload
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1651,7 +1651,7 @@ menu:
     summary: ''
   - slug: kubernetes-boundaries-005
     title: CRI, containerd, CRI-O và trách nhiệm vận hành
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1660,7 +1660,7 @@ menu:
     summary: ''
   - slug: kubernetes-boundaries-006
     title: Truy cập kubelet, endpoint quản trị và thông tin xác thực node
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1669,7 +1669,7 @@ menu:
     summary: ''
   - slug: kubernetes-boundaries-007
     title: Rủi ro của static Pod, DaemonSet và thành phần đặc quyền
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1678,7 +1678,7 @@ menu:
     summary: ''
   - slug: kubernetes-boundaries-008
     title: Bảo vệ dữ liệu cấu hình cùng bí mật của cụm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1687,7 +1687,7 @@ menu:
     summary: ''
   - slug: kubernetes-boundaries-009
     title: Trách nhiệm bảo mật trong Kubernetes được quản lý
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1696,7 +1696,7 @@ menu:
     summary: ''
   - slug: kubernetes-boundaries-010
     title: Xác định phần việc thuộc bảo mật container và bảo mật hạ tầng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1708,7 +1708,7 @@ menu:
   childs:
   - slug: workload-identities-001
     title: Phân biệt danh tính người dùng, node và workload
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1717,7 +1717,7 @@ menu:
     summary: ''
   - slug: workload-identities-002
     title: ServiceAccount và token được cấp cho Pod
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1726,7 +1726,7 @@ menu:
     summary: ''
   - slug: workload-identities-003
     title: Tắt tự động mount token khi workload không cần
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1735,7 +1735,7 @@ menu:
     summary: ''
   - slug: workload-identities-004
     title: Projected token, audience và thời hạn sử dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1744,7 +1744,7 @@ menu:
     summary: ''
   - slug: workload-identities-005
     title: RBAC cho quyền đọc, sửa và tạo tài nguyên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1753,7 +1753,7 @@ menu:
     summary: ''
   - slug: workload-identities-006
     title: Quyền exec, attach, logs và truy cập dữ liệu nhạy cảm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1762,7 +1762,7 @@ menu:
     summary: ''
   - slug: workload-identities-007
     title: Đường nâng quyền qua tạo Pod hoặc sửa workload
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1771,7 +1771,7 @@ menu:
     summary: ''
   - slug: workload-identities-008
     title: Workload identity để truy cập dịch vụ cloud
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1780,7 +1780,7 @@ menu:
     summary: ''
   - slug: workload-identities-009
     title: Giảm quyền với registry credentials và imagePullSecrets
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1789,7 +1789,7 @@ menu:
     summary: ''
   - slug: workload-identities-010
     title: Rà soát quyền hiệu lực và phát hiện quyền thừa
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1801,7 +1801,7 @@ menu:
   childs:
   - slug: pod-security-001
     title: SecurityContext ở cấp Pod và container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1810,7 +1810,7 @@ menu:
     summary: ''
   - slug: pod-security-002
     title: RunAsNonRoot, runAsUser và runAsGroup
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1819,7 +1819,7 @@ menu:
     summary: ''
   - slug: pod-security-003
     title: AllowPrivilegeEscalation và capabilities của container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1828,7 +1828,7 @@ menu:
     summary: ''
   - slug: pod-security-004
     title: ReadOnlyRootFilesystem và volume phục vụ thư mục tạm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1837,7 +1837,7 @@ menu:
     summary: ''
   - slug: pod-security-005
     title: SeccompProfile và tích hợp AppArmor hoặc SELinux
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1846,7 +1846,7 @@ menu:
     summary: ''
   - slug: pod-security-006
     title: FsGroup, quyền volume và tác động đến dữ liệu dùng chung
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1855,7 +1855,7 @@ menu:
     summary: ''
   - slug: pod-security-007
     title: Rủi ro của privileged, host namespaces và hostPath
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1864,7 +1864,7 @@ menu:
     summary: ''
   - slug: pod-security-008
     title: Init container, sidecar và ephemeral container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1873,7 +1873,7 @@ menu:
     summary: ''
   - slug: pod-security-009
     title: Requests, limits, ResourceQuota và LimitRange
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1882,7 +1882,7 @@ menu:
     summary: ''
   - slug: pod-security-010
     title: NetworkPolicy và yêu cầu hỗ trợ từ CNI
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1891,7 +1891,7 @@ menu:
     summary: ''
   - slug: pod-security-011
     title: Chính sách mạng mặc định chặn và các ngoại lệ DNS
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1900,7 +1900,7 @@ menu:
     summary: ''
   - slug: pod-security-012
     title: Rà soát toàn bộ Pod template trước khi triển khai
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1912,7 +1912,7 @@ menu:
   childs:
   - slug: deployment-controls-001
     title: Pod Security Standards và các mức Privileged, Baseline, Restricted
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1921,7 +1921,7 @@ menu:
     summary: ''
   - slug: deployment-controls-002
     title: Pod Security Admission với enforce, audit và warn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1930,7 +1930,7 @@ menu:
     summary: ''
   - slug: deployment-controls-003
     title: Admission controller và vị trí trong luồng tạo tài nguyên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1939,7 +1939,7 @@ menu:
     summary: ''
   - slug: deployment-controls-004
     title: Chính sách kiểm tra image, registry và digest được phép
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1948,7 +1948,7 @@ menu:
     summary: ''
   - slug: deployment-controls-005
     title: Chính sách xác minh chữ ký cùng bằng chứng nguồn gốc
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1957,7 +1957,7 @@ menu:
     summary: ''
   - slug: deployment-controls-006
     title: Chặn cấu hình đặc quyền và mount không được phê duyệt
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1966,7 +1966,7 @@ menu:
     summary: ''
   - slug: deployment-controls-007
     title: Viết chính sách với Kyverno hoặc OPA Gatekeeper
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1975,7 +1975,7 @@ menu:
     summary: ''
   - slug: deployment-controls-008
     title: Chế độ cảnh báo trước khi cưỡng chế chính sách
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1984,7 +1984,7 @@ menu:
     summary: ''
   - slug: deployment-controls-009
     title: Kiểm thử chính sách với tình huống hợp lệ và vi phạm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1993,7 +1993,7 @@ menu:
     summary: ''
   - slug: deployment-controls-010
     title: Ngoại lệ, quyền miễn trừ và xử lý khi bộ kiểm tra không sẵn sàng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2005,7 +2005,7 @@ menu:
   childs:
   - slug: advanced-isolation-001
     title: Khi nào cách ly mặc định chưa đáp ứng mô hình đe dọa
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2014,7 +2014,7 @@ menu:
     summary: ''
   - slug: advanced-isolation-002
     title: Sandbox runtime và mô hình cách ly của gVisor
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2023,7 +2023,7 @@ menu:
     summary: ''
   - slug: advanced-isolation-003
     title: MicroVM và mô hình cách ly của Kata Containers
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2032,7 +2032,7 @@ menu:
     summary: ''
   - slug: advanced-isolation-004
     title: RuntimeClass và lựa chọn runtime cho workload
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2041,7 +2041,7 @@ menu:
     summary: ''
   - slug: advanced-isolation-005
     title: Node riêng, taint, toleration và giới hạn của lập lịch
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2050,7 +2050,7 @@ menu:
     summary: ''
   - slug: advanced-isolation-006
     title: Đánh đổi giữa cách ly, hiệu năng và tương thích
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2059,7 +2059,7 @@ menu:
     summary: ''
   - slug: advanced-isolation-007
     title: Kiểm chứng syscall, thiết bị và khả năng quan sát trong sandbox
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2068,7 +2068,7 @@ menu:
     summary: ''
   - slug: advanced-isolation-008
     title: Tiêu chí lựa chọn ranh giới container, máy ảo hoặc host riêng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2080,7 +2080,7 @@ menu:
   childs:
   - slug: specialized-environments-001
     title: Docker Desktop và ranh giới giữa máy cá nhân với máy ảo Linux
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2089,7 +2089,7 @@ menu:
     summary: ''
   - slug: specialized-environments-002
     title: Chia sẻ thư mục, socket và thông tin xác thực từ máy lập trình
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2098,7 +2098,7 @@ menu:
     summary: ''
   - slug: specialized-environments-003
     title: Windows container và khác biệt so với container Linux
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2107,7 +2107,7 @@ menu:
     summary: ''
   - slug: specialized-environments-004
     title: Process isolation và Hyper-V isolation trên Windows
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2116,7 +2116,7 @@ menu:
     summary: ''
   - slug: specialized-environments-005
     title: Dịch vụ container serverless và trách nhiệm của người dùng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2125,7 +2125,7 @@ menu:
     summary: ''
   - slug: specialized-environments-006
     title: Môi trường air-gapped và chuyển image cùng bằng chứng kiểm chứng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2134,7 +2134,7 @@ menu:
     summary: ''
   - slug: specialized-environments-007
     title: Workload GPU, thiết bị tăng tốc và nhu cầu đặc quyền
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2143,7 +2143,7 @@ menu:
     summary: ''
   - slug: specialized-environments-008
     title: Image đa nền tảng và kiểm tra chính sách theo hệ điều hành
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2155,7 +2155,7 @@ menu:
   childs:
   - slug: runtime-monitoring-001
     title: Phân biệt nhật ký ứng dụng, runtime, host và Kubernetes audit
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2164,7 +2164,7 @@ menu:
     summary: ''
   - slug: runtime-monitoring-002
     title: Thu thập sự kiện thực thi, tệp, mạng và nâng quyền
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2173,7 +2173,7 @@ menu:
     summary: ''
   - slug: runtime-monitoring-003
     title: Vai trò của eBPF trong quan sát hành vi container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2182,7 +2182,7 @@ menu:
     summary: ''
   - slug: runtime-monitoring-004
     title: Thực hành phát hiện hành vi bất thường với Falco
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2191,7 +2191,7 @@ menu:
     summary: ''
   - slug: runtime-monitoring-005
     title: Phát hiện shell ngoài dự kiến và công cụ được tải vào container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2200,7 +2200,7 @@ menu:
     summary: ''
   - slug: runtime-monitoring-006
     title: Phát hiện truy cập bí mật, Docker socket và đường dẫn nhạy cảm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2209,7 +2209,7 @@ menu:
     summary: ''
   - slug: runtime-monitoring-007
     title: Phát hiện kết nối lạ, di chuyển ngang và đào tiền mã hóa
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2218,7 +2218,7 @@ menu:
     summary: ''
   - slug: runtime-monitoring-008
     title: Liên kết sự kiện với Pod, image digest và chủ sở hữu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2227,7 +2227,7 @@ menu:
     summary: ''
   - slug: runtime-monitoring-009
     title: Điều chỉnh cảnh báo, kiểm soát nhiễu và bảo vệ dữ liệu nhật ký
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2236,7 +2236,7 @@ menu:
     summary: ''
   - slug: runtime-monitoring-010
     title: Kiểm chứng độ bao phủ phát hiện cùng chi phí vận hành
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2248,7 +2248,7 @@ menu:
   childs:
   - slug: incident-response-001
     title: Dấu hiệu container bị xâm nhập và tiêu chí kích hoạt ứng phó
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2257,7 +2257,7 @@ menu:
     summary: ''
   - slug: incident-response-002
     title: Chuẩn bị quyền, công cụ và quy trình điều tra
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2266,7 +2266,7 @@ menu:
     summary: ''
   - slug: incident-response-003
     title: Cô lập workload cùng lưu lượng mạng theo mức độ sự cố
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2275,7 +2275,7 @@ menu:
     summary: ''
   - slug: incident-response-004
     title: Thu thập tiến trình, kết nối, thay đổi tệp và metadata
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2284,7 +2284,7 @@ menu:
     summary: ''
   - slug: incident-response-005
     title: Bảo toàn bằng chứng trước khi dừng hoặc xóa container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2293,7 +2293,7 @@ menu:
     summary: ''
   - slug: incident-response-006
     title: Truy vết image digest, provenance và lịch sử triển khai
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2302,7 +2302,7 @@ menu:
     summary: ''
   - slug: incident-response-007
     title: Đánh giá phạm vi lan truyền tới node và workload khác
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2311,7 +2311,7 @@ menu:
     summary: ''
   - slug: incident-response-008
     title: Thu hồi token, xoay vòng bí mật và chặn image bị ảnh hưởng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2320,7 +2320,7 @@ menu:
     summary: ''
   - slug: incident-response-009
     title: Thay thế workload hoặc node từ nguồn đã được kiểm chứng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2329,7 +2329,7 @@ menu:
     summary: ''
   - slug: incident-response-010
     title: Phân tích nguyên nhân, phục hồi dịch vụ và cập nhật biện pháp phòng vệ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2341,7 +2341,7 @@ menu:
   childs:
   - slug: updates-remediation-001
     title: Xây dựng lại image để đưa bản vá vào môi trường chạy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2350,7 +2350,7 @@ menu:
     summary: ''
   - slug: updates-remediation-002
     title: Theo dõi base image cùng thông báo bảo mật của nhà cung cấp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2359,7 +2359,7 @@ menu:
     summary: ''
   - slug: updates-remediation-003
     title: Kiểm tra tác động khi cập nhật gói hệ điều hành và thư viện
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2368,7 +2368,7 @@ menu:
     summary: ''
   - slug: updates-remediation-004
     title: Quảng bá cùng một image digest qua các môi trường
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2377,7 +2377,7 @@ menu:
     summary: ''
   - slug: updates-remediation-005
     title: Canary, rolling update và kiểm chứng sau triển khai
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2386,7 +2386,7 @@ menu:
     summary: ''
   - slug: updates-remediation-006
     title: Rollback và rủi ro quay lại image có lỗ hổng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2395,7 +2395,7 @@ menu:
     summary: ''
   - slug: updates-remediation-007
     title: Phát hiện cấu hình trôi lệch hoặc thay đổi trong container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2404,7 +2404,7 @@ menu:
     summary: ''
   - slug: updates-remediation-008
     title: Ngừng sử dụng image hết hỗ trợ và quản lý ngoại lệ khẩn cấp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2416,7 +2416,7 @@ menu:
   childs:
   - slug: security-validation-001
     title: Thiết kế phòng thực hành cô lập và dữ liệu thử nghiệm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2425,7 +2425,7 @@ menu:
     summary: ''
   - slug: security-validation-002
     title: Đối chiếu cấu hình với CIS Benchmarks phù hợp nền tảng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2434,7 +2434,7 @@ menu:
     summary: ''
   - slug: security-validation-003
     title: Kiểm tra tự động người dùng, quyền, mount và namespace
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2443,7 +2443,7 @@ menu:
     summary: ''
   - slug: security-validation-004
     title: Kiểm thử seccomp, capabilities và quyền ghi tệp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2452,7 +2452,7 @@ menu:
     summary: ''
   - slug: security-validation-005
     title: Kiểm thử giới hạn tài nguyên và tác động tới workload lân cận
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2461,7 +2461,7 @@ menu:
     summary: ''
   - slug: security-validation-006
     title: Kiểm thử phân đoạn mạng cùng chính sách chặn lưu lượng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2470,7 +2470,7 @@ menu:
     summary: ''
   - slug: security-validation-007
     title: Kiểm thử admission với image chưa ký hoặc cấu hình vi phạm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2479,7 +2479,7 @@ menu:
     summary: ''
   - slug: security-validation-008
     title: Mô phỏng hành vi nguy hiểm để kiểm chứng cảnh báo runtime
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2488,7 +2488,7 @@ menu:
     summary: ''
   - slug: security-validation-009
     title: Đánh giá lỗ hổng trong bối cảnh triển khai thực tế
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2497,7 +2497,7 @@ menu:
     summary: ''
   - slug: security-validation-010
     title: Lưu bằng chứng, tái hiện kết quả và kiểm thử hồi quy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2509,7 +2509,7 @@ menu:
   childs:
   - slug: security-governance-001
     title: Xây dựng chuẩn tối thiểu theo loại container và môi trường
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2518,7 +2518,7 @@ menu:
     summary: ''
   - slug: security-governance-002
     title: Xác định chủ sở hữu image, workload và biện pháp kiểm soát
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2527,7 +2527,7 @@ menu:
     summary: ''
   - slug: security-governance-003
     title: Phân loại rủi ro để áp dụng yêu cầu theo mức độ tin cậy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2536,7 +2536,7 @@ menu:
     summary: ''
   - slug: security-governance-004
     title: Quy trình ngoại lệ có lý do, thời hạn và biện pháp bù đắp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2545,7 +2545,7 @@ menu:
     summary: ''
   - slug: security-governance-005
     title: Chỉ số về image, bản vá, đặc quyền và thời gian xử lý
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2554,7 +2554,7 @@ menu:
     summary: ''
   - slug: security-governance-006
     title: Quản lý phiên bản chính sách cùng bằng chứng kiểm toán
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2563,7 +2563,7 @@ menu:
     summary: ''
   - slug: security-governance-007
     title: Đánh giá nhà cung cấp image, runtime và dịch vụ container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2572,7 +2572,7 @@ menu:
     summary: ''
   - slug: security-governance-008
     title: Rà soát định kỳ mô hình đe dọa cùng chuẩn gia cố
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2584,7 +2584,7 @@ menu:
   childs:
   - slug: integrated-exercises-001
     title: Gia cố image ứng dụng từ Dockerfile còn nhiều rủi ro
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2593,7 +2593,7 @@ menu:
     summary: ''
   - slug: integrated-exercises-002
     title: Tách bí mật khỏi build và cấp quyền lúc chạy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2602,7 +2602,7 @@ menu:
     summary: ''
   - slug: integrated-exercises-003
     title: Tạo SBOM, quét image và lập kế hoạch xử lý lỗ hổng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2611,7 +2611,7 @@ menu:
     summary: ''
   - slug: integrated-exercises-004
     title: Ký image rồi xác minh danh tính cùng nguồn gốc bản build
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2620,7 +2620,7 @@ menu:
     summary: ''
   - slug: integrated-exercises-005
     title: Cấu hình registry riêng với phân quyền tối thiểu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2629,7 +2629,7 @@ menu:
     summary: ''
   - slug: integrated-exercises-006
     title: Chạy ứng dụng bằng rootless và đánh giá giới hạn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2638,7 +2638,7 @@ menu:
     summary: ''
   - slug: integrated-exercises-007
     title: Triển khai Pod theo chuẩn Restricted cùng chính sách mạng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2647,7 +2647,7 @@ menu:
     summary: ''
   - slug: integrated-exercises-008
     title: Chặn image và cấu hình vi phạm bằng admission policy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2656,7 +2656,7 @@ menu:
     summary: ''
   - slug: integrated-exercises-009
     title: Phát hiện, cô lập và điều tra container có hành vi bất thường
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2665,7 +2665,7 @@ menu:
     summary: ''
   - slug: integrated-exercises-010
     title: Hoàn thiện hồ sơ bảo mật từ mô hình đe dọa đến bằng chứng kiểm chứng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
